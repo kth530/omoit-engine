@@ -44,7 +44,7 @@
 ## 브랜치
 - `main`: 배포용. 직접 커밋 · 푸시 금지 (develop이 안정되면 PR로만)
 - `develop`: 작업을 합치는 곳. 직접 커밋 금지 (feature PR로만)
-- `feature/<작업>`: `develop`에서 만들고 `develop`으로 PR. 작업 하나에 브랜치 하나 (예: `feature/convert-tables`)
+- `feature/<작업>` (문서만 바꾸면 `docs/<작업>`): `develop`에서 만들고 `develop`으로 PR. 작업 하나에 브랜치 하나 (예: `feature/convert-tables`)
 - 작업을 시작하면 develop을 최신으로 받고 feature 브랜치를 만든 뒤 진행한다.
 - 커밋 메시지: `feat(engine): 날씨 해석 단계 추가` 처럼 종류(feat · fix · docs · test)와 범위를 붙인다.
 - 푸시 · PR 생성 · 병합은 사용자가 요청할 때만 한다.
