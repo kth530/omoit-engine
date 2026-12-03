@@ -49,20 +49,28 @@ def test_every_situation_yields_three_outfits(t):
             assert outfit["items"] and outfit["reasons"]
 
 
-def test_sheet_is_reproducible():
-    """같은 엑셀 · 같은 코드면 같은 시트 (AGENTS 7번)."""
-    run = lambda: subprocess.run(
-        [sys.executable, "scripts/make_review_sheet.py"],
-        cwd=ROOT, check=True, capture_output=True, text=True)
-    first = run().stdout
-    assert "상황 30개 · 코디 90개" in first
-    assert OUT.exists()
+def test_sheet_is_reproducible(tmp_path):
+    """같은 엑셀 · 같은 코드면 같은 시트 (AGENTS 7번).
 
+    커밋된 review/engine_v0_review.xlsx는 건드리지 않는다. openpyxl이 쓰는 zip은
+    내용이 같아도 바이트가 달라서, 테스트가 그 파일을 덮으면 git이 매번 바뀐 것으로 본다.
+    """
     from openpyxl import load_workbook
-    before = _snapshot(load_workbook(OUT))
-    run()
-    after = _snapshot(load_workbook(OUT))
-    assert before == after
+
+    def run(out):
+        done = subprocess.run(
+            [sys.executable, "scripts/make_review_sheet.py", str(out)],
+            cwd=ROOT, check=True, capture_output=True, text=True)
+        assert "상황 30개 · 코디 90개" in done.stdout
+        return _snapshot(load_workbook(out))
+
+    first = run(tmp_path / "a.xlsx")
+    second = run(tmp_path / "b.xlsx")
+    assert first == second
+
+    # 커밋된 시트도 같은 값이어야 한다 (엔진을 고치면 다시 뽑아 커밋한다)
+    assert OUT.exists()
+    assert _snapshot(load_workbook(OUT)) == first
 
 
 def _snapshot(book):
