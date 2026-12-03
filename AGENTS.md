@@ -48,6 +48,8 @@
 - 작업을 시작하면 develop을 최신으로 받고 feature 브랜치를 만든 뒤 진행한다.
 - 커밋 메시지: `feat(engine): 날씨 해석 단계 추가` 처럼 종류(feat · fix · docs · test)와 범위를 붙인다.
 - 푸시 · PR 생성 · 병합은 사용자가 요청할 때만 한다.
+- PR은 'Squash and merge'로 합친다. 합친 커밋 메시지는 PR 제목 + 핵심 변경 요약.
+- 커밋 메시지와 PR 본문에 AI 도구(Claude, Codex 등)를 공동 작업자로 넣지 않는다.
 
 ## 완료 보고 형식
 ```text
