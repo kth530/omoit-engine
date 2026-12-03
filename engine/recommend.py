@@ -55,7 +55,7 @@ def recommend(request: Request, tables: Tables | None = None) -> dict:
             scored.append(rank.score(tables, fixed, warmth,
                                      wet=request.wet, pref_styles=request.styles))
 
-    chosen = rank.pick(scored)
+    chosen = rank.pick(scored, weather)
     return {
         "algo_version": config.ALGO_VERSION,
         "input": request.snapshot(),
@@ -74,9 +74,7 @@ def recommend(request: Request, tables: Tables | None = None) -> dict:
 def _as_dict(tables: Tables, scored: rank.Scored, index: int, base_messages) -> dict:
     outfit = scored.outfit
     items = []
-    for piece in outfit.pieces:
-        key = f"{piece.slot}:{piece.item.name}"
-        chosen = outfit.colors.get(key)
+    for piece, chosen in outfit.colored_pieces():
         entry = {
             "slot": piece.slot,
             "item": piece.item.name,
@@ -84,6 +82,7 @@ def _as_dict(tables: Tables, scored: rank.Scored, index: int, base_messages) -> 
             "color": chosen,
             "search": piece.item.search_text(chosen, cool=piece.cool) if chosen else None,
             "clo": piece.clo,
+            "tier": piece.tier,
         }
         if piece.optional:
             entry["optional"] = True

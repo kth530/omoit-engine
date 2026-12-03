@@ -115,6 +115,40 @@ def test_warmth_rank(t):
     assert warmth_mod.warmth_rank(warmth_mod.judge(t, w3, o3)) == 2
 
 
+def test_fleece_swap_keeps_color(t):
+    """T-22: 기모로 바꿔도 그 자리 색이 그대로 남는다 (A3 버그 회귀).
+
+    색을 아이템 이름으로 기록하던 동안에는 '데님 팬츠' → '기모 데님 팬츠'로 바꾸면
+    키가 안 맞아 색 · 검색어가 None이 됐다.
+    """
+    w, o = make(t, [("outer", "숏패딩"), ("top", "맨투맨"), ("bottom", "데님 팬츠")], 2, 6)
+    colored = outfit_mod.Outfit(
+        pair_id=o.pair_id, pieces=o.pieces, pair_grade=o.pair_grade,
+        colors=("검정", "네이비", "진청"))
+    assert warmth_mod.judge(t, w, colored).outdoor == warmth_mod.COLD
+
+    fixed, after = warmth_mod.adjust(t, w, colored)
+    assert "기모 맨투맨" in fixed.item_names
+    assert after.outdoor == warmth_mod.OK
+    # 자리마다 색이 그대로 (맨투맨 자리는 네이비)
+    assert list(fixed.colors) == ["검정", "네이비", "진청"]
+    assert len(fixed.colors) == len(fixed.pieces)
+    for piece, chosen in fixed.colored_pieces():
+        assert chosen in piece.item.main_colors, (piece.item.name, chosen)
+
+
+def test_fleece_swap_skipped_when_color_not_in_main(t):
+    """기모 쪽 주력 색에 그 색이 없으면 바꾸지 않는다 (R9를 깨뜨리지 않게)."""
+    w, o = make(t, [("outer", "숏패딩"), ("top", "맨투맨"), ("bottom", "데님 팬츠")], 2, 6)
+    assert "버건디" in t.items["맨투맨"].sub_colors          # 주력 색은 아니다
+    assert "버건디" not in t.items["기모 맨투맨"].main_colors
+    colored = outfit_mod.Outfit(
+        pair_id=o.pair_id, pieces=o.pieces, pair_grade=o.pair_grade,
+        colors=("검정", "버건디", "진청"))
+    fixed, _after = warmth_mod.adjust(t, w, colored)
+    assert "기모 맨투맨" not in fixed.item_names             # 맨투맨 자리는 건너뛴다
+
+
 def test_adjust_is_deterministic(t):
     w, o = make(t, [("outer", "숏패딩"), ("top", "맨투맨"), ("bottom", "데님 팬츠")], 2, 6)
     a = warmth_mod.adjust(t, w, o)

@@ -62,6 +62,11 @@ def _colors_in_text(tables: Tables, text: str) -> list[str]:
     return [name for _, name in sorted(marks)]
 
 
+# 02 '색 배치'가 '쓰는 색 역할'에 순서를 적어 둔 칸 (지금은 하의 '어두운 쪽 우선').
+# slot_palettes가 그 순서로 정렬하고 allowed_colors가 그 순서를 쓴다.
+ORDERED_SLOTS: set[str] = set()
+
+
 def slot_palettes(tables: Tables) -> dict[str, tuple[str, ...]]:
     """02 '색 배치'의 '색' 칸에서 칸별 허용 색을 읽는다. 적힌 순서를 지킨다."""
     main_colors = tuple(
@@ -78,6 +83,7 @@ def slot_palettes(tables: Tables) -> dict[str, tuple[str, ...]]:
             # 하의: 03 '색 목록'의 밝기 열로 어두운 색을 앞에 (02 '색 배치' 하의 역할)
             rank = {"어두움": 0, "중간": 1, "밝음": 2}
             found.sort(key=lambda c: rank.get(tables.colors[c]["lightness"], 1))
+            ORDERED_SLOTS.add(slot)
         out[slot] = tuple(dict.fromkeys(found))
 
     # 신발은 D-08 · T-07이 엑셀 R8 문구보다 넓다
@@ -92,12 +98,19 @@ def slot_palettes(tables: Tables) -> dict[str, tuple[str, ...]]:
 
 
 def allowed_colors(tables: Tables, palettes, piece: Piece) -> tuple[str, ...]:
-    """R9: 그 아이템의 주력 색 ∩ 칸 허용 색. 너무 좁으면 주력 색 전체 (T-13)."""
+    """R9: 그 아이템의 주력 색 ∩ 칸 허용 색. 너무 좁으면 주력 색 전체 (T-13).
+
+    고르는 순서는 주력 색 순서다 (01 '안내': 주력 색은 많이 팔리는 색부터 =
+    '이 색부터 추천'). 단 02 '색 배치'가 칸에 순서를 적어 둔 곳(하의 '어두운 쪽 우선')은
+    그 순서를 따른다 — slot_palettes가 그렇게 정렬해 둔다.
+    """
     palette = palettes.get(piece.slot, ())
     main = piece.item.main_colors
     narrowed = tuple(c for c in main if c in palette)
     if len(narrowed) <= config.SLOT_COLOR_MIN_CHOICES:
         return main
+    if piece.slot in ORDERED_SLOTS:
+        return tuple(sorted(narrowed, key=palette.index))
     return narrowed
 
 
@@ -171,24 +184,29 @@ def _sky_only_inner(tables: Tables, slot: str, color: str) -> bool:
 
 
 def check_outfit_colors(tables: Tables, outfit: Outfit,
-                        colors: dict[str, str]) -> list[str] | None:
-    """R1 ~ R8을 확인한다. 통과하면 이유 목록, 걸리면 None."""
+                        colors: tuple[str | None, ...]) -> list[str] | None:
+    """R1 ~ R8을 확인한다. 통과하면 이유 목록, 걸리면 None.
+
+    colors는 outfit.pieces와 같은 순서다 (T-22).
+    """
     reasons: list[str] = []
-    worn = [(p.slot, colors[id(p)]) for p in outfit.pieces if id(p) in colors]
+    worn = [(p.slot, colors[i]) for i, p in enumerate(outfit.pieces)
+            if i < len(colors) and colors[i] is not None]
 
     # R5
-    for slot, color in worn:
-        if not _sky_only_inner(tables, slot, color):
+    for slot, chosen in worn:
+        if not _sky_only_inner(tables, slot, chosen):
             return None
 
     # R1 · R2 · R3 — 메인 칸끼리 (신발 · 레그웨어는 R8 · T-16으로 따로)
-    main = [(slot, color) for slot, color in worn if slot not in COLOR_COUNT_EXEMPT]
+    main = [(slot, chosen) for slot, chosen in worn if slot not in COLOR_COUNT_EXEMPT]
     for i, (slot_a, color_a) in enumerate(main):
         for slot_b, color_b in main[i + 1:]:
             if color_a == color_b:
                 # R7: 같은 색은 무채색만 (03 조합표 대각선은 판정이 없다)
-                if slot_a in ("top", "dress", "outer") and slot_b in ("bottom",) \
-                        or slot_b in ("top", "dress", "outer") and slot_a in ("bottom",):
+                upper, lower = ("top", "dress", "outer"), ("bottom",)
+                if ((slot_a in upper and slot_b in lower)
+                        or (slot_b in upper and slot_a in lower)):
                     if not _is_neutral(tables, color_a):
                         return None
                 continue
@@ -197,38 +215,37 @@ def check_outfit_colors(tables: Tables, outfit: Outfit,
                 return None
             if not direction_ok(tables, color_a, slot_a, color_b, slot_b):
                 return None
-            if grade == "도전":
-                reasons.append(f"색 짝 {color_a}–{color_b} '도전'")
-            else:
-                reasons.append(f"색 짝 {color_a}–{color_b} '추천'")
+            reasons.append(f"색 짝 {color_a}–{color_b} '{grade}'")
 
     # R4: 포인트 색은 한 칸만
-    points = [c for _, c in main if _is_point(tables, c)]
-    if len(points) > 1:
+    if sum(1 for _, c in main if _is_point(tables, c)) > 1:
         return None
 
     # R6: 신발 전부 + 이너 흰색을 빼고 3색 이하 (T-15)
-    counted = set()
-    for slot, color in worn:
-        if slot in COLOR_COUNT_EXEMPT:
-            continue
-        if slot == "inner" and color == "흰색":
-            continue
-        counted.add(color)
+    counted = {c for slot, c in worn
+               if slot not in COLOR_COUNT_EXEMPT and not (slot == "inner" and c == "흰색")}
     if len(counted) > 3:
         return None
 
     # R8: 신발은 하의 · 아우터와 같은 색이거나 기본 신발 색 (D-08 · T-07)
-    base_colors = {slot: color for slot, color in worn if slot in ("bottom", "outer")}
-    for piece in outfit.by_slot("shoes"):
-        color = colors.get(id(piece))
-        if color is None:
+    base_colors = {c for slot, c in worn if slot in ("bottom", "outer")}
+    for i, piece in enumerate(outfit.pieces):
+        if piece.slot != "shoes" or i >= len(colors) or colors[i] is None:
             continue
-        if color in config.SHOE_BASE_COLORS or color in base_colors.values():
+        if colors[i] in config.SHOE_BASE_COLORS or colors[i] in base_colors:
             continue
         return None
 
     return reasons
+
+
+def signature(outfit: Outfit, colors: tuple[str | None, ...]) -> tuple:
+    """T-17 색 묶음 — 아우터 · 상의(원피스) · 하의 색."""
+    by_slot: dict[str, str | None] = {}
+    for i, piece in enumerate(outfit.pieces):
+        if piece.slot in config.COLOR_SIGNATURE_SLOTS and piece.slot not in by_slot:
+            by_slot[piece.slot] = colors[i] if i < len(colors) else None
+    return tuple(by_slot.get(slot) for slot in config.COLOR_SIGNATURE_SLOTS)
 
 
 # --------------------------------------------------------------- 색 입히기
@@ -287,16 +304,21 @@ def _can_add(tables: Tables, slot: str, chosen_color: str,
 
 def apply(tables: Tables, outfit: Outfit, *, skin: str, personal_color: str,
           palettes=None, limit: int = 4) -> list[Outfit]:
-    """한 벌 하나에 색을 입힌 결과들 (앞쪽이 더 나은 색). 못 입히면 빈 목록."""
+    """한 벌 하나에 색을 입힌 결과들 (앞쪽이 더 나은 색). 못 입히면 빈 목록.
+
+    T-17 · A1-ⓐ: 변형은 **색 묶음(아우터 · 상의 · 하의)이 서로 다른 것**만 남긴다.
+    그전에는 깊이 우선 탐색이 마지막 칸부터 되짚어서 변형 N개가 신발 · 모자 색만
+    달랐고, 하의 색이 한 번도 안 바뀌었다.
+    """
     palettes = palettes or slot_palettes(tables)
     strong = pc_strong_slots(outfit)
 
     # 칸 순서: 얼굴 가까운 칸부터 (P3 · P5)
     order = sorted(
-        outfit.pieces,
-        key=lambda p: (0 if p.slot in strong else 1,
+        range(len(outfit.pieces)),
+        key=lambda i: (0 if outfit.pieces[i].slot in strong else 1,
                        ("outer", "top", "dress", "acc", "inner", "bottom",
-                        "hat", "legwear", "shoes").index(p.slot)))
+                        "hat", "legwear", "shoes").index(outfit.pieces[i].slot)))
 
     def options(piece: Piece) -> list[str]:
         colors = list(allowed_colors(tables, palettes, piece))
@@ -309,43 +331,49 @@ def apply(tables: Tables, outfit: Outfit, *, skin: str, personal_color: str,
                                                 personal_color=personal_color))
         return colors
 
-    choices = [options(piece) for piece in order]
-
-    results: list[Outfit] = []
-    chosen: dict[int, str] = {}
+    choices = [options(outfit.pieces[i]) for i in order]
+    chosen: list[str | None] = [None] * len(outfit.pieces)
     placed: list[tuple[str, str]] = []
+    results: list[Outfit] = []
+    seen_signatures: set[tuple] = set()
+    nodes = [0]
 
-    def walk(index: int) -> None:
-        if len(results) >= limit:
+    def walk(step: int) -> None:
+        if len(results) >= limit or nodes[0] >= config.MAX_COLOR_NODES_PER_SHAPE:
             return
-        if index == len(order):
-            reasons = check_outfit_colors(tables, outfit, chosen)
+        if step == len(order):
+            nodes[0] += 1
+            colors = tuple(chosen)
+            sig = signature(outfit, colors)
+            if sig in seen_signatures:
+                return                      # 색 묶음이 같은 변형은 버린다 (T-17)
+            reasons = check_outfit_colors(tables, outfit, colors)
             if reasons is None:
                 return
-            by_name = {f"{p.slot}:{p.item.name}": chosen[id(p)]
-                       for p in outfit.pieces if id(p) in chosen}
+            seen_signatures.add(sig)
             pc_hits = sum(
-                1 for piece in outfit.pieces
-                if piece.slot in strong and id(piece) in chosen
-                and pc_grade(tables, chosen[id(piece)], skin=skin,
+                1 for i, piece in enumerate(outfit.pieces)
+                if piece.slot in strong and colors[i] is not None
+                and pc_grade(tables, colors[i], skin=skin,
                              personal_color=personal_color) == PC_RECOMMEND)
             results.append(replace(
                 outfit,
-                colors=by_name,
+                colors=colors,
                 reasons=outfit.reasons + tuple(dict.fromkeys(reasons)) + (
                     f"퍼스널컬러 '추천' 색 {pc_hits}칸 (P3 · P6)",)))
             return
 
-        piece = order[index]
-        for color in choices[index]:
+        index = order[step]
+        piece = outfit.pieces[index]
+        for color in choices[step]:
             if not _can_add(tables, piece.slot, color, placed):
                 continue
-            chosen[id(piece)] = color
+            chosen[index] = color
             placed.append((piece.slot, color))
-            walk(index + 1)
+            walk(step + 1)
             placed.pop()
-            del chosen[id(piece)]
-            if len(results) >= limit:
+            chosen[index] = None
+            if len(results) >= limit or nodes[0] >= config.MAX_COLOR_NODES_PER_SHAPE:
                 return
 
     walk(0)

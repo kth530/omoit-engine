@@ -23,10 +23,11 @@ HEATTECH_BOTTOM_CLO = 0.15  # 히트텍 하의까지 입으면 (01 '아이템 �
 MAX_PAIRS_PER_RUN = 200        # 2단계에서 남길 상하의 조합 수
 MAX_OVERLAYS_PER_PAIR = 2      # 덧입기 · 이너 가지 (덧입기 없는 벌을 먼저 센다)
 MAX_OUTERS_PER_PAIR = 3        # 아우터 가지
-MAX_SHOES_PER_PAIR = 2         # 신발 가지
-MAX_SHAPES_PER_PAIR = 6        # 한 조합에서 만들 형태 수
+MAX_SHOES_PER_PAIR = 5         # 신발 가지 (T-18)
+MAX_SHAPES_PER_PAIR = 8        # 한 조합에서 만들 형태 수
 MAX_OUTFITS_PER_RUN = 1200     # 색을 입힐 형태 수 전체
-MAX_COLORINGS_PER_SHAPE = 2    # 형태 하나에 입혀 볼 색 조합 수
+MAX_COLORINGS_PER_SHAPE = 3    # 형태 하나에 입혀 볼 색 조합 수 (색 묶음이 서로 다른 것, T-17)
+MAX_COLOR_NODES_PER_SHAPE = 4000  # 색 찾기에서 훑을 가지 수 상한 (결과 고정용)
 
 # ------------------------------------------------------- 칸 이름 (PRODUCT 8장)
 
@@ -136,8 +137,9 @@ COLOR_DIRECTION_OVERRIDE = {
 
 # rank.py가 이 순서대로 비교한다 (작을수록 앞). 바꾸면 tests/test_rank.py도 함께 고친다.
 RANK_KEYS = (
-    "warmth",           # 적당 0 < 조금 벗어남 1 < 많이 벗어남 2
+    "warmth",           # 적당 · M1 0 < 조금 벗어남 1 < 많이 벗어남 2 (T-20)
     "pair_grade",       # 기본 0 < 가능 1
+    "tier2",            # 2순위 아이템 수 (T-01, 12/3 추가)
     "style_caution",    # '주의' 수
     "wet_light_bottom",  # T-09: 비 · 눈에 밝은 하의면 1
     "color_challenge",  # '도전' 쌍 수
@@ -149,3 +151,26 @@ RANK_KEYS = (
 
 # T-04: 코디 3개에 같은 상하의 조합 ID를 두 번 쓰지 않는다
 UNIQUE_PAIR_PER_RESULT = True
+
+# ------------------------------------------ T-17 · T-19: 코디 3개의 다양성
+
+# T-17: 세 벌의 색 묶음(아우터 · 상의 · 하의)이 서로 같으면 안 된다 (OQ-14 B).
+# 묶음을 만드는 칸 — 신발 · 모자 · 소품 · 레그웨어는 보지 않는다.
+COLOR_SIGNATURE_SLOTS = ("outer", "top", "dress", "bottom")
+UNIQUE_COLOR_SIGNATURE = True
+
+# T-19: 신발은 가능하면 서로 다르게 (못 채우면 겹쳐도 된다)
+PREFER_UNIQUE_SHOES = True
+
+# ------------------------------------------------- T-18: 신발 고르는 기준
+
+# 02 '신발 · 소품'은 "신발 = 스타일만"이다. 기본템은 상하의용 개념이라 신발엔 안 쓴다.
+SHOE_FIT_ORDER = ("OK", "주의")
+COUNT_BASIC_FOR_SHOES = False
+
+# ------------------------------------- T-21: 롱패딩은 '실용 아우터'
+
+PRACTICAL_OUTERS = ("롱패딩",)
+PRACTICAL_MAX_PER_RESULT = 1      # 코디 3개 중 최대 1개
+PRACTICAL_ALLOWED_FIRST = False   # 1순위 불가
+COLD_WAVE_TEMP = -12              # 한파 기준 (01 '안내 메시지' M8)

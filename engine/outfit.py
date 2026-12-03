@@ -8,7 +8,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, replace
 
 from . import config
 from .candidates import Candidate
@@ -25,6 +25,7 @@ class Piece:
     cool: bool = False
     optional: bool = False     # '있으면 좋다' 칸 (장갑 · 볼캡 · 스타킹 …)
     role: str = ""             # outer2 = 속 아우터, over = 덧입기
+    tier: int = 1              # 1순위 · 2순위 (01 '안내': 2순위는 뒤쪽 순위로, T-01)
 
     @property
     def clo(self) -> float:
@@ -42,10 +43,31 @@ class Outfit:
     pair_grade: str
     style_caution: int = 0
     reasons: tuple[str, ...] = ()
-    colors: dict[str, str] = field(default_factory=dict)   # 5단계에서 채운다
+    # 색은 pieces와 같은 순서의 목록으로 둔다 (T-22). 아이템 이름을 키로 쓰면
+    # 6단계에서 기모 아이템으로 바꿀 때 이름이 달라져 색을 잃는다.
+    colors: tuple[str | None, ...] = ()
 
     def by_slot(self, slot: str) -> list[Piece]:
         return [p for p in self.pieces if p.slot == slot]
+
+    def color_at(self, index: int) -> str | None:
+        return self.colors[index] if index < len(self.colors) else None
+
+    def colored_pieces(self):
+        """(조각, 색) 짝. 색이 아직 없으면 None."""
+        for i, piece in enumerate(self.pieces):
+            yield piece, self.color_at(i)
+
+    def color_of_slot(self, slot: str) -> str | None:
+        for piece, chosen in self.colored_pieces():
+            if piece.slot == slot:
+                return chosen
+        return None
+
+    @property
+    def tier2_count(self) -> int:
+        """2순위 아이템 수 (T-01 정렬 3기준). 선택 칸은 세지 않는다."""
+        return sum(1 for p in self.pieces if p.tier == 2 and not p.optional)
 
     def first(self, slot: str) -> Piece | None:
         got = self.by_slot(slot)
@@ -123,14 +145,15 @@ def build_pairs(tables: Tables, weather: Weather, cands: dict[str, list[Candidat
         if top is None:
             continue
         if pair["kind"] == "원피스":
-            pieces = [Piece(slot="dress", item=top.item, cool=top.cool)]
+            pieces = [Piece(slot="dress", item=top.item, cool=top.cool, tier=top.tier)]
             bottom = None
         else:
             bottom = by_name.get(pair["bottom"])
             if bottom is None:
                 continue
-            pieces = [Piece(slot="top", item=top.item, cool=top.cool),
-                      Piece(slot="bottom", item=bottom.item, cool=bottom.cool)]
+            pieces = [Piece(slot="top", item=top.item, cool=top.cool, tier=top.tier),
+                      Piece(slot="bottom", item=bottom.item, cool=bottom.cool,
+                            tier=bottom.tier)]
 
         base = Outfit(
             pair_id=pair_id,
@@ -143,7 +166,8 @@ def build_pairs(tables: Tables, weather: Weather, cands: dict[str, list[Candidat
         # 기모 짝: 같은 조합 ID로 상의 · 하의를 기모 아이템으로 바꾼 변형
         for target, cand in _fleece_swaps(tables, pair, by_name):
             swapped = [p for p in pieces if p.slot != target]
-            swapped.append(Piece(slot=target, item=cand.item, cool=cand.cool))
+            swapped.append(Piece(slot=target, item=cand.item, cool=cand.cool,
+                                 tier=cand.tier))
             swapped.sort(key=lambda p: ("top", "bottom", "dress").index(p.slot))
             out.append(Outfit(
                 pair_id=pair_id,
@@ -210,7 +234,8 @@ def add_outers(tables: Tables, weather: Weather, outfit: Outfit,
         if tables.excluded_together(list(names) + [cand.item.name]) == "X":
             continue
 
-        pieces = list(outfit.pieces) + [Piece(slot="outer", item=cand.item, cool=cand.cool)]
+        pieces = list(outfit.pieces) + [
+            Piece(slot="outer", item=cand.item, cool=cand.cool, tier=cand.tier)]
         with_outer = outfit.with_pieces(
             pieces,
             reasons=(f"아우터 {cand.item.name}: 상하의 스타일과 {fit}",))
@@ -241,7 +266,8 @@ def _add_second_layer(tables: Tables, outfit: Outfit, cands, outer: Item) -> lis
         if len(outfit.by_slot("outer")) + 1 > config.MAX_OUTER_LAYERS:
             continue
         pieces = list(outfit.pieces) + [
-            Piece(slot="outer", item=cand.item, cool=cand.cool, role="outer2")]
+            Piece(slot="outer", item=cand.item, cool=cand.cool, role="outer2",
+                  tier=cand.tier)]
         out.append(outfit.with_pieces(
             pieces,
             reasons=(f"아우터 두 겹 {row['id']} '{row['grade']}': "
@@ -272,7 +298,7 @@ def add_overlays(tables: Tables, outfit: Outfit, cands, *, sex: str) -> list[Out
         if slot == "top" and outfit.first("dress"):
             continue
         pieces = list(outfit.pieces) + [
-            Piece(slot=slot, item=cand.item, cool=cand.cool,
+            Piece(slot=slot, item=cand.item, cool=cand.cool, tier=cand.tier,
                   role="over" if kind.startswith("덧입기") else "")]
         results.append(replace(
             outfit.with_pieces(pieces, reasons=(f"{name}: 덧입기 · 이너로 {fit}",)),
@@ -283,8 +309,12 @@ def add_overlays(tables: Tables, outfit: Outfit, cands, *, sex: str) -> list[Out
 # ------------------------------- 4단계 신발 · 레그웨어 · 모자 · 소품
 
 def add_shoes(tables: Tables, outfit: Outfit, cands, *, sex: str) -> list[Outfit]:
-    """상하의 스타일에 맞는 신발. 기온 · 비 · 눈은 1단계에서 이미 걸렀다."""
-    out = []
+    """상하의 스타일에 맞는 신발. 기온 · 비 · 눈은 1단계에서 이미 걸렀다.
+
+    T-18: 기본템을 보지 않고 스타일 궁합(OK > 주의)으로만 고른다
+    (02 '신발 · 소품': "신발 = 스타일만"). 같은 궁합이면 표의 ID 순.
+    """
+    scored: list[tuple[int, str, Outfit]] = []
     names = set(outfit.item_names)
     for cand in cands.get("shoes", []):
         entry = tables.shoes.get(cand.item.name)
@@ -297,10 +327,16 @@ def add_shoes(tables: Tables, outfit: Outfit, cands, *, sex: str) -> list[Outfit
             continue
         if tables.excluded_together(list(names) + [cand.item.name]) == "X":
             continue
-        pieces = list(outfit.pieces) + [Piece(slot="shoes", item=cand.item)]
-        out.append(replace(
+        pieces = list(outfit.pieces) + [
+            Piece(slot="shoes", item=cand.item, tier=cand.tier)]
+        built = replace(
             outfit.with_pieces(pieces, reasons=(f"신발 {cand.item.name}: 스타일 {fit}",)),
-            style_caution=outfit.style_caution + (1 if fit == "주의" else 0)))
+            style_caution=outfit.style_caution + (1 if fit == "주의" else 0))
+        rank = config.SHOE_FIT_ORDER.index(fit) if fit in config.SHOE_FIT_ORDER else 9
+        scored.append((rank, cand.item.id, built))
+
+    scored.sort(key=lambda row: (row[0], row[1]))
+    out = [row[2] for row in scored[:config.MAX_SHOES_PER_PAIR]]
     return out or [outfit]
 
 
@@ -350,13 +386,14 @@ def add_accessories(tables: Tables, weather: Weather, outfit: Outfit, cands, *,
                 continue
             if not _hat_allowed(tables, outfit, name, sex):
                 continue
-            pieces.append(Piece(slot="hat", item=item, optional=True))
+            pieces.append(Piece(slot="hat", item=item, optional=True,
+                                tier=by_name[name].tier))
             reasons.append(f"{name}: 기온 {rule['temp_rule']} · 스타일 맞음 (D-11)")
             hat_done = True
         elif item.slot == "레그웨어":
             if not _legwear_allowed(outfit, name):
                 continue
-            pieces.append(Piece(slot="legwear", item=item,
+            pieces.append(Piece(slot="legwear", item=item, tier=by_name[name].tier,
                                 optional=config.LEGWEAR_OPTIONAL))
             reasons.append(f"{name}: 스커트 · 원피스에 선택으로 (D-10 · T-05)")
         else:
@@ -365,7 +402,8 @@ def add_accessories(tables: Tables, weather: Weather, outfit: Outfit, cands, *,
                 optional = False
             if not outfit.has_outer and name == "목도리":
                 continue                               # 02: 아우터를 붙인 한 벌에만
-            pieces.append(Piece(slot="acc", item=item, optional=optional))
+            pieces.append(Piece(slot="acc", item=item, optional=optional,
+                                tier=by_name[name].tier))
             reasons.append(f"{name}: 기온 {rule['temp_rule']}"
                            + (" · 선택 (D-11)" if optional else ""))
 
@@ -400,16 +438,22 @@ def _legwear_allowed(outfit: Outfit, name: str) -> bool:
 # ------------------------------------------------------------------ 전체
 
 def _prefer(outfits: list[Outfit], limit: int) -> list[Outfit]:
-    """'주의'가 적고 기본템이 많고 조각이 적은 쪽을 앞에 두고 잘라낸다.
+    """'주의'가 적고 2순위가 적고 기본템이 많고 조각이 적은 쪽을 앞에 두고 잘라낸다.
 
     표에 없는 상한이라 config에 모아 두었다. 자르는 순서는 표의 뜻을 따른다
-    (스타일 '주의'는 순위 낮춤 · 기본템은 초보에게 먼저).
+    (스타일 '주의'는 순위 낮춤 · 2순위는 뒤쪽 순위로 · 기본템은 초보에게 먼저).
+    신발의 기본템은 세지 않는다 (T-18) — 기본템은 상하의용 개념이다.
     """
+    def basic_count(o: Outfit) -> int:
+        return sum(1 for p in o.pieces if p.item.basic
+                   and (config.COUNT_BASIC_FOR_SHOES or p.slot != "shoes"))
+
     ordered = sorted(outfits, key=lambda o: (
         o.style_caution,
-        -sum(1 for p in o.pieces if p.item.basic),
+        o.tier2_count,
+        -basic_count(o),
         len(o.pieces),
-        o.item_names,
+        tuple(p.item.id for p in o.pieces),
     ))
     return ordered[:limit]
 

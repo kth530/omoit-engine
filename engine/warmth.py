@@ -35,6 +35,9 @@ class Warmth:
     target: tuple[float, float]
     indoor_max: float | None
     messages: tuple[str, ...]
+    # T-20: 히트텍으로 채울 수 있는 '조금 추움'을 정렬에서 '적당'과 같이 볼 구간인가
+    # (구간의 아우터 필요도가 '없음'이면 안 본다 — 30℃에 히트텍 안내는 말이 안 된다)
+    heattech_counts: bool = False
 
     @property
     def off_by(self) -> float:
@@ -84,15 +87,23 @@ def judge(tables: Tables, weather: Weather, outfit: Outfit) -> Warmth:
         target=(low, high),
         indoor_max=indoor_max,
         messages=tuple(messages),
+        heattech_counts=weather.outer_need != "없음",
     )
 
 
-def _fleece_twin(tables: Tables, piece: Piece) -> Piece | None:
-    """같은 옷의 기모 버전 (별도 아이템)."""
+def _fleece_twin(tables: Tables, piece: Piece, color: str | None) -> Piece | None:
+    """같은 옷의 기모 버전 (별도 아이템).
+
+    색은 자리로 남으므로(T-22) 바꿔도 그대로 쓰는데, 기모 쪽 주력 색에 그 색이
+    없으면 R9를 깨뜨리니 바꾸지 않는다.
+    """
     twin = tables.items.get(f"기모 {piece.item.name}")
     if twin is None or twin.slot != piece.item.slot:
         return None
-    return Piece(slot=piece.slot, item=twin, optional=piece.optional, role=piece.role)
+    if color is not None and color not in twin.main_colors:
+        return None
+    return Piece(slot=piece.slot, item=twin, optional=piece.optional,
+                 role=piece.role, tier=piece.tier)
 
 
 def _cool_twin(piece: Piece) -> Piece | None:
@@ -112,15 +123,18 @@ def adjust(tables: Tables, weather: Weather, outfit: Outfit) -> tuple[Outfit, Wa
         return outfit, current
 
     want_warmer = current.outdoor == COLD
-    make_twin = _fleece_twin if want_warmer else _cool_twin
 
     for slot in SWAP_SLOTS:
-        for piece in outfit.by_slot(slot):
-            twin = (make_twin(tables, piece) if want_warmer else make_twin(piece))
+        for index, piece in enumerate(outfit.pieces):
+            if piece.slot != slot:
+                continue
+            twin = (_fleece_twin(tables, piece, outfit.color_at(index))
+                    if want_warmer else _cool_twin(piece))
             if twin is None:
                 continue
+            # 색은 pieces와 같은 자리에 있어서 바꿔도 따라온다 (T-22)
             swapped = outfit.with_pieces(
-                [twin if p is piece else p for p in outfit.pieces],
+                [twin if i == index else p for i, p in enumerate(outfit.pieces)],
                 reasons=(f"{piece.item.name} → {twin.item.name}"
                          if want_warmer else
                          f"{piece.item.name}을 린넨 · 쿨 버전으로",))
@@ -131,10 +145,19 @@ def adjust(tables: Tables, weather: Weather, outfit: Outfit) -> tuple[Outfit, Wa
     return outfit, current
 
 
-def warmth_rank(warmth: Warmth) -> int:
-    """정렬용: 적당 0 < 조금 벗어남 1 < 많이 벗어남 2 (engine-design 4장 1번)."""
-    if warmth.outdoor == OK and warmth.indoor == OK:
+def warmth_rank(warmth: Warmth, *, heattech_gap: float = 0.0) -> int:
+    """정렬용: 적당 0 < 조금 벗어남 1 < 많이 벗어남 2 (engine-design 4장 1번).
+
+    T-20: 히트텍으로 채울 수 있는 '조금 추움'(M1 — 부족분이 히트텍 clo 이하)은
+    '적당'과 같은 0으로 본다. 아우터를 안 입는 구간(28℃ 이상 등)에서는 안 쓴다.
+    """
+    if warmth.indoor != OK:
+        return 2
+    if warmth.outdoor == OK:
         return 0
-    if warmth.off_by <= 0.2 and warmth.indoor == OK:
+    if (warmth.heattech_counts and warmth.outdoor == COLD
+            and warmth.off_by <= heattech_gap):
+        return 0
+    if warmth.off_by <= 0.2:
         return 1
     return 2
