@@ -1,0 +1,206 @@
+"""5단계 색 입히기 (R1~R9 · P1~P6)."""
+
+import pytest
+
+from engine import candidates, color, config, load, outfit as outfit_mod, weather
+
+
+@pytest.fixture(scope="module")
+def t():
+    return load.load()
+
+
+@pytest.fixture(scope="module")
+def palettes(t):
+    return color.slot_palettes(t)
+
+
+def build_one(t, temp_min, temp_max, sex="공용", pick=None):
+    w = weather.read(t, temp_min=temp_min, temp_max=temp_max)
+    c = candidates.collect_with_legwear(t, w, sex=sex)
+    built = outfit_mod.build(t, w, c, sex=sex)
+    if pick:
+        return next(o for o in built if pick(o))
+    return built[0]
+
+
+# ------------------------------------------------- 칸별 허용 색 (R9 · T-13)
+
+def test_palettes_follow_sheet(t, palettes):
+    # 02 '색 배치' 아우터 줄 7색
+    assert palettes["outer"] == ("검정", "차콜", "네이비", "베이지", "카키", "브라운", "그레이")
+    # '메인 색 전부 + 버건디 · 카키' → 하늘만 빠진 13색
+    assert set(palettes["top"]) == set(t.colors) - {"하늘"}
+    # 이너는 흰색이 1순위, '라이트그레이'를 '그레이'로 잘못 읽지 않는다
+    assert palettes["inner"] == ("흰색", "라이트그레이", "하늘")
+    # 하의는 어두운 쪽 우선 (03 '색 목록' 밝기)
+    assert palettes["bottom"][0] in ("검정", "차콜", "네이비")
+    # 신발 · 레그웨어는 D-08 · T-07 · T-16
+    assert palettes["shoes"] == tuple(config.SHOE_BASE_COLORS)
+    assert palettes["legwear"] == tuple(config.SHOE_BASE_COLORS)
+
+
+def test_r9_within_main_colors(t, palettes):
+    mm = outfit_mod.Piece(slot="top", item=t.items["맨투맨"])
+    got = color.allowed_colors(t, palettes, mm)
+    assert set(got) <= set(t.items["맨투맨"].main_colors)
+
+
+def test_t13_widens_when_too_narrow(t, palettes):
+    """T-13: 아우터 허용 색 ∩ 주력 색이 1개 이하면 주력 색 전체."""
+    long_padding = t.items["롱패딩"]
+    assert set(long_padding.main_colors) & set(palettes["outer"]) == {"검정"}
+    piece = outfit_mod.Piece(slot="outer", item=long_padding)
+    assert color.allowed_colors(t, palettes, piece) == long_padding.main_colors
+    assert "흰색" in color.allowed_colors(t, palettes, piece)
+    # 좁지 않은 아우터는 그대로 좁혀서 쓴다
+    coat = outfit_mod.Piece(slot="outer", item=t.items["겨울 울 코트"])
+    got = color.allowed_colors(t, palettes, coat)
+    assert set(got) <= set(palettes["outer"])
+
+
+# --------------------------------------------------------- 퍼스널컬러 P1 ~ P6
+
+def test_pc_grade_uses_season_when_known(t):
+    # P2: 둘 다 있으면 4계절 표만
+    assert color.pc_grade(t, "하늘", skin="어두운 피부", personal_color="여름쿨") == "추천"
+    # 모르면 피부 밝기 표
+    assert color.pc_grade(t, "하늘", skin="어두운 피부", personal_color="모름") == "피하기"
+    assert color.pc_grade(t, "연청", skin="밝은 피부", personal_color="") == "추천"
+
+
+def test_pc_strong_slots_include_outer_only_with_outer(t):
+    """D-16: '아우터(봄 · 가을 · 겨울)' = 그 코디에 아우터가 있을 때."""
+    no_outer = build_one(t, 20, 22, pick=lambda o: not o.has_outer)
+    assert "outer" not in color.pc_strong_slots(no_outer)
+    assert "top" in color.pc_strong_slots(no_outer)
+
+    with_outer = build_one(t, 2, 6, pick=lambda o: o.has_outer)
+    assert "outer" in color.pc_strong_slots(with_outer)
+    # T-06: 목도리가 붙으면 소품도 강하게
+    if "목도리" in with_outer.item_names:
+        assert "acc" in color.pc_strong_slots(with_outer)
+
+
+def test_avoid_colors_dropped_on_face_slots(t, palettes):
+    """P3: 얼굴 가까운 칸에 '피하기' 색은 안 쓴다."""
+    o = build_one(t, 18, 21, sex="여성")
+    got = color.apply(t, o, skin="어두운 피부", personal_color="가을웜", palettes=palettes)
+    assert got
+    strong = color.pc_strong_slots(got[0])
+    for key, chosen in got[0].colors.items():
+        slot = key.split(":")[0]
+        if slot in strong:
+            assert color.pc_grade(t, chosen, skin="어두운 피부",
+                                  personal_color="가을웜") != "피하기", key
+
+
+# ------------------------------------------------------- 한 벌 색 규칙 R1 ~ R8
+
+def pieces_of(o):
+    return {p.slot: p for p in o.pieces}
+
+
+def test_r1_r2_only_recommend_or_challenge(t, palettes):
+    for temp in (2, 10, 18, 25):
+        o = build_one(t, temp, temp + 4, sex="여성")
+        for colored in color.apply(t, o, skin="중간 피부", personal_color="모름",
+                                   palettes=palettes):
+            worn = [(k.split(":")[0], v) for k, v in colored.colors.items()
+                    if k.split(":")[0] not in color.COLOR_COUNT_EXEMPT]
+            for i, (_, a) in enumerate(worn):
+                for _, b in worn[i + 1:]:
+                    if a == b:
+                        continue
+                    assert t.pair_grade(a, b) in color.USABLE_GRADES, (a, b)
+
+
+def test_r4_one_point_color(t, palettes):
+    for temp in (6, 14, 22):
+        o = build_one(t, temp, temp + 4, sex="여성")
+        for colored in color.apply(t, o, skin="중간 피부", personal_color="모름",
+                                   palettes=palettes):
+            points = [v for k, v in colored.colors.items()
+                      if k.split(":")[0] not in color.COLOR_COUNT_EXEMPT
+                      and t.colors[v]["group"] == "강조색"]
+            assert len(points) <= 1
+
+
+def test_r5_sky_not_main(t, palettes):
+    for temp in (10, 16, 24):
+        o = build_one(t, temp, temp + 4, sex="여성")
+        for colored in color.apply(t, o, skin="밝은 피부", personal_color="여름쿨",
+                                   palettes=palettes):
+            for key, chosen in colored.colors.items():
+                if chosen == "하늘":
+                    assert key.split(":")[0] in ("inner", "top"), key
+
+
+def test_r6_three_colors_excluding_shoes(t, palettes):
+    """T-15: 신발 전부 + 이너 흰색을 빼고 3색 이하."""
+    for temp in (0, 8, 16, 24):
+        o = build_one(t, temp, temp + 4, sex="여성")
+        for colored in color.apply(t, o, skin="중간 피부", personal_color="모름",
+                                   palettes=palettes):
+            counted = {v for k, v in colored.colors.items()
+                       if k.split(":")[0] not in color.COLOR_COUNT_EXEMPT
+                       and not (k.split(":")[0] == "inner" and v == "흰색")}
+            assert len(counted) <= 3, colored.colors
+
+
+def test_r7_same_color_only_neutral(t, palettes):
+    for temp in (4, 12, 20):
+        o = build_one(t, temp, temp + 4, sex="여성")
+        for colored in color.apply(t, o, skin="중간 피부", personal_color="모름",
+                                   palettes=palettes):
+            by_slot = {k.split(":")[0]: v for k, v in colored.colors.items()}
+            top = by_slot.get("top") or by_slot.get("dress")
+            bottom = by_slot.get("bottom")
+            if top and bottom and top == bottom:
+                assert t.colors[top]["group"] == "무채색", top
+
+
+def test_r8_shoe_colors(t, palettes):
+    for temp in (2, 14, 26):
+        o = build_one(t, temp, temp + 4, sex="여성")
+        for colored in color.apply(t, o, skin="중간 피부", personal_color="모름",
+                                   palettes=palettes):
+            by_slot = {k.split(":")[0]: v for k, v in colored.colors.items()}
+            shoes = by_slot.get("shoes")
+            if shoes is None:
+                continue
+            assert (shoes in config.SHOE_BASE_COLORS
+                    or shoes in (by_slot.get("bottom"), by_slot.get("outer")))
+
+
+def test_r3_direction(t):
+    """R3: 버건디는 상의 쪽. 하의 버건디는 막는다."""
+    assert color.direction_ok(t, "버건디", "top", "차콜", "bottom") is True
+    assert color.direction_ok(t, "버건디", "bottom", "차콜", "top") is False
+    # T-14: 흰색–브라운은 방향을 강제하지 않는다
+    assert color.direction_ok(t, "흰색", "top", "브라운", "bottom") is True
+    assert color.direction_ok(t, "브라운", "top", "흰색", "bottom") is True
+    # 방향 조건이 없는 쌍은 늘 통과
+    assert color.direction_ok(t, "네이비", "top", "연청", "bottom") is True
+
+
+# ----------------------------------------------------------------- 결과 모양
+
+def test_apply_returns_reasons_and_is_deterministic(t, palettes):
+    o = build_one(t, 8, 14, sex="여성")
+    a = color.apply(t, o, skin="중간 피부", personal_color="모름", palettes=palettes)
+    b = color.apply(t, o, skin="중간 피부", personal_color="모름", palettes=palettes)
+    assert a and [x.colors for x in a] == [x.colors for x in b]
+    assert any("색 짝" in r for r in a[0].reasons)
+    assert any(r.startswith("퍼스널컬러 '추천' 색 ") for r in a[0].reasons)
+    assert color.count_pc_recommend(a[0]) >= 0
+    assert color.count_challenges(a[0]) == sum(
+        1 for r in a[0].reasons if "'도전'" in r)
+
+
+def test_every_worn_piece_gets_a_color(t, palettes):
+    o = build_one(t, 6, 12, sex="여성")
+    colored = color.apply(t, o, skin="중간 피부", personal_color="모름",
+                          palettes=palettes)[0]
+    for piece in o.pieces:
+        assert f"{piece.slot}:{piece.item.name}" in colored.colors

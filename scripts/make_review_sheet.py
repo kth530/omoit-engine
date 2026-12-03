@@ -1,0 +1,281 @@
+#!/usr/bin/env python3
+"""대표 상황 30개를 엔진에 돌려 검수용 엑셀을 만든다 (engine-design 7장).
+
+쓰는 법:
+    python scripts/make_review_sheet.py
+
+두 사람이 '이상함' 칸에 O를 찍고 무엇이 이상한지 적는다. 고칠 곳이 엔진인지
+표(엑셀)인지 나눠 적으면 반영할 때 섞이지 않는다.
+
+상황 30개 = 기온 구간 11개 전부 × 성별 2 × 피부 밝기 3 · 퍼스널컬러 4계절 + 모름
+× 선호 스타일. 비 · 눈과 일교차 큰 날도 넣었다. 같은 입력이면 같은 시트가 나온다.
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+from openpyxl import Workbook
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+from openpyxl.utils import get_column_letter
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from engine import config, load                      # noqa: E402
+from engine.recommend import Request, recommend      # noqa: E402
+
+OUT = ROOT / "review" / "engine_v0_review.xlsx"
+
+# 대표 상황 30개 — (기온 최저, 최고, 성별, 피부 밝기, 퍼스널컬러, 선호 스타일, 비·눈)
+SITUATIONS = [
+    (-15, -10, "여성", "밝은 피부", "모름", (), False),
+    (-15, -8, "남성", "어두운 피부", "겨울쿨", ("미니멀",), False),
+    (-5, 2, "여성", "중간 피부", "가을웜", (), False),
+    (-5, 3, "남성", "밝은 피부", "모름", ("캐주얼",), False),
+    (2, 6, "여성", "어두운 피부", "모름", ("스트릿",), False),
+    (2, 8, "남성", "중간 피부", "봄웜", ("아메카지",), False),
+    (6, 10, "여성", "밝은 피부", "여름쿨", ("페미닌",), False),
+    (6, 12, "남성", "어두운 피부", "모름", (), False),
+    (6, 17, "여성", "중간 피부", "모름", ("캐주얼",), False),       # 일교차 11℃
+    (10, 13, "남성", "밝은 피부", "겨울쿨", ("포멀",), False),
+    (10, 14, "여성", "어두운 피부", "모름", ("시크",), False),
+    (10, 15, "남성", "중간 피부", "모름", (), True),                # 비 · 눈
+    (14, 18, "여성", "밝은 피부", "봄웜", ("걸리시",), False),
+    (14, 19, "남성", "어두운 피부", "모름", ("댄디",), False),
+    (14, 24, "여성", "중간 피부", "여름쿨", (), False),             # 일교차 10℃
+    (18, 21, "남성", "밝은 피부", "모름", ("스포티",), False),
+    (18, 22, "여성", "어두운 피부", "가을웜", ("미니멀",), False),
+    (18, 23, "남성", "중간 피부", "모름", ("레트로",), False),
+    (21, 24, "여성", "밝은 피부", "모름", ("프레피",), False),
+    (21, 25, "남성", "어두운 피부", "봄웜", (), False),
+    (21, 26, "여성", "중간 피부", "모름", ("고프코어",), True),     # 비 · 눈
+    (24, 28, "남성", "밝은 피부", "겨울쿨", ("캐주얼",), False),
+    (24, 29, "여성", "어두운 피부", "모름", ("걸리시", "캐주얼"), False),
+    (24, 30, "남성", "중간 피부", "여름쿨", ("미니멀", "포멀"), False),
+    (29, 33, "여성", "밝은 피부", "모름", (), False),
+    (29, 34, "남성", "어두운 피부", "가을웜", ("스트릿",), False),
+    (29, 35, "여성", "중간 피부", "봄웜", ("페미닌",), False),
+    (36, 39, "남성", "밝은 피부", "모름", ("스포티",), False),
+    (36, 40, "여성", "어두운 피부", "여름쿨", (), False),
+    (36, 41, "남성", "중간 피부", "모름", ("캐주얼",), False),
+]
+
+SLOT_LABEL = {
+    "outer": "아우터",
+    "top": "상의",
+    "inner": "이너",
+    "bottom": "하의",
+    "dress": "원피스",
+    "shoes": "신발",
+    "legwear": "레그웨어",
+    "acc": "소품",
+    "hat": "모자",
+}
+SLOT_ORDER = ("outer", "top", "inner", "dress", "bottom", "legwear", "shoes", "acc", "hat")
+
+HEAD_FILL = PatternFill("solid", fgColor="D9E1F2")
+CHECK_FILL = PatternFill("solid", fgColor="FFF2CC")
+THIN = Side(style="thin", color="BFBFBF")
+BORDER = Border(left=THIN, right=THIN, top=THIN, bottom=THIN)
+
+
+def main() -> int:
+    tables = load.load()
+    book = Workbook()
+    _guide(book.active, tables)
+    _situations(book.create_sheet("상황 30개"))
+    results = [(i, s, recommend(_request(s), tables))
+               for i, s in enumerate(SITUATIONS, start=1)]
+    _outfits(book.create_sheet("코디"), results)
+    _items(book.create_sheet("아이템 · 검색어"), results)
+
+    OUT.parent.mkdir(parents=True, exist_ok=True)
+    book.save(OUT)
+    rows = sum(len(r["outfits"]) for _, _, r in results)
+    print(f"{OUT.relative_to(ROOT)} — 상황 {len(SITUATIONS)}개 · 코디 {rows}개")
+    return 0
+
+
+def _request(situation) -> Request:
+    temp_min, temp_max, sex, skin, personal_color, styles, wet = situation
+    return Request(temp_min=temp_min, temp_max=temp_max, sex=sex, skin=skin,
+                   personal_color=personal_color, styles=tuple(styles), wet=wet)
+
+
+def _write_header(sheet, headers, check_from=None):
+    for col, name in enumerate(headers, start=1):
+        cell = sheet.cell(row=1, column=col, value=name)
+        cell.font = Font(bold=True)
+        cell.fill = CHECK_FILL if (check_from and col >= check_from) else HEAD_FILL
+        cell.alignment = Alignment(vertical="center", wrap_text=True)
+        cell.border = BORDER
+    sheet.freeze_panes = "A2"
+
+
+def _autosize(sheet, widths):
+    for col, width in enumerate(widths, start=1):
+        sheet.column_dimensions[get_column_letter(col)].width = width
+
+
+# ------------------------------------------------------------------- 안내
+
+def _guide(sheet, tables) -> None:
+    sheet.title = "안내"
+    lines = [
+        ("OMOIT 추천 엔진 v0 — 결과 검수 시트", True),
+        ("", False),
+        (f"엔진 버전: {config.ALGO_VERSION} / 데이터 버전: "
+         + " · ".join(f"{k} {v}" for k, v in tables.meta["data_versions"].items()), False),
+        ("만든 방법: python scripts/make_review_sheet.py "
+         "(같은 엑셀 · 같은 코드면 같은 시트가 나온다)", False),
+        ("", False),
+        ("판단 기준 (D-01)", True),
+        ("\"옷을 잘 못 입는 사람이 이대로 입고 나가도 실패 없이 무난한가?\" "
+         "화려함보다 실패 없음이 우선이다.", False),
+        ("", False),
+        ("할 일", True),
+        ("1. '코디' 시트를 위에서부터 본다. 한 줄 = 코디 하나.", False),
+        ("2. 이상하면 노란 칸 '이상함'에 O를 찍고 '무엇이 이상한지'를 한 줄 적는다.", False),
+        ("3. '고칠 곳'에 엔진 / 표 중 하나를 적는다 — 섞이면 반영할 때 헷갈린다.", False),
+        ("   · 엔진 = 규칙을 잘못 적용했다 (예: 아우터가 안 붙었다, 순서가 이상하다)", False),
+        ("   · 표  = 표 값이 잘못됐다 (예: 이 조합은 '빼기'여야 한다, 이 색은 안 어울린다)", False),
+        ("4. 두 사람 판정이 다르면 한 칸 차이는 더 조심스러운 쪽, 두 칸 이상은 논의 (D-04).", False),
+        ("", False),
+        ("칸 읽는 법", True),
+        ("따뜻함  = 야외 / 실내 판정 + 한 벌 clo 합계 (목표 범위와 비교)", False),
+        ("(선택)  = '있으면 좋다'로만 보여주는 칸 (장갑 · 볼캡 · 비니 · 스타킹)", False),
+        ("추천 이유 = 어떤 표 · 규칙 때문에 들어갔는지 (AGENTS 8번)", False),
+        ("정렬 값  = 작을수록 앞. 따뜻함 → 상하의 등급 → 스타일 주의 → 비·눈 → "
+         "색 도전 → 퍼스널컬러 → 기본템 → 선호 스타일 → ID (T-01)", False),
+        ("", False),
+        ("v0 잠정 결정 (검수 후 재검토) — docs/DECISIONS.md 'v0 잠정' 표", True),
+        ("T-01 정렬은 우선순위 비교 / T-02 선호 스타일은 가점 / "
+         "T-03 아우터·따뜻함은 아침 최저, 상의·하의는 낮 최고", False),
+        ("T-04 같은 상하의 조합은 3개 중 한 번만 / T-05 16℃ 이하 스커트·원피스에 스타킹 '선택'", False),
+        ("T-06 목도리는 퍼스널컬러 강하게 / T-07 신발 색에 베이지 유지 / "
+         "T-09 비·눈이면 밝은 하의는 순위만 낮춤", False),
+        ("T-13 아우터 허용색 ∩ 주력색이 1개 이하면 주력색 전체 / "
+         "T-15 R6은 신발 전부 + 이너 흰색을 뺌 / T-16 레그웨어는 신발처럼", False),
+        ("", False),
+        ("알려진 것 (검수에서 같이 봐 주세요)", True),
+        ("· 코디 3개가 상하의 조합만 다르고 색이 비슷하게 나올 때가 있다. "
+         "T-04는 '조합 ID가 달라야 한다'만 정했고 색 다양성은 안 정했다.", False),
+        ("· 01 '기온별 후보' 23~27℃ 아우터에 볼레로가 빠져 있어 엔진은 "
+         "'아이템 속성'에서 다시 계산한다 (엑셀 수정 필요).", False),
+    ]
+    for row, (text, bold) in enumerate(lines, start=1):
+        cell = sheet.cell(row=row, column=1, value=text)
+        cell.font = Font(bold=bold, size=13 if row == 1 else 11)
+        cell.alignment = Alignment(vertical="center", wrap_text=False)
+    sheet.column_dimensions["A"].width = 120
+
+
+# --------------------------------------------------------------- 상황 30개
+
+def _situations(sheet) -> None:
+    headers = ["번호", "아침 최저℃", "낮 최고℃", "일교차", "비 · 눈", "성별",
+               "피부 밝기", "퍼스널컬러", "선호 스타일", "기온 구간",
+               "목표 따뜻함", "실내 상한", "아우터"]
+    _write_header(sheet, headers)
+    tables = load.load()
+    for row, situation in enumerate(SITUATIONS, start=2):
+        temp_min, temp_max, sex, skin, pc, styles, wet = situation
+        band = tables.band_for(temp_min)
+        values = [
+            row - 1, temp_min, temp_max, temp_max - temp_min,
+            "예" if wet else "아니오", sex, skin, pc,
+            " · ".join(styles) or "없음", band["label"],
+            f"{band['target_clo_min']:.2f} ~ {band['target_clo_max']:.2f}",
+            band["indoor_clo_max"] if band["indoor_clo_max"] else "검사 안 함",
+            band["outer_need"],
+        ]
+        for col, value in enumerate(values, start=1):
+            cell = sheet.cell(row=row, column=col, value=value)
+            cell.border = BORDER
+            cell.alignment = Alignment(vertical="center")
+    _autosize(sheet, [6, 11, 10, 8, 9, 7, 11, 12, 18, 12, 15, 10, 9])
+
+
+# ------------------------------------------------------------------- 코디
+
+def _outfits(sheet, results) -> None:
+    slot_cols = [SLOT_LABEL[s] for s in SLOT_ORDER]
+    headers = (["번호", "상황", "성별", "피부 · 퍼컬", "선호 스타일", "순위", "조합 ID"]
+               + slot_cols
+               + ["따뜻함 (야외)", "따뜻함 (실내)", "합계 clo", "목표 clo",
+                  "안내 메시지", "추천 이유", "정렬 값"]
+               + ["이상함", "무엇이 이상한지", "고칠 곳 (엔진 / 표)", "태현", "장원"])
+    check_from = len(headers) - 4
+    _write_header(sheet, headers, check_from=check_from)
+
+    row = 2
+    for number, situation, result in results:
+        temp_min, temp_max, sex, skin, pc, styles, wet = situation
+        situation_text = (f"{temp_min}~{temp_max}℃"
+                          + (" · 비 · 눈" if wet else "")
+                          + f" ({result['weather']['band']})")
+        for outfit in result["outfits"]:
+            by_slot: dict[str, list[str]] = {}
+            for item in outfit["items"]:
+                label = f"{item['color']} {item['display']}"
+                if item.get("optional"):
+                    label += " (선택)"
+                if item.get("role") == "outer2":
+                    label += " [속]"
+                if item.get("role") == "over":
+                    label += " [덧입기]"
+                by_slot.setdefault(item["slot"], []).append(label)
+
+            warmth = outfit["warmth"]
+            values = (
+                [number, situation_text, sex, f"{skin} · {pc}",
+                 " · ".join(styles) or "없음", outfit["rank"], outfit["pair_id"]]
+                + ["\n".join(by_slot.get(slot, [])) for slot in SLOT_ORDER]
+                + [warmth["outdoor"], warmth["indoor"], warmth["outdoor_clo"],
+                   f"{warmth['target'][0]:.2f} ~ {warmth['target'][1]:.2f}",
+                   " / ".join(outfit["message_texts"]),
+                   "\n".join(outfit["reasons"]),
+                   " · ".join(f"{k}={v}" for k, v in outfit["rank_key"].items())]
+                + ["", "", "", "", ""])
+            for col, value in enumerate(values, start=1):
+                cell = sheet.cell(row=row, column=col, value=value)
+                cell.border = BORDER
+                cell.alignment = Alignment(vertical="top", wrap_text=True)
+                if col >= check_from:
+                    cell.fill = CHECK_FILL
+            sheet.row_dimensions[row].height = 90
+            row += 1
+
+    _autosize(sheet, [6, 20, 7, 18, 14, 6, 9]
+              + [18] * len(SLOT_ORDER)
+              + [12, 12, 9, 13, 30, 46, 40]
+              + [8, 30, 18, 7, 7])
+
+
+# --------------------------------------------------------- 아이템 · 검색어
+
+def _items(sheet, results) -> None:
+    headers = ["번호", "순위", "조합 ID", "칸", "아이템 (엑셀 이름)", "화면 이름",
+               "색", "무신사 검색어", "clo", "선택", "겹"]
+    _write_header(sheet, headers)
+    row = 2
+    for number, _situation, result in results:
+        for outfit in result["outfits"]:
+            for item in outfit["items"]:
+                values = [number, outfit["rank"], outfit["pair_id"],
+                          SLOT_LABEL[item["slot"]], item["item"], item["display"],
+                          item["color"], item["search"], item["clo"],
+                          "선택" if item.get("optional") else "",
+                          item.get("role", "")]
+                for col, value in enumerate(values, start=1):
+                    cell = sheet.cell(row=row, column=col, value=value)
+                    cell.border = BORDER
+                    cell.alignment = Alignment(vertical="center")
+                row += 1
+    _autosize(sheet, [6, 6, 9, 10, 26, 22, 12, 30, 7, 7, 9])
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

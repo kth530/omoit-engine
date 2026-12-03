@@ -1,0 +1,149 @@
+"""전체를 잇는 recommend() — engine-design 2장의 출력 모양과 전 구간 동작."""
+
+import pytest
+
+from engine import config, load
+from engine.recommend import Request, recommend
+
+BANDS = [(-15, -10), (-5, 2), (2, 6), (6, 10), (10, 13), (14, 18),
+         (18, 21), (21, 24), (24, 28), (29, 33), (36, 39)]
+
+
+@pytest.fixture(scope="module")
+def t():
+    return load.load()
+
+
+@pytest.fixture(scope="module")
+def result(t):
+    return recommend(Request(temp_min=8, temp_max=17, sex="여성",
+                             skin="중간 피부", styles=("캐주얼",)), t)
+
+
+def test_output_shape(result):
+    assert result["algo_version"] == config.ALGO_VERSION
+    assert set(result["input"]) == {"temp_min", "temp_max", "precip", "sex", "skin",
+                                    "personal_color", "styles"}
+    assert set(result["weather"]) == {"band", "target_clo", "indoor_clo_max", "outer_need"}
+    assert len(result["outfits"]) == config.OUTFIT_COUNT
+    first = result["outfits"][0]
+    assert set(first) == {"rank", "pair_id", "items", "warmth", "messages",
+                          "message_texts", "reasons", "rank_key"}
+    assert [o["rank"] for o in result["outfits"]] == [1, 2, 3]
+
+
+def test_every_item_has_color_and_search(result):
+    for outfit in result["outfits"]:
+        assert outfit["items"]
+        for item in outfit["items"]:
+            assert item["color"], item
+            assert item["search"], item
+            assert item["search"].startswith(item["color"])
+            assert item["clo"] is not None
+
+
+def test_reasons_are_recorded(result):
+    """AGENTS 8번: 어떤 표 · 규칙 때문에 들어갔는지 결과에 남는다."""
+    for outfit in result["outfits"]:
+        assert outfit["reasons"]
+        assert any(r.startswith("상하의 조합 ") for r in outfit["reasons"])
+        assert any("색 짝" in r for r in outfit["reasons"])
+        assert set(outfit["rank_key"]) == set(config.RANK_KEYS)
+
+
+def test_unique_pairs_in_result(result):
+    ids = [o["pair_id"] for o in result["outfits"]]
+    assert len(set(ids)) == len(ids)          # T-04
+
+
+def test_all_bands_produce_outfits(t):
+    """기온 구간 11개 × 성별 2 모두에서 코디가 나온다."""
+    for temp_min, temp_max in BANDS:
+        for sex in ("남성", "여성"):
+            got = recommend(Request(temp_min=temp_min, temp_max=temp_max, sex=sex,
+                                    skin="중간 피부"), t)
+            assert got["outfits"], (temp_min, sex)
+            for outfit in got["outfits"]:
+                # 상의 + 하의 또는 원피스가 있어야 한 벌이다
+                slots = {i["slot"] for i in outfit["items"]}
+                assert ("top" in slots and "bottom" in slots) or "dress" in slots
+
+
+def test_outer_required_bands_always_have_outer(t):
+    for temp_min, temp_max in [(-15, -10), (-5, 2), (2, 6), (6, 10), (10, 13)]:
+        got = recommend(Request(temp_min=temp_min, temp_max=temp_max, sex="여성",
+                                skin="중간 피부"), t)
+        assert got["weather"]["outer_need"] == "필수"
+        for outfit in got["outfits"]:
+            assert any(i["slot"] == "outer" for i in outfit["items"]), temp_min
+
+
+def test_summer_has_no_outer(t):
+    got = recommend(Request(temp_min=25, temp_max=31, sex="남성", skin="중간 피부"), t)
+    assert got["weather"]["outer_need"] == "없음"
+    for outfit in got["outfits"]:
+        assert not any(i["slot"] == "outer" for i in outfit["items"])
+    assert "M6" in got["messages"]            # 여름 실내 냉방
+
+
+def test_wet_removes_marked_items(t):
+    dry = recommend(Request(temp_min=14, temp_max=18, sex="여성", skin="중간 피부"), t)
+    wet = recommend(Request(temp_min=14, temp_max=18, sex="여성", skin="중간 피부",
+                            wet=True), t)
+    assert "M7" in wet["messages"] and "M7" not in dry["messages"]
+    for outfit in wet["outfits"]:
+        assert all(i["item"] != "캔버스 스니커즈" for i in outfit["items"])
+
+
+def test_personal_color_changes_colors(t):
+    base = dict(temp_min=16, temp_max=20, sex="여성", skin="중간 피부")
+    spring = recommend(Request(**base, personal_color="봄웜"), t)
+    winter = recommend(Request(**base, personal_color="겨울쿨"), t)
+    pick = lambda r: [[i["color"] for i in o["items"]] for o in r["outfits"]]
+    assert pick(spring) != pick(winter)
+    # 봄웜은 흰색 · 검정이 '피하기' → 얼굴 가까운 칸에 안 쓴다
+    for outfit in spring["outfits"]:
+        for item in outfit["items"]:
+            if item["slot"] in ("top", "dress"):
+                assert t.pc_season[item["color"]]["봄웜"] != "피하기", item
+
+
+def test_heattech_message_not_item(t):
+    got = recommend(Request(temp_min=-15, temp_max=-10, sex="여성", skin="중간 피부"), t)
+    assert got["outfits"]
+    for outfit in got["outfits"]:
+        assert all(not i["item"].startswith("히트텍") for i in outfit["items"])
+    assert "M8" in got["messages"]            # 한파
+
+
+def test_message_texts_resolve(t):
+    got = recommend(Request(temp_min=-15, temp_max=-10, sex="여성", skin="중간 피부"), t)
+    for outfit in got["outfits"]:
+        assert len(outfit["message_texts"]) == len(outfit["messages"])
+        assert all(text for text in outfit["message_texts"])
+
+
+def test_one_hat_at_most(t):
+    for temp_min, temp_max in BANDS:
+        got = recommend(Request(temp_min=temp_min, temp_max=temp_max, sex="남성",
+                                skin="중간 피부"), t)
+        for outfit in got["outfits"]:
+            hats = [i for i in outfit["items"] if i["slot"] == "hat"]
+            assert len(hats) <= 1
+
+
+def test_display_name_for_stocking(t):
+    """T-08: 내부 이름은 엑셀 그대로, 화면 · 검색어는 '스타킹'."""
+    got = recommend(Request(temp_min=6, temp_max=12, sex="여성", skin="중간 피부"), t)
+    for outfit in got["outfits"]:
+        for item in outfit["items"]:
+            if item["slot"] == "legwear":
+                assert item["item"].endswith("타이츠")
+                assert "타이츠" not in item["display"]
+                assert "타이츠" not in item["search"]
+
+
+def test_same_input_same_output(t):
+    req = Request(temp_min=4, temp_max=11, sex="여성", skin="어두운 피부",
+                  personal_color="가을웜", styles=("미니멀", "캐주얼"))
+    assert recommend(req, t) == recommend(req, t)   # AGENTS 7번
