@@ -145,11 +145,29 @@ def adjust(tables: Tables, weather: Weather, outfit: Outfit) -> tuple[Outfit, Wa
     return outfit, current
 
 
-def warmth_rank(warmth: Warmth, *, heattech_gap: float = 0.0) -> int:
-    """정렬용: 적당 0 < 조금 벗어남 1 < 많이 벗어남 2 (engine-design 4장 1번).
+def wearable(warmth: Warmth, weather: Weather) -> bool:
+    """입고 나갈 수 있는 코디인가 (T-28).
 
-    T-20: 히트텍으로 채울 수 있는 '조금 추움'(M1 — 부족분이 히트텍 clo 이하)은
-    '적당'과 같은 0으로 본다. 아우터를 안 입는 구간(28℃ 이상 등)에서는 안 쓴다.
+    따뜻함은 정렬 기준이 아니라 거르는 조건이다. 적당 · 조금 추움 · 조금 더움은
+    통과하고, 많이 벗어나면 제외한다. 한파는 롱패딩 없이 목표를 못 채우므로
+    (목표 1.60은 롱패딩 기준 대표 코디로 직접 넣은 값 — 01 '안내')
+    추운 쪽 미달로는 탈락시키지 않고 안내로 보완한다.
+    """
+    if warmth.indoor != OK:
+        return False
+    if warmth.outdoor == OK:
+        return True
+    if (warmth.outdoor == COLD and config.COLD_WAVE_IGNORES_SHORTFALL
+            and weather.temp_min <= config.COLD_WAVE_TEMP):
+        return True
+    return warmth.off_by <= config.WARMTH_ALLOWED_GAP
+
+
+def warmth_rank(warmth: Warmth, *, heattech_gap: float = 0.0) -> int:
+    """적당 0 < 조금 벗어남 1 < 많이 벗어남 2.
+
+    T-28부터 정렬 기준이 아니다 — wearable()이 거르는 데 쓰고, 검수 시트 · 로그에서
+    얼마나 벗어났는지 보는 용도로만 남겨 둔다.
     """
     if warmth.indoor != OK:
         return 2

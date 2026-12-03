@@ -53,13 +53,34 @@ def test_basic_beats_possible(t):
     assert "상하의가 '기본' 조합" in a.reasons
 
 
-def test_warmth_comes_first(t):
-    """따뜻함이 앞 기준이라, 색이 완벽해도 추운 쪽이 뒤로 간다."""
+def test_warmth_is_the_last_rank_key(t):
+    """T-28 · T-30: 따뜻함은 먼저 거르는 조건이고, 정렬에서는 맨 뒤(ID 바로 앞)."""
+    assert config.RANK_KEYS[0] == "pair_grade"
+    assert config.RANK_KEYS[-2:] == ("warmth", "id")
     w_cold = weather.read(t, temp_min=5, temp_max=5)
     cold = rank.score(t, fake(t, "C009", grade="기본"),
                       warmth_mod.judge(t, w_cold, fake(t, "C009")), wet=False)
     warm = scored(t, fake(t, "C999", grade="가능"), temp=18)
-    assert warm.sort_key < cold.sort_key
+    # '기본'이 '가능'보다 앞 — 따뜻함이 순서를 뒤집지 않는다
+    assert cold.sort_key < warm.sort_key
+
+
+def test_wearable_filters_not_ranks(t):
+    """적당 · 조금 추움 · 조금 더움은 통과, 많이 벗어나면 제외 (T-28)."""
+    w = weather.read(t, temp_min=18, temp_max=18)
+    ok = fake(t, "C009")
+    assert warmth_mod.wearable(warmth_mod.judge(t, w, ok), w) is True
+
+    w_cold = weather.read(t, temp_min=5, temp_max=5)
+    chilly = warmth_mod.judge(t, w_cold, ok)
+    assert chilly.outdoor == warmth_mod.COLD
+    assert warmth_mod.wearable(chilly, w_cold) is (chilly.off_by <= 0.2)
+
+    # 한파는 추운 쪽 미달로 탈락시키지 않는다 (안내로 보완)
+    w_wave = weather.read(t, temp_min=-15, temp_max=-10)
+    freezing = warmth_mod.judge(t, w_wave, ok)
+    assert freezing.outdoor == warmth_mod.COLD and freezing.off_by > 0.2
+    assert warmth_mod.wearable(freezing, w_wave) is True
 
 
 def test_fewer_cautions_first(t):
@@ -160,8 +181,8 @@ def test_pick_falls_back_when_not_enough_pairs(t):
 
 
 def test_tier2_is_a_rank_key(t):
-    """T-01 (12/3 수정): 2순위 아이템이 적은 쪽이 앞. 따뜻함 · 등급 다음이다."""
-    assert config.RANK_KEYS.index("tier2") == 2
+    """T-01: 2순위 아이템이 적은 쪽이 앞. 상하의 등급 다음이다 (T-28로 따뜻함이 빠짐)."""
+    assert config.RANK_KEYS.index("tier2") == 1
     main = scored(t, fake(t, "C009", tiers=[1, 1]))
     second = scored(t, fake(t, "C009", tiers=[1, 2]))
     assert main.key["tier2"] == 0 and second.key["tier2"] == 1
@@ -217,36 +238,64 @@ def test_prefer_unique_shoes_but_allow_repeat(t):
     assert {s.shoe for s in got} == {"가죽 스니커즈"}
 
 
-def test_practical_outer_rules(t):
-    """T-21: 롱패딩은 1순위 불가 · 최대 1개. 한파에 다른 길이 없으면 풀린다."""
-    def coat(pid, outer, bottom):
+def test_unique_outer(t):
+    """T-26: 세 벌의 아우터는 서로 다르게. 못 채우면 겹쳐도 된다."""
+    def coat(pid, outer, bottom, outer_color="검정"):
+        # 색 묶음(T-17)이 겹치지 않게 아우터 색을 다르게 둔다
         return scored(t, fake(t, pid,
-                              pieces=[("top", "두꺼운 니트"), ("bottom", "기모 슬랙스"),
+                              pieces=[("top", "두꺼운 니트"), ("bottom", bottom),
                                       ("outer", outer)],
-                              colors=("아이보리", bottom, "검정")), temp=2)
+                              colors=("아이보리", "검정", outer_color)), temp=2)
 
-    def coat2(pid, outer, bottom):
-        return scored(t, fake(t, pid,
-                              pieces=[("top", "두꺼운 니트"), ("bottom", "기모 데님 팬츠"),
-                                      ("outer", outer)],
-                              colors=("아이보리", bottom, "검정")), temp=2)
+    pool = [coat("C005", "숏패딩", "기모 데님 팬츠", "검정"),
+            coat("C007", "숏패딩", "기모 슬랙스", "차콜"),
+            coat("C008", "겨울 울 코트", "기모 코튼 팬츠 · 치노", "베이지"),
+            coat("C039", "무스탕", "기모 트레이닝 · 조거 팬츠", "브라운")]
+    got = rank.pick(pool)
+    assert len(got) == 3
+    assert len({s.outer_key for s in got}) == 3
 
-    pool = [coat("C005", "롱패딩", "검정"), coat2("C007", "롱패딩", "차콜"),
-            coat("C008", "숏패딩", "네이비"), coat("C039", "겨울 울 코트", "그레이")]
-    w = weather.read(t, temp_min=2, temp_max=6)
-    got = rank.pick(pool, w)
-    assert not got[0].has_practical_outer                      # 1순위 불가
-    assert sum(1 for s in got if s.has_practical_outer) <= 1    # 최대 1개
+    # 아우터가 하나뿐이면 겹쳐서라도 세 벌을 채운다
+    only = [coat("C005", "숏패딩", "기모 데님 팬츠", "검정"),
+            coat("C007", "숏패딩", "기모 슬랙스", "차콜"),
+            coat("C008", "숏패딩", "기모 코튼 팬츠 · 치노", "베이지")]
+    filled = rank.pick(only)
+    assert len(filled) == 3
+    assert {s.outer_key for s in filled} == {("outer", "숏패딩")}
 
-    # 한파 + 롱패딩 아닌 코디로는 '적당'이 안 될 때 → 풀린다
-    cold = weather.read(t, temp_min=-15, temp_max=-10)
-    pool_cold = [coat("C005", "롱패딩", "검정"), coat2("C007", "롱패딩", "차콜"),
-                 coat("C008", "숏패딩", "네이비")]
-    cold_scored = []
-    for s in pool_cold:
-        cold_scored.append(rank.score(t, s.outfit,
-                                      warmth_mod.judge(t, cold, s.outfit), wet=False))
-    assert rank._cold_wave_needs_practical(cold_scored, cold) is True
-    got_cold = rank.pick(cold_scored, cold)
-    assert got_cold[0].has_practical_outer                     # 예외: 1순위 허용
-    assert sum(1 for s in got_cold if s.has_practical_outer) == 2   # 최대 1개도 풀림
+
+def test_outer_key_falls_back_to_top(t):
+    """아우터가 없는 구간은 상의 기준으로 센다 (T-26)."""
+    tee = scored(t, fake(t, "C014", pieces=[("top", "반소매 티셔츠"),
+                                            ("bottom", "반바지")]), temp=25)
+    assert tee.outer_key == ("top", "반소매 티셔츠")
+    coat = scored(t, fake(t, "C005", pieces=[("top", "두꺼운 니트"),
+                                             ("bottom", "기모 슬랙스"),
+                                             ("outer", "숏패딩")]), temp=2)
+    assert coat.outer_key == ("outer", "숏패딩")
+
+
+def test_relax_order_starts_with_outer(t):
+    """못 채우면 아우터 제약부터 푼다 (한파엔 쓸 수 있는 아우터가 두셋뿐)."""
+    assert rank.RELAX_ORDER[0] == "outer"
+    assert "practical" not in rank.RELAX_ORDER
+
+
+def test_warmth_breaks_ties_only(t):
+    """T-30: 다른 기준이 다 같을 때만 따뜻함으로 가른다."""
+    w = weather.read(t, temp_min=18, temp_max=18)
+    warm_fit = fake(t, "C009", pieces=[("top", "맨투맨"), ("bottom", "데님 팬츠")])
+    chilly = fake(t, "C009", pieces=[("top", "반소매 티셔츠"), ("bottom", "반바지")])
+    a = rank.score(t, warm_fit, warmth_mod.judge(t, w, warm_fit), wet=False)
+    b = rank.score(t, chilly, warmth_mod.judge(t, w, chilly), wet=False)
+    assert a.key["warmth"] < b.key["warmth"]
+    assert a.sort_key < b.sort_key
+
+    # 앞 기준이 다르면 따뜻함은 못 뒤집는다 ('기본'이 '가능'보다 앞)
+    basic_cold = rank.score(t, fake(t, "C009", grade="기본",
+                                    pieces=[("top", "반소매 티셔츠"), ("bottom", "반바지")]),
+                            warmth_mod.judge(t, w, chilly), wet=False)
+    possible_warm = rank.score(t, fake(t, "C033", grade="가능",
+                                       pieces=[("top", "맨투맨"), ("bottom", "데님 팬츠")]),
+                               warmth_mod.judge(t, w, warm_fit), wet=False)
+    assert basic_cold.sort_key < possible_warm.sort_key

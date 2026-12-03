@@ -4,7 +4,8 @@
 앞 기준이 같을 때만 다음 기준을 본다. 작을수록 앞이다.
 
 기준 순서는 config.RANK_KEYS에 있다. 바꾸면 이 파일의 score()와
-docs/DECISIONS.md의 T-01을 같이 고친다.
+docs/DECISIONS.md의 T-01을 같이 고친다. 따뜻함은 먼저 거르는 조건이고(T-28),
+통과한 것끼리는 맨 뒤에서 한 번 더 본다 (T-30).
 
 3개를 고를 때 지키는 것:
 - T-04 같은 상하의 조합 ID는 한 번만
@@ -38,8 +39,14 @@ class Scored:
         return tuple(self.key[name] for name in config.RANK_KEYS)
 
     @property
-    def has_practical_outer(self) -> bool:
-        return any(p.item.name in config.PRACTICAL_OUTERS for p in self.outfit.pieces)
+    def outer_key(self) -> tuple:
+        """T-26: 아우터 묶음. 아우터가 없는 구간은 상의(원피스) 기준."""
+        outer = [p.item.name for p in self.outfit.pieces
+                 if p.slot == "outer" and p.role != "outer2"]
+        if outer:
+            return ("outer", *sorted(outer))
+        top = [p.item.name for p in self.outfit.pieces if p.slot in ("top", "dress")]
+        return ("top", top[0]) if top else ("none",)
 
     @property
     def shoe(self) -> str | None:
@@ -78,7 +85,6 @@ def _pref_style_count(outfit: Outfit, styles) -> int:
 def score(tables: Tables, outfit: Outfit, warmth: Warmth, *,
           wet: bool, pref_styles=()) -> Scored:
     key = {
-        "warmth": warmth_rank(warmth, heattech_gap=tables.very_cold_gap_clo),
         "pair_grade": 0 if outfit.pair_grade == "기본" else 1,
         "tier2": outfit.tier2_count,          # T-01: 2순위 아이템이 적은 쪽
         "style_caution": outfit.style_caution,
@@ -87,15 +93,17 @@ def score(tables: Tables, outfit: Outfit, warmth: Warmth, *,
         "pc_recommend": -color_mod.count_pc_recommend(outfit),
         "basic": -_basic_count(outfit),
         "pref_style": -_pref_style_count(outfit, pref_styles),
+        # T-30: 다른 기준이 다 같을 때만 보는 마지막 기준 (적당 > 조금 벗어남)
+        "warmth": warmth_rank(warmth),
         "id": outfit.pair_id,
     }
 
     reasons = list(outfit.reasons)
-    if key["warmth"] == 0:
-        if warmth.outdoor == OK and warmth.indoor == OK:
-            reasons.append("야외 · 실내 따뜻함 모두 '적당'")
-        else:
-            reasons.append("히트텍 하나로 채울 수 있는 '조금 추움' → '적당'과 같은 순위 (T-20)")
+    if warmth.outdoor == OK and warmth.indoor == OK:
+        reasons.append("야외 · 실내 따뜻함 모두 '적당'")
+    elif key["warmth"] == 1:
+        reasons.append(f"따뜻함이 목표에서 {warmth.off_by:.2f} 벗어남 "
+                       f"({warmth.outdoor}) → 같은 조건이면 뒤로 (T-30)")
     if key["pair_grade"] == 0:
         reasons.append("상하의가 '기본' 조합")
     if key["tier2"]:
@@ -111,21 +119,10 @@ def score(tables: Tables, outfit: Outfit, warmth: Warmth, *,
                   reasons=tuple(dict.fromkeys(reasons)))
 
 
-def _cold_wave_needs_practical(scored: list[Scored], weather: Weather) -> bool:
-    """T-21 예외: 한파에 롱패딩 아닌 아우터로는 '적당'이 안 되나.
-
-    히트텍 0.2는 더하지 않는다 — 목표 clo 1.60(한파)은 롱패딩 기준 대표 코디로
-    직접 넣은 값이라(01 '안내') 롱패딩 없이는 구조적으로 '적당'이 안 된다.
-    """
-    if weather.temp_min > config.COLD_WAVE_TEMP:
-        return False
-    return not any(s.warmth.outdoor == OK and s.warmth.indoor == OK
-                   for s in scored if not s.has_practical_outer)
-
-
 # 세 벌을 못 채울 때 푸는 순서. 앞쪽을 먼저 풀고, 그래도 못 채우면 다음을 푼다.
 # 형태 중복(같은 아이템 묶음)은 어느 단계에서도 풀지 않는다 — 같은 코디를 두 번 보여줄 일은 없다.
-RELAX_ORDER = ("shoes", "color_signature", "practical", "pair")
+# 아우터를 가장 먼저 푸는 이유: 한파처럼 쓸 수 있는 아우터가 두세 개뿐인 날이 있다.
+RELAX_ORDER = ("outer", "shoes", "color_signature", "pair")
 
 
 def pick(scored: list[Scored], weather: Weather | None = None, *,
@@ -137,18 +134,16 @@ def pick(scored: list[Scored], weather: Weather | None = None, *,
     """
     count = config.OUTFIT_COUNT if count is None else count
     ordered = sorted(scored, key=lambda s: s.sort_key)
-    lift_practical = (_cold_wave_needs_practical(ordered, weather)
-                      if weather is not None else False)
 
     chosen: list[Scored] = []
     used_pairs: set[str] = set()
     used_shapes: set[tuple] = set()
     used_signatures: set[tuple] = set()
     used_shoes: set[str] = set()
-    practical_used = 0
+    used_outers: set[tuple] = set()
     relaxed: list[str] = []
 
-    def admissible(s: Scored, *, slot: int) -> bool:
+    def admissible(s: Scored, *, slot: int) -> bool:  # noqa: ARG001
         if s.outfit.item_names in used_shapes:
             return False
         if "pair" not in relaxed and config.UNIQUE_PAIR_PER_RESULT:
@@ -160,23 +155,19 @@ def pick(scored: list[Scored], weather: Weather | None = None, *,
         if "shoes" not in relaxed and config.PREFER_UNIQUE_SHOES:
             if s.shoe is not None and s.shoe in used_shoes:
                 return False                                # T-19
-        if "practical" not in relaxed and s.has_practical_outer and not lift_practical:
-            if slot == 0 and not config.PRACTICAL_ALLOWED_FIRST:
-                return False                                # T-21: 1순위 불가
-            if practical_used >= config.PRACTICAL_MAX_PER_RESULT:
-                return False                                # T-21: 최대 1개
+        if "outer" not in relaxed and config.PREFER_UNIQUE_OUTER:
+            if s.outer_key in used_outers:
+                return False                                # T-26
         return True
 
     def take(s: Scored) -> None:
-        nonlocal practical_used
         chosen.append(s)
         used_pairs.add(s.outfit.pair_id)
         used_shapes.add(s.outfit.item_names)
         used_signatures.add(s.color_signature)
+        used_outers.add(s.outer_key)
         if s.shoe:
             used_shoes.add(s.shoe)
-        if s.has_practical_outer:
-            practical_used += 1
 
     while len(chosen) < count:
         slot = len(chosen)

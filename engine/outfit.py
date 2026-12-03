@@ -11,6 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 
 from . import config
+from . import candidates
 from .candidates import Candidate
 from .load import Item, Tables
 from .weather import Weather
@@ -212,9 +213,20 @@ def _exception_blocks(entry: dict, names) -> str | None:
     return worst
 
 
+def _shortfall(clo: float, weather: Weather) -> float:
+    """목표 최저에서 얼마나 모자란가 (넘치면 0)."""
+    return max(0.0, round(weather.target_clo_min - clo, 4))
+
+
 def add_outers(tables: Tables, weather: Weather, outfit: Outfit,
                cands: dict[str, list[Candidate]], *, sex: str) -> list[Outfit]:
-    """따뜻함이 모자라면 아우터를 붙인다. 모자라지 않으면 아우터 없는 벌도 남긴다."""
+    """따뜻함이 모자라면 아우터를 붙인다. 모자라지 않으면 아우터 없는 벌도 남긴다.
+
+    두 겹은 **같은 상하의에 한 겹 아우터로는 '입고 나갈 수 있음'이 안 될 때만** 만든다
+    (T-31 — 부족분이 0.2 초과). 그전에는 아우터마다 따로 따져서 다른 아우터 한 겹으로
+    충분한데도 두 겹이 생겼고(10~13℃ 블루종 + 경량 패딩), 목표 최저만 보던 동안에는
+    0.0085 모자란 것까지 두 겹을 만들어 상한을 넘겼다(-11~-1℃).
+    """
     results: list[Outfit] = []
     needs_outer = (weather.outer_required
                    or outfit.outdoor_clo() < weather.target_clo_min)
@@ -225,6 +237,8 @@ def add_outers(tables: Tables, weather: Weather, outfit: Outfit,
 
     styles = outfit.styles
     names = set(outfit.item_names)
+
+    singles: list[tuple[Outfit, Item]] = []
     for cand in cands.get("outer", []):
         entry = tables.outer_fit.get(cand.item.name)
         if entry is None or entry["slot_kind"].startswith("이너"):
@@ -246,24 +260,38 @@ def add_outers(tables: Tables, weather: Weather, outfit: Outfit,
             with_outer,
             style_caution=outfit.style_caution + (1 if fit == "주의" else 0))
         results.append(with_outer)
+        singles.append((with_outer, cand.item))
 
-        # 한 겹으로도 모자라면 속 아우터를 하나 더 (최대 두 겹)
-        if with_outer.outdoor_clo() < weather.target_clo_min:
-            results.extend(_add_second_layer(tables, with_outer, cands, cand.item))
+    # 두 겹은 **같은 상하의에 한 겹 아우터로는 '입고 나갈 수 있음'이 안 될 때만** 만든다
+    # (01 '안내' "기본은 아우터 한 겹, 한 겹으로 따뜻함이 모자랄 때만 두 겹").
+    # 기준선은 T-28과 같다 — 부족분이 WARMTH_ALLOWED_GAP을 넘을 때만.
+    # 한 겹으로 '조금 추움'까지 되면 두 겹을 만들지 않는다 (T-31).
+    if singles and _shortfall(max(one.outdoor_clo() for one, _i in singles),
+                              weather) > config.WARMTH_ALLOWED_GAP:
+        for one, item in singles:
+            if _shortfall(one.outdoor_clo(), weather) > 0:
+                results.extend(_add_second_layer(
+                    tables, one, cands, item, sex=sex, wet=weather.wet,
+                    outer_tier=max(p.tier for p in one.by_slot("outer"))))
 
     if not results:
         results.append(outfit)
     return results
 
 
-def _add_second_layer(tables: Tables, outfit: Outfit, cands, outer: Item) -> list[Outfit]:
-    """02 '아우터 두 겹' — 등급 기본 · 가능만. 기온은 겉 아우터를 따른다."""
+def _add_second_layer(tables: Tables, outfit: Outfit, cands, outer: Item, *,
+                      sex: str, wet: bool, outer_tier: int) -> list[Outfit]:
+    """02 '아우터 두 겹' — 등급 기본 · 가능만.
+
+    **기온은 겉 아우터를 따른다** (01 '안내'). 그래서 속 아우터는 1단계 후보에서
+    찾지 않고, 성별 · 비 · 눈만 따져 표에 적힌 짝을 그대로 쓴다.
+    """
     out = []
-    inner_pool = {c.item.name: c for c in cands.get("outer", []) + cands.get("inner", [])}
     for row in tables.outer_layer:
         if row["outer"] != outer.name or row["grade"] == "빼기":
             continue
-        cand = inner_pool.get(row["inner"])
+        cand = candidates.inner_layer(tables, row["inner"], sex=sex, wet=wet,
+                                      tier=outer_tier)
         if cand is None:
             continue
         if len(outfit.by_slot("outer")) + 1 > config.MAX_OUTER_LAYERS:
@@ -440,16 +468,64 @@ def _legwear_allowed(outfit: Outfit, name: str) -> bool:
 
 # ------------------------------------------------------------------ 전체
 
+def prefer_outers(outfits: list[Outfit], limit: int) -> list[Outfit]:
+    """아우터 가지를 자른다 — 스타일 궁합(OK > 주의) → 기온 1순위 → 표의 ID 순 (T-26).
+
+    기본템은 보지 않는다. 아우터 없는 벌은 맨 앞에 둔다.
+    """
+    def key(o: Outfit):
+        outer = [p for p in o.pieces if p.slot == "outer"]
+        if not outer:
+            return (0, 0, "")
+        return (o.style_caution, max(p.tier for p in outer),
+                min(p.item.id for p in outer))
+
+    return sorted(outfits, key=key)[:limit]
+
+
+def _outer_key(outfit: Outfit) -> tuple:
+    """아우터 묶음. 아우터가 없으면 빈 묶음."""
+    return tuple(p.item.name for p in outfit.pieces if p.slot == "outer")
+
+
+def _round_robin_by_outer(outfits: list[Outfit], limit: int) -> list[Outfit]:
+    """조합 안에서 아우터별로 한 개씩 돌아가며 뽑는다 (T-26).
+
+    그냥 자르면 신발 가지가 자리를 다 먹어 조합마다 아우터가 한두 가지만 남는다
+    (2~6℃에서 아우터 후보 4개 중 2개만 형태로 만들어졌다).
+    """
+    buckets: dict[tuple, list[Outfit]] = {}
+    for outfit in _prefer(outfits, len(outfits)):
+        buckets.setdefault(_outer_key(outfit), []).append(outfit)
+
+    out: list[Outfit] = []
+    depth = 0
+    while len(out) < limit and any(len(v) > depth for v in buckets.values()):
+        for key in buckets:
+            if len(out) >= limit:
+                break
+            if len(buckets[key]) > depth:
+                out.append(buckets[key][depth])
+        depth += 1
+    return out
+
+
 def _prefer(outfits: list[Outfit], limit: int) -> list[Outfit]:
     """'주의'가 적고 2순위가 적고 기본템이 많고 조각이 적은 쪽을 앞에 두고 잘라낸다.
 
     표에 없는 상한이라 config에 모아 두었다. 자르는 순서는 표의 뜻을 따른다
     (스타일 '주의'는 순위 낮춤 · 2순위는 뒤쪽 순위로 · 기본템은 초보에게 먼저).
-    신발의 기본템은 세지 않는다 (T-18) — 기본템은 상하의용 개념이다.
+    신발 · 아우터의 기본템은 세지 않는다 (T-18 · T-26) — 기본템은 상하의용 개념이고,
+    02 '아우터 붙이기' · '신발 · 소품'은 스타일 궁합 표다. 최종 정렬의 'basic'에는
+    아우터도 그대로 들어간다 (1순위는 기본템 위주, 2 · 3순위에서 다양성).
     """
     def basic_count(o: Outfit) -> int:
-        return sum(1 for p in o.pieces if p.item.basic
-                   and (config.COUNT_BASIC_FOR_SHOES or p.slot != "shoes"))
+        skip = set()
+        if not config.COUNT_BASIC_FOR_SHOES:
+            skip.add("shoes")
+        if not config.COUNT_BASIC_FOR_OUTER_WHEN_PRUNING:
+            skip.add("outer")
+        return sum(1 for p in o.pieces if p.item.basic and p.slot not in skip)
 
     ordered = sorted(outfits, key=lambda o: (
         o.style_caution,
@@ -474,15 +550,16 @@ def build(tables: Tables, weather: Weather, cands: dict[str, list[Candidate]], *
                            config.MAX_OVERLAYS_PER_PAIR)
         shapes: list[Outfit] = []
         for with_overlay in overlays:
-            outers = _prefer(add_outers(tables, weather, with_overlay, cands, sex=sex),
-                             config.MAX_OUTERS_PER_PAIR)
+            outers = prefer_outers(
+                add_outers(tables, weather, with_overlay, cands, sex=sex),
+                config.MAX_OUTERS_PER_PAIR)
             for with_outer in outers:
                 for with_shoes in _prefer(
                         add_shoes(tables, with_outer, cands, sex=sex),
                         config.MAX_SHOES_PER_PAIR):
                     shapes.append(
                         add_accessories(tables, weather, with_shoes, cands, sex=sex))
-        out.extend(_prefer(shapes, config.MAX_SHAPES_PER_PAIR))
+        out.extend(_round_robin_by_outer(shapes, config.MAX_SHAPES_PER_PAIR))
         if len(out) >= config.MAX_OUTFITS_PER_RUN:
             break
     return out[:config.MAX_OUTFITS_PER_RUN]

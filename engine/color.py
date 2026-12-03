@@ -218,11 +218,12 @@ def check_outfit_colors(tables: Tables, outfit: Outfit,
     """R1 ~ R8을 확인한다. 통과하면 (이유 목록, '도전' 쌍 수), 걸리면 None.
 
     colors는 outfit.pieces와 같은 순서다 (T-22).
-    '도전' 수는 여기서 세어 돌려준다 — 이유 문구를 다시 읽어 세면
-    T-24처럼 문구가 바뀔 때 틀린다.
+    '도전' 수는 **서로 다른 색 쌍**으로 센다 (T-32). 03 색조합표가 판정하는 건
+    색 쌍이지 아이템 쌍이 아니다 — 아이템 쌍마다 세면 겹쳐 입을수록 같은 색 조합이
+    중복으로 벌점을 받아 두 겹 · 덧입기 코디가 체계적으로 불리해진다.
     """
     reasons: list[str] = []
-    challenges = 0
+    challenge_pairs: set[frozenset] = set()
     worn = [(p.slot, colors[i], p.item.name) for i, p in enumerate(outfit.pieces)
             if i < len(colors) and colors[i] is not None]
 
@@ -250,7 +251,7 @@ def check_outfit_colors(tables: Tables, outfit: Outfit,
             if not direction_ok(tables, color_a, slot_a, color_b, slot_b):
                 return None
             if grade == "도전":
-                challenges += 1
+                challenge_pairs.add(frozenset({color_a, color_b}))
             if grade != table_grade:
                 reasons.append(f"색 짝 {color_a}–{color_b}: 표 {table_grade} → "
                                f"{grade} (데님 청색 계열이라 한 단계 올림, T-24)")
@@ -276,7 +277,7 @@ def check_outfit_colors(tables: Tables, outfit: Outfit,
             continue
         return None
 
-    return reasons, challenges
+    return reasons, len(challenge_pairs)
 
 
 def signature(outfit: Outfit, colors: tuple[str | None, ...]) -> tuple:

@@ -119,3 +119,24 @@ def test_same_input_same_output(t):
     a = candidates.collect_with_legwear(t, w, sex="여성")
     b = candidates.collect_with_legwear(t, w, sex="여성")
     assert {k: names(v) for k, v in a.items()} == {k: names(v) for k, v in b.items()}
+
+
+def test_inner_layer_follows_the_outer_temperature(t):
+    """속 아우터는 제 기온이 아니라 겉 아우터 기온을 따른다 (01 '안내' 칸 뜻)."""
+    hood = t.items["후드 집업"]
+    assert (hood.temp_min, hood.temp_max) == (12, 19)
+    # 한파에는 제 기온으로는 후보가 아니다
+    w = weather.read(t, temp_min=-15, temp_max=-10)
+    assert "후드 집업" not in names(candidates.collect(t, w, sex="여성").get("outer", []))
+    # 그래도 속 아우터로는 쓸 수 있다
+    got = candidates.inner_layer(t, "후드 집업", sex="여성", wet=False, tier=1)
+    assert got is not None and got.item.name == "후드 집업" and got.tier == 1
+    assert "겉 아우터" in got.reason
+
+    # 성별 · 비 · 눈 · 생존템은 그대로 따진다
+    assert candidates.inner_layer(t, "트위드 · 숏 재킷", sex="남성", wet=False,
+                                  tier=1) is None      # 여성 전용
+    assert candidates.inner_layer(t, "롱패딩", sex="여성", wet=False,
+                                  tier=1) is None      # 생존템 (T-27)
+    assert candidates.inner_layer(t, "없는 아이템", sex="여성", wet=False,
+                                  tier=1) is None

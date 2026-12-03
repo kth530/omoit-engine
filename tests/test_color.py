@@ -331,3 +331,45 @@ def test_t25_is_per_pair(t):
     assert challenges == 1
     assert any("색 짝 흰색–진청 '도전'" in r for r in reasons)
     assert any("진청–검정" in r and "T-24" in r for r in reasons)
+
+
+def test_challenge_counts_distinct_color_pairs(t):
+    """T-32: '도전'은 서로 다른 색 쌍으로 센다 (아이템 쌍마다가 아니라)."""
+    # 상의 네이비 ↔ 숏패딩 검정, 상의 네이비 ↔ 후드 집업 검정 = 같은 색 쌍 하나
+    assert t.pair_grade("네이비", "검정") == "도전"
+    two = outfit_mod.Outfit(
+        pair_id="TEST",
+        pieces=(outfit_mod.Piece(slot="top", item=t.items["두꺼운 니트"]),
+                outfit_mod.Piece(slot="bottom", item=t.items["기모 슬랙스"]),
+                outfit_mod.Piece(slot="outer", item=t.items["숏패딩"]),
+                outfit_mod.Piece(slot="outer", item=t.items["후드 집업"],
+                                 role="outer2")),
+        pair_grade="기본")
+    _reasons, challenges = color.check_outfit_colors(
+        t, two, ("네이비", "검정", "검정", "검정"))
+    assert challenges == 1, "같은 색 쌍을 두 번 셌다"
+
+    one = outfit_mod.Outfit(
+        pair_id="TEST",
+        pieces=two.pieces[:3], pair_grade="기본")
+    _r, one_challenges = color.check_outfit_colors(t, one, ("네이비", "검정", "검정"))
+    assert one_challenges == 1
+    # 겹쳐 입어도 벌점이 늘지 않는다
+    assert challenges == one_challenges
+
+
+def test_different_color_pairs_still_add_up(t):
+    """서로 다른 '도전' 쌍은 그대로 각각 센다."""
+    o = outfit_mod.Outfit(
+        pair_id="TEST",
+        pieces=(outfit_mod.Piece(slot="top", item=t.items["두꺼운 니트"]),
+                outfit_mod.Piece(slot="bottom", item=t.items["기모 슬랙스"]),
+                outfit_mod.Piece(slot="outer", item=t.items["겨울 울 코트"])),
+        pair_grade="기본")
+    checked = color.check_outfit_colors(t, o, ("네이비", "검정", "차콜"))
+    assert checked is not None
+    _reasons, challenges = checked
+    pairs = {frozenset(x) for x in (("네이비", "검정"), ("네이비", "차콜"),
+                                    ("검정", "차콜"))
+             if t.pair_grade(*x) == "도전"}
+    assert challenges == len(pairs)
