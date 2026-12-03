@@ -1,0 +1,111 @@
+#!/usr/bin/env python3
+"""data/source의 엑셀 4개 → data/build/*.json (+ 표끼리 검사).
+
+쓰는 법:
+    python scripts/convert_tables.py
+
+엑셀은 읽기만 한다 (AGENTS.md 1번). data/build는 이 스크립트로만 만든다 (data/CLAUDE.md).
+같은 엑셀이면 같은 바이트가 나온다 — 키 순서를 고정하고 시각 · 랜덤을 쓰지 않는다.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts"))
+
+from convert import c01, c02, c03, c04, checks  # noqa: E402
+
+BUILD = ROOT / "data" / "build"
+SOURCES = {
+    "01_weather_items.xlsx": "옷 · 날씨표",
+    "02_outfit_combos.xlsx": "옷 조합표",
+    "03_color_pairs.xlsx": "색조합표",
+    "04_personal_color.xlsx": "퍼스널컬러표",
+}
+
+
+def main() -> int:
+    warnings: list[tuple[str, str]] = []
+
+    def warn(code: str, message: str) -> None:
+        warnings.append((code, message))
+
+    data: dict[str, dict] = {}
+    for module in (c01, c02, c03, c04):
+        data.update(module.convert(warn))
+
+    summary = checks.run(data, warn)
+
+    BUILD.mkdir(parents=True, exist_ok=True)
+    data["_meta"] = _meta(summary, warnings)
+
+    written = []
+    for name in sorted(data):
+        path = BUILD / f"{name}.json"
+        text = json.dumps(data[name], ensure_ascii=False, indent=2, sort_keys=False) + "\n"
+        path.write_text(text, encoding="utf-8")
+        written.append(path.name)
+
+    _report(written, summary, warnings)
+    return 0
+
+
+def _meta(summary: dict, warnings: list[tuple[str, str]]) -> dict:
+    return {
+        "_note": "변환 스크립트가 만든다. 손으로 고치지 않는다.",
+        "generated_by": "scripts/convert_tables.py",
+        "data_versions": _data_versions(),
+        "sources": [
+            {
+                "file": f"data/source/{name}",
+                "table": label,
+                "sha256": _sha256(ROOT / "data" / "source" / name),
+            }
+            for name, label in SOURCES.items()
+        ],
+        "checks": summary,
+        "warnings": [{"code": code, "message": message} for code, message in warnings],
+    }
+
+
+def _data_versions() -> dict[str, str]:
+    """docs/DECISIONS.md의 '데이터 버전' 표를 읽는다 (버전의 원본은 그 문서)."""
+    text = (ROOT / "docs" / "DECISIONS.md").read_text(encoding="utf-8")
+    out = {}
+    for line in text.splitlines():
+        match = re.match(r"\|\s*`data/source/([^`]+)`\s*\|\s*(.+?)\s*\|\s*$", line)
+        if match:
+            out[match.group(1)] = match.group(2)
+    return out
+
+
+def _sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _report(written: list[str], summary: dict, warnings: list[tuple[str, str]]) -> None:
+    print(f"data/build/ 에 JSON {len(written)}개를 썼다")
+    names = summary["names"]
+    print(f"  이름 검사  : 아이템 01 {names['items_01']}개 · 02 {names['items_02']}개 / "
+          f"색 {names['colors']}개 / 스타일 {names['styles']}개")
+    print(f"  기온 구간  : {summary['temp_bands']['bands']}개, "
+          f"재계산 대조 차이 {summary['temp_bands']['diffs']}건")
+    print(f"  색 짝      : {summary['color_matrix']['pairs']}쌍, "
+          f"조합표 대조 차이 {summary['color_matrix']['mismatches']}건")
+
+    if not warnings:
+        print("\n경고 없음")
+        return
+    print(f"\n경고 {len(warnings)}건")
+    for code, message in warnings:
+        print(f"  [{code}] {message}")
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
