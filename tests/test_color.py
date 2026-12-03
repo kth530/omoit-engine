@@ -264,15 +264,15 @@ def test_denim_blue_grade_bump(t):
 
 
 def test_denim_bump_not_applied_with_tee(t):
-    """T-24 예외: 상의가 반소매 · 긴소매 티셔츠면 올리지 않는다.
+    """T-25: 짝이 반소매 · 긴소매 · 크롭 티셔츠면 T-24를 쓰지 않는다.
 
     근거는 03 '조건'의 흰색–연청 · 흰색–진청 = '흰티보다 셔츠로'.
     """
-    for tee in ("반소매 티셔츠", "긴소매 티셔츠"):
+    for tee in ("반소매 티셔츠", "긴소매 티셔츠", "크롭 티셔츠"):
         assert color.effective_grade(t, "연청", "데님 팬츠", "흰색", tee) == "도전"
         assert color.effective_grade(t, "진청", "데님 팬츠", "흰색", tee) == "도전"
-    # 셔츠 · 니트 · 맨투맨은 올린다
-    for top in ("셔츠", "얇은 니트", "맨투맨"):
+    # 셔츠 · 니트 · 맨투맨은 올린다. 카라 · 피케 티셔츠도 카라가 있어 셔츠 쪽 (T-25)
+    for top in ("셔츠", "얇은 니트", "맨투맨", "카라 · 피케 티셔츠"):
         assert color.effective_grade(t, "진청", "데님 팬츠", "흰색", top) == "추천"
     # 티셔츠와의 쌍은 '도전'이라 쓸 수는 있다 (제외가 아니라 순위 낮춤)
     assert "도전" in color.USABLE_GRADES
@@ -316,3 +316,18 @@ def test_denim_bump_removes_challenge_penalty(t, palettes):
 
     # 슬랙스는 연청이 주력 색이 아니라 애초에 후보가 아니다
     assert "연청" not in t.items["슬랙스"].main_colors
+
+
+def test_t25_is_per_pair(t):
+    """T-25는 쌍 단위다 — 한 코디에서 티셔츠 쌍만 안 올라간다."""
+    o = outfit_mod.Outfit(
+        pair_id="TEST",
+        pieces=(outfit_mod.Piece(slot="top", item=t.items["반소매 티셔츠"]),
+                outfit_mod.Piece(slot="bottom", item=t.items["데님 팬츠"]),
+                outfit_mod.Piece(slot="outer", item=t.items["카디건"])),
+        pair_grade="기본")
+    reasons, challenges = color.check_outfit_colors(t, o, ("흰색", "진청", "검정"))
+    # 흰 티셔츠–진청은 '도전'으로 남고, 진청–검정(카디건)은 올라간다
+    assert challenges == 1
+    assert any("색 짝 흰색–진청 '도전'" in r for r in reasons)
+    assert any("진청–검정" in r and "T-24" in r for r in reasons)
