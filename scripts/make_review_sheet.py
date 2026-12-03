@@ -2,7 +2,8 @@
 """대표 상황 30개를 엔진에 돌려 검수용 엑셀을 만든다 (engine-design 7장).
 
 쓰는 법:
-    python scripts/make_review_sheet.py
+    python scripts/make_review_sheet.py            # review/engine_v0_review.xlsx
+    python scripts/make_review_sheet.py <경로>      # 다른 곳에 쓰기 (테스트용)
 
 두 사람이 '이상함' 칸에 O를 찍고 무엇이 이상한지 적는다. 고칠 곳이 엔진인지
 표(엑셀)인지 나눠 적으면 반영할 때 섞이지 않는다.
@@ -81,7 +82,8 @@ THIN = Side(style="thin", color="BFBFBF")
 BORDER = Border(left=THIN, right=THIN, top=THIN, bottom=THIN)
 
 
-def main() -> int:
+def main(out: Path | None = None) -> int:
+    out = out or OUT
     tables = load.load()
     book = Workbook()
     _guide(book.active, tables)
@@ -91,10 +93,11 @@ def main() -> int:
     _outfits(book.create_sheet("코디"), results)
     _items(book.create_sheet("아이템 · 검색어"), results)
 
-    OUT.parent.mkdir(parents=True, exist_ok=True)
-    book.save(OUT)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    book.save(out)
     rows = sum(len(r["outfits"]) for _, _, r in results)
-    print(f"{OUT.relative_to(ROOT)} — 상황 {len(SITUATIONS)}개 · 코디 {rows}개")
+    where = out.relative_to(ROOT) if out.is_relative_to(ROOT) else out
+    print(f"{where} — 상황 {len(SITUATIONS)}개 · 코디 {rows}개")
     return 0
 
 
@@ -278,4 +281,4 @@ def _items(sheet, results) -> None:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(main(Path(sys.argv[1]) if len(sys.argv) > 1 else None))
