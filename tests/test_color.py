@@ -202,9 +202,9 @@ def test_apply_returns_reasons_and_is_deterministic(t, palettes):
     assert a and [list(x.colors) for x in a] == [list(x.colors) for x in b]
     assert any("색 짝" in r for r in a[0].reasons)
     assert any(r.startswith("퍼스널컬러 '추천' 색 ") for r in a[0].reasons)
-    assert color.count_pc_recommend(a[0]) >= 0
-    assert color.count_challenges(a[0]) == sum(
-        1 for r in a[0].reasons if "'도전'" in r)
+    # 집계는 5단계가 세어 둔 값을 쓴다 (이유 문구를 다시 읽지 않는다 — T-24)
+    assert color.count_challenges(a[0]) == a[0].challenge_count
+    assert color.count_pc_recommend(a[0]) == a[0].pc_recommend_count
 
 
 def test_every_worn_piece_gets_a_color(t, palettes):
@@ -226,3 +226,93 @@ def test_variants_differ_in_color_signature(t, palettes):
     # 하의 색이 실제로 바뀐다 (그전에는 신발 · 모자만 바뀌었다)
     bottoms = {by_slot(g).get("bottom") for g in got}
     assert len(bottoms) >= 2
+
+
+# ------------------------------------------------- T-23 · T-24 데님과 청색 계열
+
+def test_candidate_order_is_main_color_order(t, palettes):
+    """T-23: 칸 안에서는 주력 색 순서. 02 '색 배치' 하의 '어두운 쪽 우선'은 안 쓴다."""
+    denim = t.items["데님 팬츠"]
+    piece = outfit_mod.Piece(slot="bottom", item=denim)
+    got = color.allowed_colors(t, palettes, piece)
+    assert got == tuple(c for c in denim.main_colors if c in palettes["bottom"])
+    assert got[:3] == ("검정", "진청", "연청")      # 어두운 쪽 우선이면 검정 · 차콜 · 네이비
+
+
+def test_denim_blue_grade_bump(t):
+    """T-24: 데님 팬츠의 연청 · 진청은 색 짝 판정을 한 단계 올려서 본다."""
+    assert color.is_denim_blue("데님 팬츠", "연청") is True
+    assert color.is_denim_blue("기모 데님 팬츠", "진청") is True
+    assert color.is_denim_blue("데님 팬츠", "검정") is False
+    assert color.is_denim_blue("슬랙스", "연청") is False
+    # 데님 재킷은 대상이 아니다 (01 '무신사 근거' 진청 8.3% · 연청 4.2%)
+    assert color.is_denim_blue("데님 재킷", "진청") is False
+
+    # 도전 → 추천
+    assert t.pair_grade("연청", "흰색") == "도전"
+    assert color.effective_grade(t, "연청", "데님 팬츠", "흰색", "셔츠") == "추천"
+    assert t.pair_grade("진청", "검정") == "도전"
+    assert color.effective_grade(t, "진청", "기모 데님 팬츠", "검정", "맨투맨") == "추천"
+    # 데님이 아니면 그대로
+    assert color.effective_grade(t, "연청", "슬랙스", "흰색", "셔츠") == "도전"
+    assert color.effective_grade(t, "진청", "데님 재킷", "흰색", "셔츠") == "도전"
+    # 금지는 그대로
+    assert t.pair_grade("하늘", "카키") == "금지"
+    assert color.effective_grade(t, "하늘", "데님 팬츠", "카키", "얇은 니트") == "금지"
+    # 이미 추천이면 그대로
+    assert color.effective_grade(t, "연청", "데님 팬츠", "검정", "맨투맨") == "추천"
+
+
+def test_denim_bump_not_applied_with_tee(t):
+    """T-24 예외: 상의가 반소매 · 긴소매 티셔츠면 올리지 않는다.
+
+    근거는 03 '조건'의 흰색–연청 · 흰색–진청 = '흰티보다 셔츠로'.
+    """
+    for tee in ("반소매 티셔츠", "긴소매 티셔츠"):
+        assert color.effective_grade(t, "연청", "데님 팬츠", "흰색", tee) == "도전"
+        assert color.effective_grade(t, "진청", "데님 팬츠", "흰색", tee) == "도전"
+    # 셔츠 · 니트 · 맨투맨은 올린다
+    for top in ("셔츠", "얇은 니트", "맨투맨"):
+        assert color.effective_grade(t, "진청", "데님 팬츠", "흰색", top) == "추천"
+    # 티셔츠와의 쌍은 '도전'이라 쓸 수는 있다 (제외가 아니라 순위 낮춤)
+    assert "도전" in color.USABLE_GRADES
+
+
+def test_denim_tee_pair_keeps_challenge(t):
+    """티셔츠 + 청색 데님은 '도전'으로 세어 정렬에서 벌점을 받는다."""
+    def build(top_name):
+        return outfit_mod.Outfit(
+            pair_id="TEST",
+            pieces=(outfit_mod.Piece(slot="top", item=t.items[top_name]),
+                    outfit_mod.Piece(slot="bottom", item=t.items["데님 팬츠"])),
+            pair_grade="기본")
+
+    _reasons, tee_challenges = color.check_outfit_colors(
+        t, build("반소매 티셔츠"), ("흰색", "진청"))
+    assert tee_challenges == 1
+
+    shirt_reasons, shirt_challenges = color.check_outfit_colors(
+        t, build("셔츠"), ("흰색", "진청"))
+    assert shirt_challenges == 0
+    assert any("T-24" in r for r in shirt_reasons)
+
+
+def test_denim_bump_removes_challenge_penalty(t, palettes):
+    """올라간 쌍은 '도전' 수에 들어가지 않는다 (정렬에서 벌점을 받지 않게).
+
+    상의는 셔츠로 둔다 — 티셔츠면 T-24를 안 쓴다 (03 '조건' '흰티보다 셔츠로').
+    """
+    o = outfit_mod.Outfit(
+        pair_id="TEST",
+        pieces=(outfit_mod.Piece(slot="top", item=t.items["셔츠"]),
+                outfit_mod.Piece(slot="bottom", item=t.items["데님 팬츠"])),
+        pair_grade="기본")
+    checked = color.check_outfit_colors(t, o, ("흰색", "연청"))
+    assert checked is not None
+    reasons, challenges = checked
+    assert challenges == 0
+    assert any("T-24" in r for r in reasons)
+    assert any("표 도전 → 추천" in r for r in reasons)
+
+    # 슬랙스는 연청이 주력 색이 아니라 애초에 후보가 아니다
+    assert "연청" not in t.items["슬랙스"].main_colors
