@@ -88,17 +88,29 @@ def test_avoid_colors_dropped_on_face_slots(t, palettes):
     got = color.apply(t, o, skin="어두운 피부", personal_color="가을웜", palettes=palettes)
     assert got
     strong = color.pc_strong_slots(got[0])
-    for key, chosen in got[0].colors.items():
-        slot = key.split(":")[0]
+    for slot, chosen in worn(got[0]):
         if slot in strong:
             assert color.pc_grade(t, chosen, skin="어두운 피부",
-                                  personal_color="가을웜") != "피하기", key
+                                  personal_color="가을웜") != "피하기", slot
 
 
 # ------------------------------------------------------- 한 벌 색 규칙 R1 ~ R8
 
-def pieces_of(o):
-    return {p.slot: p for p in o.pieces}
+def worn(o, *, skip_exempt=False):
+    """(칸, 색) 짝. colors는 pieces와 같은 순서다 (T-22)."""
+    out = []
+    for piece, chosen in o.colored_pieces():
+        if skip_exempt and piece.slot in color.COLOR_COUNT_EXEMPT:
+            continue
+        out.append((piece.slot, chosen))
+    return out
+
+
+def by_slot(o):
+    got = {}
+    for slot, chosen in worn(o):
+        got.setdefault(slot, chosen)
+    return got
 
 
 def test_r1_r2_only_recommend_or_challenge(t, palettes):
@@ -106,10 +118,9 @@ def test_r1_r2_only_recommend_or_challenge(t, palettes):
         o = build_one(t, temp, temp + 4, sex="여성")
         for colored in color.apply(t, o, skin="중간 피부", personal_color="모름",
                                    palettes=palettes):
-            worn = [(k.split(":")[0], v) for k, v in colored.colors.items()
-                    if k.split(":")[0] not in color.COLOR_COUNT_EXEMPT]
-            for i, (_, a) in enumerate(worn):
-                for _, b in worn[i + 1:]:
+            main = worn(colored, skip_exempt=True)
+            for i, (_, a) in enumerate(main):
+                for _, b in main[i + 1:]:
                     if a == b:
                         continue
                     assert t.pair_grade(a, b) in color.USABLE_GRADES, (a, b)
@@ -120,9 +131,8 @@ def test_r4_one_point_color(t, palettes):
         o = build_one(t, temp, temp + 4, sex="여성")
         for colored in color.apply(t, o, skin="중간 피부", personal_color="모름",
                                    palettes=palettes):
-            points = [v for k, v in colored.colors.items()
-                      if k.split(":")[0] not in color.COLOR_COUNT_EXEMPT
-                      and t.colors[v]["group"] == "강조색"]
+            points = [c for _slot, c in worn(colored, skip_exempt=True)
+                      if t.colors[c]["group"] == "강조색"]
             assert len(points) <= 1
 
 
@@ -131,9 +141,9 @@ def test_r5_sky_not_main(t, palettes):
         o = build_one(t, temp, temp + 4, sex="여성")
         for colored in color.apply(t, o, skin="밝은 피부", personal_color="여름쿨",
                                    palettes=palettes):
-            for key, chosen in colored.colors.items():
+            for slot, chosen in worn(colored):
                 if chosen == "하늘":
-                    assert key.split(":")[0] in ("inner", "top"), key
+                    assert slot in ("inner", "top"), slot
 
 
 def test_r6_three_colors_excluding_shoes(t, palettes):
@@ -142,10 +152,9 @@ def test_r6_three_colors_excluding_shoes(t, palettes):
         o = build_one(t, temp, temp + 4, sex="여성")
         for colored in color.apply(t, o, skin="중간 피부", personal_color="모름",
                                    palettes=palettes):
-            counted = {v for k, v in colored.colors.items()
-                       if k.split(":")[0] not in color.COLOR_COUNT_EXEMPT
-                       and not (k.split(":")[0] == "inner" and v == "흰색")}
-            assert len(counted) <= 3, colored.colors
+            counted = {c for slot, c in worn(colored, skip_exempt=True)
+                       if not (slot == "inner" and c == "흰색")}
+            assert len(counted) <= 3, worn(colored)
 
 
 def test_r7_same_color_only_neutral(t, palettes):
@@ -153,9 +162,9 @@ def test_r7_same_color_only_neutral(t, palettes):
         o = build_one(t, temp, temp + 4, sex="여성")
         for colored in color.apply(t, o, skin="중간 피부", personal_color="모름",
                                    palettes=palettes):
-            by_slot = {k.split(":")[0]: v for k, v in colored.colors.items()}
-            top = by_slot.get("top") or by_slot.get("dress")
-            bottom = by_slot.get("bottom")
+            got = by_slot(colored)
+            top = got.get("top") or got.get("dress")
+            bottom = got.get("bottom")
             if top and bottom and top == bottom:
                 assert t.colors[top]["group"] == "무채색", top
 
@@ -165,12 +174,12 @@ def test_r8_shoe_colors(t, palettes):
         o = build_one(t, temp, temp + 4, sex="여성")
         for colored in color.apply(t, o, skin="중간 피부", personal_color="모름",
                                    palettes=palettes):
-            by_slot = {k.split(":")[0]: v for k, v in colored.colors.items()}
-            shoes = by_slot.get("shoes")
+            got = by_slot(colored)
+            shoes = got.get("shoes")
             if shoes is None:
                 continue
             assert (shoes in config.SHOE_BASE_COLORS
-                    or shoes in (by_slot.get("bottom"), by_slot.get("outer")))
+                    or shoes in (got.get("bottom"), got.get("outer")))
 
 
 def test_r3_direction(t):
@@ -190,7 +199,7 @@ def test_apply_returns_reasons_and_is_deterministic(t, palettes):
     o = build_one(t, 8, 14, sex="여성")
     a = color.apply(t, o, skin="중간 피부", personal_color="모름", palettes=palettes)
     b = color.apply(t, o, skin="중간 피부", personal_color="모름", palettes=palettes)
-    assert a and [x.colors for x in a] == [x.colors for x in b]
+    assert a and [list(x.colors) for x in a] == [list(x.colors) for x in b]
     assert any("색 짝" in r for r in a[0].reasons)
     assert any(r.startswith("퍼스널컬러 '추천' 색 ") for r in a[0].reasons)
     assert color.count_pc_recommend(a[0]) >= 0
@@ -202,5 +211,18 @@ def test_every_worn_piece_gets_a_color(t, palettes):
     o = build_one(t, 6, 12, sex="여성")
     colored = color.apply(t, o, skin="중간 피부", personal_color="모름",
                           palettes=palettes)[0]
-    for piece in o.pieces:
-        assert f"{piece.slot}:{piece.item.name}" in colored.colors
+    assert len(colored.colors) == len(colored.pieces)
+    assert all(c is not None for c in colored.colors)
+
+
+def test_variants_differ_in_color_signature(t, palettes):
+    """T-17 · A1-ⓐ: 변형은 색 묶음(아우터 · 상의 · 하의)이 서로 달라야 한다."""
+    o = build_one(t, 14, 18, sex="여성", pick=lambda x: x.first("bottom") is not None)
+    got = color.apply(t, o, skin="중간 피부", personal_color="모름",
+                      palettes=palettes, limit=4)
+    assert len(got) >= 2
+    sigs = [color.signature(g, g.colors) for g in got]
+    assert len(set(sigs)) == len(sigs)
+    # 하의 색이 실제로 바뀐다 (그전에는 신발 · 모자만 바뀌었다)
+    bottoms = {by_slot(g).get("bottom") for g in got}
+    assert len(bottoms) >= 2

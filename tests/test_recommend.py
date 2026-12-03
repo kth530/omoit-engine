@@ -101,10 +101,15 @@ def test_personal_color_changes_colors(t):
     winter = recommend(Request(**base, personal_color="겨울쿨"), t)
     pick = lambda r: [[i["color"] for i in o["items"]] for o in r["outfits"]]
     assert pick(spring) != pick(winter)
-    # 봄웜은 흰색 · 검정이 '피하기' → 얼굴 가까운 칸에 안 쓴다
+    # P3: 얼굴 가까운 칸에 '피하기' 색을 안 쓴다.
+    # 단 그 아이템의 주력 색이 전부 '피하기'면 쓸 수밖에 없다 (아이템을 지우지는 않는다).
     for outfit in spring["outfits"]:
         for item in outfit["items"]:
-            if item["slot"] in ("top", "dress"):
+            if item["slot"] not in ("top", "dress"):
+                continue
+            usable = [c for c in t.items[item["item"]].main_colors
+                      if t.pc_season[c]["봄웜"] != "피하기"]
+            if usable:
                 assert t.pc_season[item["color"]]["봄웜"] != "피하기", item
 
 

@@ -49,6 +49,24 @@ def test_every_situation_yields_three_outfits(t):
             assert outfit["items"] and outfit["reasons"]
 
 
+def test_every_piece_has_color_and_search_everywhere(t):
+    """T-22 회귀 — 상황 30개 전체에서 조각마다 색 · 검색어가 있어야 한다.
+
+    6단계에서 기모 아이템으로 바꾸면 이름이 달라져, 색을 이름으로 기록하던
+    동안에는 그 자리 색이 사라졌다 (검수 시트에 빈 줄 1개).
+    교체 자체가 색을 지키는지는 tests/test_warmth.py에서 따로 본다.
+    """
+    missing = []
+    for index, situation in enumerate(SITUATIONS, start=1):
+        got = recommend(_request(situation), t)
+        for outfit in got["outfits"]:
+            for item in outfit["items"]:
+                if item["color"] is None or item["search"] is None:
+                    missing.append((index, outfit["rank"], outfit["pair_id"],
+                                    item["slot"], item["item"]))
+    assert not missing, f"색 · 검색어가 빈 조각: {missing}"
+
+
 def test_sheet_is_reproducible(tmp_path):
     """같은 엑셀 · 같은 코드면 같은 시트 (AGENTS 7번).
 
