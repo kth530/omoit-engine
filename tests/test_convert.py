@@ -1,0 +1,277 @@
+"""변환 결과가 엑셀과 맞나 (숫자는 엑셀 '안내' 시트와 검수 결과에서 가져온 값).
+
+엑셀을 고치면 이 숫자도 함께 고친다 (AGENTS.md 9번).
+"""
+
+import json
+import subprocess
+import sys
+from collections import Counter
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+BUILD = ROOT / "data" / "build"
+
+
+# ----------------------------------------------------------------- 01 옷 · 날씨표
+
+def test_items_76(build):
+    items = build["01_items"]["items"]
+    assert len(items) == 76
+    assert build["01_items"]["order"][0] == "I01"
+    assert build["01_items"]["order"][-1] == "I76"
+    # 이름은 엑셀 표기 그대로 ( ' · ' 까지)
+    assert items["I47"]["name"] == "코튼 팬츠 · 치노"
+    assert items["I76"]["slot"] == "내의"  # 히트텍은 코디에 안 넣는다
+
+
+def test_item_slots(build):
+    counts = Counter(v["slot"] for v in build["01_items"]["items"].values())
+    assert counts == {
+        "아우터": 20, "상의": 18, "하의": 15, "신발": 10, "원피스": 4,
+        "레그웨어": 3, "모자": 2, "소품": 2, "이너": 1, "내의": 1,
+    }
+
+
+def test_temp_bands_11(build):
+    bands = build["01_temp_bands"]["bands"]
+    assert len(bands) == 11
+    assert [b["label"] for b in bands][0] == "-12℃ 이하"
+    assert [b["label"] for b in bands][-1] == "35℃ 이상"
+    assert [b["outer_need"] for b in bands].count("필수") == 5
+    # 겨울 구간엔 실내 상한이 있고, 17℃ 이상엔 없다 (엔진은 이 값을 표에서 읽는다)
+    by_label = {b["label"]: b for b in bands}
+    assert by_label["0~4℃"]["indoor_clo_max"] == 1
+    assert by_label["20~22℃"]["indoor_clo_max"] is None
+    # 01 '안내'의 예시: 0~4℃ 목표 1.23~1.48
+    assert round(by_label["0~4℃"]["target_clo_min"], 2) == 1.23
+    assert round(by_label["0~4℃"]["target_clo_max"], 2) == 1.48
+
+
+def test_params_from_sheet(build):
+    params = {k: v["value"] for k, v in build["01_params"]["params"].items()}
+    assert params["tier2_colder"] == 2
+    assert params["tier2_hotter"] == 2
+    assert params["target_margin_cold"] == 0.1
+    assert params["target_margin_hot"] == 0.15
+    assert params["fleece_extra_colder"] == 4
+    assert params["cool_extra_hotter"] == 2
+    assert params["fleece_show_at_or_below"] == 8
+    assert params["cool_show_at_or_above"] == 28
+
+
+def test_messages(build):
+    messages = build["01_messages"]
+    assert [m["code"] for m in messages["messages"]] == [f"M{i}" for i in range(1, 9)]
+    assert messages["very_cold_gap_clo"] == 0.2  # 히트텍 clo와 같은 값
+    assert messages["very_cold_gap_clo"] == build["01_items"]["items"]["I76"]["clo"]
+
+
+# ---------------------------------------------------------------- 02 옷 조합표
+
+def test_style_fit_13x13(build):
+    fit = build["02_style_fit"]
+    assert len(fit["styles"]) == 13
+    assert len(fit["matrix"]) == 13
+    assert all(len(row) == 13 for row in fit["matrix"].values())
+    assert fit["matrix"]["캐주얼"]["캐주얼"] == "OK"
+    assert fit["matrix"]["스트릿"]["댄디"] == "X"
+    # 남성 스타일 × 여성 스타일은 엑셀에서 '—' (같이 볼 일 없음) → 판정이 아니라 None
+    assert fit["matrix"]["댄디"]["걸리시"] is None
+    none_cells = sum(1 for a in fit["styles"] for b in fit["styles"] if fit["matrix"][a][b] is None)
+    assert none_cells == 12  # 남성 2 × 여성 3 × 양방향
+    # 표는 대칭
+    for a in fit["styles"]:
+        for b in fit["styles"]:
+            assert fit["matrix"][a][b] == fit["matrix"][b][a], (a, b)
+    assert Counter(s["group"] for s in fit["style_list"]) == {"공용": 8, "남성": 2, "여성": 3}
+
+
+def test_item_styles_75(build):
+    items = build["02_item_styles"]["items"]
+    assert len(items) == 75  # 히트텍(I76)은 코디에 안 넣어서 스타일이 없다
+    assert "I76" not in items
+    assert items["I27"]["styles"] == ["캐주얼", "미니멀", "스트릿", "스포티"]
+
+
+def test_pairs_139(build):
+    pairs = build["02_pairs"]["pairs"]
+    assert len(pairs) == 139
+    assert Counter(p["grade"] for p in pairs.values()) == {"기본": 25, "가능": 102, "빼기": 12}
+    assert Counter(p["kind"] for p in pairs.values()) == {"상하의": 135, "원피스": 4}
+    assert pairs["C009"]["top"] == "맨투맨"
+    assert pairs["C009"]["bottom"] == "데님 팬츠"
+    assert pairs["C009"]["grade"] == "기본"
+    # 원피스는 하의 없이
+    assert pairs["C136"]["bottom"] == "(없음)"
+
+
+def test_exclusions_only_judged(build):
+    excl = build["02_exclusions"]
+    assert all(p["verdict"] in ("X", "주의") for p in excl["pairs"])
+    assert len(excl["pairs"]) == 9
+    assert len(excl["_skipped"]) == 9  # OQ-07: 판정이 빈 줄은 엔진이 무시
+    # D-09는 엔진에서 적용한다 — 변환은 이 줄을 지우지 않는다
+    assert {"item_a": "반바지", "item_b": "부츠", "verdict": "주의"}.items() <= next(
+        p for p in excl["pairs"] if p["item_a"] == "반바지").items()
+
+
+def test_outer_fit(build):
+    entries = build["02_outer_fit"]["entries"]
+    assert len(entries) == 23  # 아우터 20 + 덧입기 2 + 이너 1
+    # '아우터 (속 가능)' 5개 = 01 '아이템 속성'에서 겹쳐 입기가 '안에'인 아우터 5개
+    assert Counter(e["slot_kind"] for e in entries.values()) == {
+        "아우터": 15, "아우터 (속 가능)": 5, "덧입기 (위에)": 2, "이너 (안에)": 1,
+    }
+    inner_outers = {v["name"] for v in build["01_items"]["items"].values()
+                    if v["slot"] == "아우터" and v["layer"] == "안에"}
+    assert inner_outers == {name for name, e in entries.items()
+                            if e["slot_kind"] == "아우터 (속 가능)"}
+    assert entries["롱패딩"]["fit"]["포멀"] == "주의"
+    assert {e["item"]: e["verdict"] for e in entries["롱패딩"]["exceptions"]}["블레이저"] == "X"
+
+
+def test_outer_layer_expanded(build):
+    rows = build["02_outer_layer"]["rows"]
+    # 속 아우터 5 × 겉 아우터 11 = 55줄, '후드 집업 (+기모)' 11줄이 2줄씩 펼쳐져 66줄
+    assert len(rows) == 66
+    assert len({r["id"] for r in rows}) == 55
+    assert len({r["outer"] for r in rows}) == 11
+    inners = {r["inner"] for r in rows}
+    assert "후드 집업 (+기모)" not in inners
+    assert {"후드 집업", "기모 후드 집업"} <= inners
+    # 블레이저 + 롱패딩은 '같이 못 입는 조합'대로 빼기
+    assert next(r for r in rows if r["id"] == "L47")["grade"] == "빼기"
+
+
+def test_shoes_and_acc(build):
+    shoes = build["02_shoes"]["entries"]
+    assert len(shoes) == 10
+    assert shoes["러닝화"]["fit"]["포멀"] == "X"
+    acc = build["02_acc_rules"]["entries"]
+    assert set(acc) == {"목도리", "장갑", "비니", "볼캡",
+                        "스타킹 · 타이츠", "니삭스", "히트텍 · 발열 내의"}
+    assert acc["목도리"]["temp_rule"] == "8℃ 이하"
+
+
+def test_color_slots_r1_r9(build):
+    slots = build["02_color_slots"]
+    assert len(slots["slots"]) == 6
+    assert [r["code"] for r in slots["rules"]] == [f"R{i}" for i in range(1, 10)]
+    # D-08은 엔진에서 넓힌다 — 변환은 엑셀 문구 그대로
+    r8 = next(r for r in slots["rules"] if r["code"] == "R8")
+    assert "검정 · 흰색" in r8["detail"]
+
+
+# ---------------------------------------------------------------- 03 색조합표
+
+def test_colors_14(build):
+    colors = build["03_colors"]["colors"]
+    assert len(colors) == 14
+    assert [c["name"] for c in colors][:3] == ["흰색", "아이보리", "라이트그레이"]
+    # R7(같은 색 상하의는 무채색만)에 쓸 그룹
+    assert Counter(c["group"] for c in colors) == {"무채색": 6, "기본색": 6, "강조색": 2}
+
+
+def test_color_pairs_91(build):
+    data = build["03_color_pairs"]
+    assert len(data["pairs"]) == 91  # 14색 × 13 / 2
+    assert Counter(p["grade"] for p in data["pairs"]) == {
+        "추천": 37, "도전": 36, "보류": 17, "금지": 1,
+    }
+    assert Counter(p["decided_by"] for p in data["pairs"]) == {
+        "일치": 50, "한 칸 차이": 29, "합의": 12,
+    }
+    assert len(data["by_pair"]) == 182  # 두 방향
+    assert data["by_pair"]["카키|하늘"] == "금지"
+    assert data["by_pair"]["하늘|카키"] == "금지"
+
+
+def test_conditions_direction(build):
+    rows = build["03_conditions"]["rows"]
+    assert len(rows) == 47
+    assert Counter(r["kind"] for r in rows) == {
+        "방향": 18, "진하기": 13, "레이어드": 11, "아이템": 5,
+    }
+    direction = [r for r in rows if r["kind"] == "방향"]
+    parsed = [r for r in direction if r["side"]]
+    assert len(parsed) == 16  # 나머지 2줄은 confirm_needed
+    assert all("confirm_needed" in r for r in direction if not r["side"])
+    # 버건디는 늘 상의 쪽 (03 '색 역할'의 근거)
+    for row in direction:
+        if row["side"] and "버건디" in (row["color_a"], row["color_b"]):
+            assert row["side"]["top"] == "버건디", row
+
+
+def test_roles_statuses_kept(build):
+    roles = build["03_roles"]
+    assert len(roles["roles"]) == 14
+    assert len(roles["layering"]) == 35
+    assert Counter(e["status"] for e in roles["layering"]) == {
+        "스냅만": 23, "근거 충분": 7, "방향 확인 필요": 4, "안 됨": 1,
+    }
+    # 하늘만 메인이 아니다 (R5)
+    assert next(r for r in roles["roles"] if r["color"] == "하늘")["role"] == "레이어드·포인트 위주"
+
+
+# ------------------------------------------------------------- 04 퍼스널컬러표
+
+def test_personal_color_grids(build):
+    season = build["04_season"]
+    assert season["groups"] == ["봄웜", "여름쿨", "가을웜", "겨울쿨"]
+    assert len(season["grid"]) == 14
+    assert Counter(season["grid"][c]["봄웜"] for c in season["grid"]) == {
+        "추천": 3, "무난": 5, "피하기": 6,
+    }
+    skin = build["04_skin"]
+    assert skin["groups"] == ["밝은 피부", "중간 피부", "어두운 피부"]
+    assert len(skin["grid"]) == 14
+    assert Counter(skin["grid"][c]["밝은 피부"] for c in skin["grid"]) == {"추천": 10, "무난": 4}
+    assert skin["grid"]["하늘"]["어두운 피부"] == "피하기"
+
+
+def test_personal_color_rules(build):
+    rules = build["04_rules"]["rules"]
+    assert [r["code"] for r in rules] == [f"P{i}" for i in range(1, 7)]
+    # P3의 '봄 · 가을 · 겨울'은 실제 계절 = 아우터를 입는 계절 (DECISIONS D-16)
+    assert "아우터(봄 · 가을 · 겨울)" in next(r for r in rules if r["code"] == "P3")["text"]
+
+
+# ------------------------------------------------------------------- 표끼리 · 재현
+
+def test_checks_in_meta(build):
+    meta = build["_meta"]
+    assert meta["checks"]["names"] == {
+        "items_01": 76, "items_02": 75, "colors": 14, "styles": 13,
+    }
+    assert meta["checks"]["color_matrix"]["mismatches"] == 0
+    # 01 '기온별 후보' 23~27℃ 아우터에서 볼레로가 빠진 것 하나만 남아 있어야 한다
+    assert meta["checks"]["temp_bands"]["diffs"] == 1
+    codes = Counter(w["code"] for w in meta["warnings"])
+    assert codes["B3"] == 1
+    assert "볼레로" in next(w["message"] for w in meta["warnings"] if w["code"] == "B3")
+    # 엑셀을 고치면 사라질 임시 정규화 2건
+    assert codes["B1"] == 1 and codes["B2"] == 1
+
+
+def test_data_versions_match_decisions(build):
+    versions = build["_meta"]["data_versions"]
+    assert set(versions) == {
+        "01_weather_items.xlsx", "02_outfit_combos.xlsx",
+        "03_color_pairs.xlsx", "04_personal_color.xlsx",
+    }
+    assert all(v for v in versions.values())
+
+
+def test_rerun_is_byte_identical():
+    before = {p.name: p.read_bytes() for p in sorted(BUILD.glob("*.json"))}
+    subprocess.run([sys.executable, "scripts/convert_tables.py"],
+                   cwd=ROOT, check=True, capture_output=True)
+    after = {p.name: p.read_bytes() for p in sorted(BUILD.glob("*.json"))}
+    assert before == after
+
+
+def test_source_excel_untouched():
+    out = subprocess.run(["git", "status", "--short", "data/source/"],
+                         cwd=ROOT, check=True, capture_output=True, text=True)
+    assert out.stdout.strip() == "", f"엑셀이 바뀌었다:\n{out.stdout}"
