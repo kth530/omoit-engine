@@ -29,26 +29,39 @@ USABLE_GRADES = ("추천", "도전")
 
 
 def is_denim_blue(item_name: str | None, chosen: str | None) -> bool:
-    """T-24: 데님 아이템에 청색 계열(연청 · 진청)을 입힌 칸인가."""
+    """T-24: 데님 팬츠에 청색 계열(연청 · 진청)을 입힌 칸인가.
+
+    데님 재킷은 대상이 아니다 (01 '무신사 근거'에서 진청 8.3% · 연청 4.2%).
+    """
     if not item_name or chosen is None:
         return False
-    return (config.DENIM_NAME_MARK in item_name
+    return (item_name in config.DENIM_BUMP_ITEMS
             and chosen in config.DENIM_BLUE_COLORS)
 
 
 def effective_grade(tables: Tables, color_a: str, item_a: str | None,
                     color_b: str, item_b: str | None) -> str | None:
-    """색 짝 판정. 데님의 청색 계열이면 한 단계 올려서 본다 (T-24).
+    """색 짝 판정. 데님 팬츠의 청색 계열이면 한 단계 올려서 본다 (T-24).
 
     도전 → 추천 · 보류 → 도전 · 금지는 그대로. 03 색 짝 표는 색만 보고 판정해서
     '청바지는 청색'이라는 아이템 사정이 안 들어가 있다
     (01 '무신사 근거' 데님 팬츠: 진청 23.9% + 연청 14.6% = 38.5% > 검정 26.2%).
+
+    짝이 반소매 · 긴소매 티셔츠면 올리지 않는다 — 03 '조건'의 흰색–연청 ·
+    흰색–진청이 '흰티보다 셔츠로'라서, 티셔츠와의 쌍은 표 판정을 그대로 쓴다.
     """
     grade = tables.pair_grade(color_a, color_b)
     if grade is None or grade == "금지":
         return grade
-    if not (is_denim_blue(item_a, color_a) or is_denim_blue(item_b, color_b)):
+
+    bump_a = is_denim_blue(item_a, color_a)
+    bump_b = is_denim_blue(item_b, color_b)
+    if not (bump_a or bump_b):
         return grade
+    partner = item_b if bump_a else item_a
+    if partner in config.DENIM_BUMP_BLOCKED_PARTNERS:
+        return grade
+
     ladder = config.GRADE_LADDER
     if grade not in ladder:
         return grade
