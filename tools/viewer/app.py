@@ -1,0 +1,206 @@
+"""오모잇 엔진 v0 검수 뷰어 (Streamlit).
+
+쓰는 법:
+    pip install -r requirements-dev.txt
+    streamlit run tools/viewer/app.py
+
+왼쪽에서 조건을 바꾸면 바로 recommend()를 돌리고, 오른쪽에 코디 3개를 착장 그림으로
+보여준다. 그림은 tools/viewer/look_template.html을 그대로 재사용한다 (tools/viewer/page.py).
+'이상함'과 메모는 review/notes.csv에 쌓인다.
+"""
+
+from __future__ import annotations
+
+import csv
+import sys
+from datetime import datetime
+from pathlib import Path
+
+import streamlit as st
+import streamlit.components.v1 as components
+
+ROOT = Path(__file__).resolve().parent.parent.parent
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import adapter                                        # noqa: E402
+import page                                           # noqa: E402
+from engine import config, load                       # noqa: E402
+from engine.recommend import Request, recommend       # noqa: E402
+from make_review_sheet import SITUATIONS, _request    # noqa: E402
+
+NOTES = ROOT / "review" / "notes.csv"
+NOTE_FIELDS = ["시각", "모드", "상황 번호", "아침 최저℃", "낮 최고℃", "비 · 눈", "성별",
+               "피부 밝기", "퍼스널컬러", "선호 스타일", "순위", "조합 ID",
+               "아이템 · 색", "이상함", "메모"]
+
+SKINS = ("밝은 피부", "중간 피부", "어두운 피부")
+SEASONS = ("모름", "봄웜", "여름쿨", "가을웜", "겨울쿨")
+
+
+@st.cache_resource
+def tables():
+    return load.load()
+
+
+@st.cache_data(show_spinner=False)
+def run(temp_min: int, temp_max: int, wet: bool, sex: str, skin: str,
+        personal_color: str, styles: tuple[str, ...]) -> dict:
+    """같은 입력이면 같은 결과다 (AGENTS 7번) — 캐시해도 안전하다."""
+    request = Request(temp_min=temp_min, temp_max=temp_max, wet=wet, sex=sex,
+                      skin=skin, personal_color=personal_color, styles=styles)
+    return {"request": request, "result": recommend(request, tables())}
+
+
+def save_notes(rows: list[dict]) -> int:
+    NOTES.parent.mkdir(parents=True, exist_ok=True)
+    new = not NOTES.exists()
+    with NOTES.open("a", encoding="utf-8-sig", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=NOTE_FIELDS)
+        if new:
+            writer.writeheader()
+        for row in rows:
+            writer.writerow(row)
+    return len(rows)
+
+
+def main() -> None:
+    st.set_page_config(page_title="오모잇 코디 검수", layout="wide",
+                       initial_sidebar_state="expanded")
+    t = tables()
+
+    with st.sidebar:
+        st.markdown("### 조건")
+        mode = st.radio("모드", ("직접 입력", "검수 시트 상황 30개"),
+                        help="상황 30개는 scripts/make_review_sheet.py가 쓰는 것과 같다")
+
+        if mode == "검수 시트 상황 30개":
+            labels = [
+                f"{i}. {s[2]} · 아침 {s[0]}℃ / 낮 {s[1]}℃ · {s[3]} · {s[4]}"
+                + (" · 비 · 눈" if s[6] else "")
+                for i, s in enumerate(SITUATIONS, start=1)
+            ]
+            # ← → 로 넘긴 값이 다음 리런에서도 남아야 하므로 session_state에 둔다.
+            # (selectbox보다 먼저 고쳐야 widget 값으로 들어간다)
+            st.session_state.setdefault("sit", 1)
+            left, right = st.columns(2)
+            if left.button("← 이전", use_container_width=True):
+                st.session_state.sit = st.session_state.sit - 1 or len(SITUATIONS)
+            if right.button("다음 →", use_container_width=True):
+                st.session_state.sit = st.session_state.sit % len(SITUATIONS) + 1
+            picked = st.selectbox("상황", range(1, len(SITUATIONS) + 1), key="sit",
+                                  format_func=lambda n: labels[n - 1])
+            situation = SITUATIONS[picked - 1]
+            request = _request(situation)
+            st.caption(f"선호 스타일: {' · '.join(situation[5]) or '없음'}")
+        else:
+            picked = 1
+            temp_min = st.number_input("아침 최저 ℃", -30, 45, 8, 1)
+            temp_max = st.number_input("낮 최고 ℃", -30, 45, 17, 1)
+            if temp_max < temp_min:
+                st.warning("낮 최고가 아침 최저보다 낮다 — 아침 최저로 맞춰 돌린다")
+                temp_max = temp_min
+            wet = st.toggle("비 · 눈")
+            sex = st.radio("성별", ("여성", "남성"), horizontal=True)
+            skin = st.selectbox("피부 밝기", SKINS, index=1)
+            personal_color = st.selectbox("퍼스널컬러", SEASONS)
+            styles = tuple(st.multiselect("선호 스타일 (가점, T-02)", t.styles,
+                                          max_selections=2))
+            request = Request(temp_min=int(temp_min), temp_max=int(temp_max), wet=wet,
+                              sex=sex, skin=skin, personal_color=personal_color,
+                              styles=styles)
+
+        st.divider()
+        st.caption(f"엔진 {config.ALGO_VERSION} · 코디 {config.OUTFIT_COUNT}개 · "
+                   f"메모는 `review/notes.csv`")
+
+    got = run(request.temp_min, request.temp_max, request.wet, request.sex,
+              request.skin, request.personal_color, tuple(request.styles))
+    result = got["result"]
+
+    if mode == "검수 시트 상황 30개":
+        entries = []
+        for index, situation in enumerate(SITUATIONS, start=1):
+            each = _request(situation)
+            one = run(each.temp_min, each.temp_max, each.wet, each.sex, each.skin,
+                      each.personal_color, tuple(each.styles))
+            entries.append((index, each, one["result"]))
+        subtitle = ("검수 시트 상황 30개 × 코디 3개. 왼쪽에서 상황을 고르거나 "
+                    "페이지 안 ← → 로 넘기고, 이상한 코디는 왼쪽에서 메모하세요.")
+        show_nav = show_stats = True
+    else:
+        entries = [(1, request, result)]
+        subtitle = ("왼쪽 조건으로 엔진이 방금 고른 코디 3개. "
+                    "이상한 코디는 왼쪽에서 메모하세요.")
+        show_nav = show_stats = False
+
+    data = adapter.to_page_data(entries, t)
+    try:
+        html = page.build(data, start_no=picked, show_nav=show_nav,
+                          show_stats=show_stats, subtitle=subtitle)
+    except page.TemplateChanged as error:
+        st.error(str(error))
+        return
+
+    view, notes = st.columns([3, 1], gap="medium")
+    with view:
+        components.html(html, height=1500, scrolling=True)
+
+    with notes:
+        st.markdown("### 검수 메모")
+        weather = result["weather"]
+        st.caption(f"{request.temp_min}~{request.temp_max}℃ · {weather['band']} · "
+                   f"아우터 {weather['outer_need']} · 목표 "
+                   f"{weather['target_clo'][0]:.2f}~{weather['target_clo'][1]:.2f}")
+        if result["messages"]:
+            st.info(" / ".join(t.messages[code]["text"] for code in result["messages"]
+                               if code in t.messages))
+
+        with st.form(f"notes-{mode}-{picked}", clear_on_submit=True):
+            rows = []
+            for outfit in result["outfits"]:
+                st.markdown(f"**{outfit['rank']}순위 · {outfit['pair_id']}**")
+                st.caption(adapter.summary(outfit))
+                flagged = st.checkbox("이상함", key=f"f{picked}-{outfit['rank']}")
+                memo = st.text_area(
+                    "메모", key=f"m{picked}-{outfit['rank']}", height=68,
+                    placeholder="무엇이 이상한지 (예: 신발이 늘 스니커즈)",
+                    label_visibility="collapsed")
+                rows.append((outfit, flagged, memo))
+                st.divider()
+            if st.form_submit_button("review/notes.csv에 저장", type="primary",
+                                     use_container_width=True):
+                stamp = datetime.now().isoformat(timespec="seconds")
+                keep = [{
+                    "시각": stamp,
+                    "모드": mode,
+                    "상황 번호": picked if mode == "검수 시트 상황 30개" else "",
+                    "아침 최저℃": request.temp_min,
+                    "낮 최고℃": request.temp_max,
+                    "비 · 눈": "예" if request.wet else "아니오",
+                    "성별": request.sex,
+                    "피부 밝기": request.skin,
+                    "퍼스널컬러": request.personal_color,
+                    "선호 스타일": " · ".join(request.styles) or "없음",
+                    "순위": outfit["rank"],
+                    "조합 ID": outfit["pair_id"],
+                    "아이템 · 색": adapter.summary(outfit),
+                    "이상함": "O" if flagged else "",
+                    "메모": memo.strip(),
+                } for outfit, flagged, memo in rows if flagged or memo.strip()]
+                if keep:
+                    st.success(f"{save_notes(keep)}줄 저장했다 → review/notes.csv")
+                else:
+                    st.warning("'이상함'을 켜거나 메모를 적은 코디가 없다")
+
+        if NOTES.exists():
+            with st.expander(f"지금까지 쌓인 메모 ({NOTES.name})"):
+                with NOTES.open(encoding="utf-8-sig") as handle:
+                    saved = list(csv.DictReader(handle))
+                st.caption(f"{len(saved)}줄")
+                st.dataframe(saved[::-1], use_container_width=True, hide_index=True)
+
+
+if __name__ == "__main__":
+    main()

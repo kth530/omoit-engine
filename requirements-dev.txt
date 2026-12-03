@@ -1,0 +1,4 @@
+# 개발 · 검수 도구만 쓰는 의존성 (엔진은 requirements.txt로 돌아간다)
+-r requirements.txt
+
+streamlit==1.41.1   # tools/viewer — 검수용 뷰어

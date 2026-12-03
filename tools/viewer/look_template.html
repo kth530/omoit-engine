@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>오모잇 코디 검수</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: 피팅룸 검수표 — 차분하고 실용적, 옷이 주인공
+   IDEA: 쇼핑몰 룩북 카드(어두운 스튜디오 배경 + 왼쪽 단품, 오른쪽 착장)
+   PICTURE: 엔진이 고른 색으로 칠한 착장 일러스트 3벌
+   COLOUR and TYPE: 따뜻한 종이색 바탕, 차콜 스튜디오 패널, 표시는 빨강 하나 / Noto Sans KR
+   LAYOUT: 상단 상황 선택 → 카드 3장(좁으면 가로 스크롤) → 한눈에 보기 */
+:root{color-scheme:light dark;--bg:light-dark(#efece7,#151413);--ink:light-dark(#1c1b19,#ebe7e1);--mut:light-dark(#6b665f,#a39d94);--line:light-dark(#d9d4cc,#2f2d2a);--card:light-dark(#fbfaf8,#1f1e1c);--studio:#2f2d2a;--flag:#e5484d}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Noto Sans KR",system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(20px,3vw,40px) max(4vw,16px)}
+h1{font-size:clamp(26px,3.2vw,36px);line-height:1.1;margin:0 0 4px;font-weight:700;text-wrap:balance}
+.sub{color:var(--mut);margin:0 0 18px;font-size:15px}
+.bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+select,button,textarea{font:inherit;color:inherit}
+select{font-size:16px;min-height:44px;padding:0 12px;border:1px solid var(--line);border-radius:10px;background:var(--card);max-width:100%}
+button{min-height:44px;padding:0 16px;border:1px solid var(--line);border-radius:10px;background:var(--card);cursor:pointer}
+button:focus-visible,select:focus-visible,textarea:focus-visible,a:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:14px}
+.chip{font-size:14px;padding:4px 10px;border-radius:999px;background:var(--card);border:1px solid var(--line);white-space:nowrap}
+.chip b{font-weight:500}
+.looks{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin-top:20px}
+@media(max-width:980px){.looks{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;gap:12px;padding-bottom:8px}.look{flex:0 0 min(86vw,420px);scroll-snap-align:start}}
+.look{background:var(--card);border:1px solid var(--line);border-radius:16px;overflow:hidden;display:flex;flex-direction:column}
+.look.flagged{border-color:var(--flag);box-shadow:0 0 0 2px var(--flag) inset}
+.studio{background:radial-gradient(120% 90% at 60% 30%,#3d3a36,#262422);display:grid;grid-template-columns:34% 66%;align-items:center;padding:10px 6px;min-height:360px;position:relative}
+.rank{position:absolute;top:10px;left:12px;color:#f3efe9;font-size:13px;background:#0007;padding:2px 9px;border-radius:999px}
+.parts{display:flex;flex-direction:column;align-items:center;gap:2px}
+.parts svg{width:78%;height:auto;display:block}
+.parts .plus{color:#cfc9c0;font-size:14px;line-height:1}
+.fig svg{width:100%;height:auto;display:block}
+.info{padding:14px 16px 16px;display:flex;flex-direction:column;gap:10px;flex:1}
+.items{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.items li{display:grid;grid-template-columns:18px 1fr auto;gap:8px;align-items:center;font-size:15px}
+.sw{width:18px;height:18px;border-radius:5px;border:1px solid #0003}
+.items small{color:var(--mut);font-size:13px}
+.items a{font-size:13px;color:var(--mut);white-space:nowrap}
+.warm{font-size:14px;color:var(--mut)}
+.warm b{color:var(--ink);font-weight:500}
+.msg{font-size:14px;background:light-dark(#f3f0ea,#272522);border-radius:10px;padding:8px 10px}
+details{font-size:14px;color:var(--mut)}
+details summary{cursor:pointer;min-height:32px;display:flex;align-items:center}
+details pre{white-space:pre-wrap;margin:6px 0 0;font:inherit;line-height:1.6}
+.review{border-top:1px solid var(--line);padding-top:10px;display:grid;gap:8px}
+.review label{display:flex;gap:8px;align-items:center;font-size:15px;cursor:pointer;min-height:32px}
+.review input{width:20px;height:20px;accent-color:var(--flag)}
+textarea{width:100%;min-height:64px;font-size:16px;border:1px solid var(--line);border-radius:10px;padding:8px;background:var(--bg);resize:vertical}
+h2{font-size:22px;margin:0 0 6px}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:20px;margin-top:14px}
+.stat h3{font-size:16px;margin:0 0 8px;font-weight:500}
+.row{display:grid;grid-template-columns:8.5em 1fr 2.5em;gap:8px;align-items:center;font-size:14px;margin:3px 0}
+.row .b{height:12px;border-radius:4px;background:var(--ink);opacity:.8}
+.row span:last-child{text-align:right;color:var(--mut)}
+.note{color:var(--mut);font-size:13px;margin-top:10px}
+#copyMsg{font-size:14px;color:var(--mut)}
+@media(prefers-reduced-motion:no-preference){.look{transition:box-shadow .2s,border-color .2s}}
+</style>
+</head>
+<body>
+<header class="band" style="padding-bottom:0">
+  <h1>오모잇 엔진 v0 코디 검수</h1>
+  <p class="sub">검수 시트 상황 30개 × 코디 3개를 엔진이 고른 색으로 그린 착장. 이상한 코디에 표시하고 메모를 남긴 뒤 복사해 엑셀에 붙이세요.</p>
+  <div class="bar">
+    <button id="prev" aria-label="이전 상황">←</button>
+    <select id="pick" aria-label="상황 선택"></select>
+    <button id="next" aria-label="다음 상황">→</button>
+    <select id="ver" aria-label="결과 버전"><option value="v3">3차: 데님 수정 후</option><option value="after">2차: 쏠림 수정 후</option><option value="before">1차: 처음 v0</option></select>
+    <button id="copy">표시한 메모 복사</button>
+    <span id="copyMsg" aria-live="polite"></span>
+  </div>
+  <div class="chips" id="chips"></div>
+</header>
+<main class="band" style="padding-top:0">
+  <div class="looks" id="looks"><p class="sub" style="margin-top:20px">데이터를 불러오는 중…</p></div>
+</main>
+<section class="band" id="overview">
+  <h2>한눈에 보기 — 코디 90개에서 쓰인 아이템과 색 (위에서 고른 버전)</h2>
+  <p class="sub" style="margin:0">같은 아이템 · 색이 몰려 있으면 다양성 문제(OQ-14)나 후보가 좁아지는 규칙을 의심해 볼 곳이에요.</p>
+  <div class="grid2" id="stats"></div>
+  <p class="note">그림은 아이템 종류별 단순 일러스트예요. 색은 03 색조합표의 HEX, 내용은 review/engine_v0_review.xlsx 세 버전(1차 처음 v0 · 2차 쏠림 수정 · 3차 데님 수정) 그대로. 메모는 이 브라우저에만 저장돼요.</p>
+</section>
+<script>
+{
+const HEX={"흰색":"#FFFFFF","아이보리":"#F5F0E1","라이트그레이":"#C8C8C8","그레이":"#8C8C8C","차콜":"#3C3C3C","검정":"#141414","네이비":"#1F2A44","베이지":"#D8C3A5","카키":"#5E5B3C","브라운":"#6B4423","연청":"#8FAACC","진청":"#2E4A7A","버건디":"#6D1A2B","하늘":"#9CCBEA"};
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const lum=h=>{const n=parseInt(h.slice(1),16);return(.3*(n>>16)+.59*((n>>8)&255)+.11*(n&255))/255};
+const st=h=>lum(h)<.35?"rgba(255,255,255,.32)":"rgba(0,0,0,.38)";
+const shade=(h,k)=>{const n=parseInt(h.slice(1),16);const f=v=>Math.max(0,Math.min(255,Math.round(v*k)));return`rgb(${f(n>>16)},${f((n>>8)&255)},${f(n&255)})`};
+function kind(slot,name){const n=name||"";
+ if(slot==="아우터"){if(/롱패딩/.test(n))return"longpad";if(/숏패딩/.test(n))return"shortpad";if(/경량 패딩|패딩 베스트/.test(n))return"lightpad";if(/코트|트렌치/.test(n))return"coat";if(/블레이저|트위드|재킷|자켓/.test(n))return"blazer";if(/카디건|볼레로/.test(n))return"cardigan";if(/후드|집업|플리스/.test(n))return"hoodzip";return"bomber"}
+ if(slot==="상의"||slot==="이너"){if(/뷔스티에|베스트/.test(n))return"bustier";if(/민소매|나시/.test(n))return"sleeveless";if(/카라|피케/.test(n))return"polo";if(/반소매 셔츠/.test(n))return"shirtS";if(/셔츠|블라우스/.test(n)&&!/티셔츠/.test(n))return"shirt";if(/반소매/.test(n))return"teeS";if(/두꺼운 니트|터틀넥/.test(n))return"knit";if(/니트/.test(n))return"knitT";if(/맨투맨|후드 티/.test(n))return"sweat";return"tee"}
+ if(slot==="하의"){if(/반바지|핫팬츠/.test(n))return"shorts";if(/스커트/.test(n))return/미니/.test(n)?"mini":"skirt";if(/트레이닝|조거|레깅스/.test(n))return"jogger";if(/데님|청바지/.test(n))return"jeans";if(/슬랙스/.test(n))return"slacks";return"chino"}
+ if(slot==="원피스")return"dress";if(slot==="신발")return/러닝|운동화/.test(n)?"runner":/부츠/.test(n)?"boots":/로퍼|구두|더비/.test(n)?"loafer":"sneaker";
+ if(slot==="모자")return/볼캡|캡/.test(n)?"cap":"beanie";if(slot==="소품")return/장갑/.test(n)?"gloves":"scarf";if(slot==="레그웨어")return"legwear";return"tee"}
+const P=(d,f,s,x="")=>`<path d="${d}" fill="${f}" stroke="${s}" stroke-width="1.4" stroke-linejoin="round" ${x}/>`;
+const L=(d,s,w=1.2,x="")=>`<path d="${d}" fill="none" stroke="${s}" stroke-width="${w}" stroke-linecap="round" ${x}/>`;
+const SHAPES={
+ top(k,c){const s=st(c);let sl=k==="sleeveless"||k==="bustier"?"":(k==="teeS"||k==="shirtS"||k==="polo")?"M64 66 L44 84 L52 104 L64 96 Z M136 66 L156 84 L148 104 L136 96 Z":"M64 66 L46 86 L42 206 L56 208 L64 110 Z M136 66 L154 86 L158 206 L144 208 L136 110 Z";
+  let body=k==="bustier"?"M70 90 Q100 82 130 90 L134 205 L66 205 Z":k==="sleeveless"?"M74 62 Q100 76 126 62 L136 74 L138 206 L62 206 L64 74 Z":"M64 66 Q82 58 88 58 Q100 68 112 58 Q118 58 136 66 L138 206 L62 206 Z";
+  let det="";if(k==="shirt"||k==="shirtS"||k==="polo")det+=P("M88 58 L100 74 L112 58 L104 56 L100 66 L96 56 Z",c,s)+L("M100 74 L100 "+(k==="polo"?92:206),s);
+  if(k==="knit")det+=L("M64 198 L138 198 M64 202 L138 202",s,1)+L("M88 58 Q100 72 112 58",s,2.4);
+  if(k==="knitT"||k==="sweat"||k==="tee"||k==="teeS")det+=L("M88 58 Q100 70 112 58",s,1.6);
+  if(k==="sweat")det+=L("M62 196 L138 196",s,1);
+  return(sl?P(sl,shade(c,.94),s):"")+P(body,c,s)+det},
+ outer(k,c,alpha=1){const s=st(c);const len={longpad:372,coat:340,lightpad:232,blazer:238,cardigan:236,hoodzip:232,shortpad:214,bomber:212}[k]||232;
+  const w=k==="longpad"||k==="shortpad"?8:4;
+  const left=`M${62-w} 64 Q80 56 90 58 L96 ${len} L${58-w} ${len} Z`,right=`M${138+w} 64 Q120 56 110 58 L104 ${len} L${142+w} ${len} Z`;
+  const sl=`M${62-w} 64 L${42-w} 88 L${36-w} 212 L${54-w} 214 L${64-w} 112 Z M${138+w} 64 L${158+w} 88 L${164+w} 212 L${146+w} 214 L${136+w} 112 Z`;
+  let det="";
+  if(k==="longpad"||k==="shortpad"||k==="lightpad"){for(let y=92;y<len;y+=(k==="lightpad"?16:24))det+=L(`M${58-w} ${y} L95 ${y} M105 ${y} L${142+w} ${y}`,s,1)}
+  if(k==="coat"||k==="blazer")det+=P("M90 58 L80 110 L96 128 Z",shade(c,.85),s)+P("M110 58 L120 110 L104 128 Z",shade(c,.85),s);
+  if(k==="hoodzip")det+=P("M80 60 Q100 40 120 60 Q100 54 80 60 Z",shade(c,.8),s);
+  if(k==="bomber"||k==="shortpad")det+=L(`M${58-w} ${len-6} L95 ${len-6} M105 ${len-6} L${142+w} ${len-6}`,s,3);
+  if(k==="cardigan")for(let y=110;y<len-8;y+=26)det+=`<circle cx="94" cy="${y}" r="2" fill="${s}"/>`;
+  return`<g opacity="${alpha}">${P(sl,shade(c,.92),s)+P(left,c,s)+P(right,c,s)+det}</g>`},
+ bottom(k,c){const s=st(c);
+  if(k==="shorts")return P("M64 204 L136 204 L142 282 L104 284 L100 236 L96 284 L58 282 Z",c,s)+L("M66 212 L134 212",s,1);
+  if(k==="mini")return P("M66 204 L134 204 L150 272 L50 272 Z",c,s);
+  if(k==="skirt")return P("M66 204 L134 204 L156 330 L44 330 Z",c,s);
+  let leg=k==="jogger"?"M64 204 L136 204 L140 384 L114 392 L102 240 L98 240 L86 392 L60 384 Z":"M64 204 L136 204 L146 396 L106 398 L100 244 L94 398 L54 396 Z";
+  let det=L("M66 214 L134 214",s,1);if(k==="jeans")det+=L("M70 216 Q78 232 90 224 M130 216 Q122 232 110 224",s,1)+L("M60 300 L58 396 M140 300 L142 396",s,.8,'opacity=".6"');
+  if(k==="slacks")det+=L("M80 224 L76 394 M120 224 L124 394",s,.9);if(k==="jogger")det+=L("M62 378 L86 384 M138 378 L114 384",s,3);
+  return P(leg,c,s)+det},
+ dress(k,c){const s=st(c);return P("M66 64 Q100 74 134 64 L138 120 L158 330 L42 330 L62 120 Z",c,s)+L("M88 60 Q100 72 112 60",s,1.6)},
+ legwear(c){return P("M78 260 L96 260 L94 398 L80 398 Z M104 260 L122 260 L120 398 L106 398 Z",c,st(c))},
+ shoes(k,c){const s=st(c);let one=x=>k==="boots"?P(`M${x} 380 L${x+22} 380 L${x+24} 404 L${x+36} 410 L${x+36} 420 L${x-2} 420 Z`,c,s):P(`M${x-2} 398 Q${x+8} 392 ${x+22} 398 Q${x+36} 404 ${x+38} 414 L${x+38} 420 L${x-4} 420 Z`,c,s)+(k==="runner"?L(`M${x-2} 416 L${x+38} 416`,"#ffffffaa",2.4):k==="loafer"?"":L(`M${x+6} 400 L${x+16} 404`,s,1));
+  return one(56)+one(104)},
+ scarf(c,a){const s=st(c);return`<g opacity="${a}">${P("M76 56 Q100 76 124 56 L126 70 Q100 92 74 70 Z",c,s)+P("M104 76 L118 74 L122 150 L106 152 Z",shade(c,.9),s)}</g>`},
+ gloves(c,a){const s=st(c);return`<g opacity="${a}">${P("M34 208 h20 v20 q-10 6 -20 0 Z M146 208 h20 v20 q-10 6 -20 0 Z",c,s)}</g>`},
+ hat(k,c,a){const s=st(c);return`<g opacity="${a}">${k==="cap"?P("M78 40 Q100 10 122 40 Z",c,s)+P("M110 38 L140 42 L112 44 Z",shade(c,.85),s):P("M76 46 Q76 12 100 12 Q124 12 124 46 Z",c,s)+L("M76 40 L124 40",s,3)}</g>`},
+};
+function draw(items,view){const by=sl=>items.filter(i=>i.slot===sl);let g="";
+ const lw=by("레그웨어")[0],b=by("하의")[0],d=by("원피스")[0],tops=by("상의"),o=items.filter(i=>i.slot==="아우터");
+ if(lw)g+=SHAPES.legwear(HEX[lw.color]||"#888");
+ if(b)g+=SHAPES.bottom(kind("하의",b.item),HEX[b.color]||"#888");
+ if(d)g+=SHAPES.dress(kind("원피스",d.item),HEX[d.color]||"#888");
+ for(const t of tops.filter(t=>t.layer!=="over"))g+=SHAPES.top(kind("상의",t.item),HEX[t.color]||"#888");
+ for(const t of tops.filter(t=>t.layer==="over"))g+=SHAPES.top("bustier",HEX[t.color]||"#888");
+ for(const x of o.filter(x=>x.layer==="outer2"))g+=SHAPES.outer(kind("아우터",x.item),HEX[x.color]||"#888");
+ for(const x of o.filter(x=>x.layer!=="outer2"))g+=SHAPES.outer(kind("아우터",x.item),HEX[x.color]||"#888");
+ for(const x of by("소품")){const k=kind("소품",x.item),a=x.opt?.55:1;g+=k==="gloves"?SHAPES.gloves(HEX[x.color],a):SHAPES.scarf(HEX[x.color],a)}
+ for(const x of by("모자"))g+=SHAPES.hat(kind("모자",x.item),HEX[x.color]||"#888",x.opt?.55:1);
+ for(const x of by("신발"))g+=SHAPES.shoes(kind("신발",x.item),HEX[x.color]||"#888");
+ return`<svg viewBox="${view||"20 4 160 428"}" role="img" aria-label="착장 그림">${g}</svg>`}
+function piece(it){const k=kind(it.slot,it.item),c=HEX[it.color]||"#888";let g,v;
+ if(it.slot==="아우터"){g=SHAPES.outer(k,c);v=k==="longpad"?"20 30 160 350":k==="coat"?"20 30 160 320":"20 34 160 190"}
+ else if(it.slot==="상의"){g=SHAPES.top(it.layer==="over"?"bustier":k,c);v="30 46 140 170"}
+ else if(it.slot==="원피스"){g=SHAPES.dress(k,c);v="30 50 140 290"}
+ else if(it.slot==="하의"){g=SHAPES.bottom(k,c);v=/shorts|mini/.test(k)?"30 196 140 96":k==="skirt"?"30 196 140 140":"40 196 120 206"}
+ else if(it.slot==="신발"){g=SHAPES.shoes(k,c);v="44 374 112 50"}else return"";
+ return`<svg viewBox="${v}" role="img" aria-label="${esc(it.color+" "+it.item)}">${g}</svg>`}
+const musinsa=q=>"https://www.musinsa.com/search/goods?keyword="+encodeURIComponent(q);
+let D,DS={},ver="v3",notes={};try{notes=JSON.parse(localStorage.getItem("omoit-review")||"{}")}catch(e){}
+const save=()=>{try{localStorage.setItem("omoit-review",JSON.stringify(notes))}catch(e){}};
+const ORDER=["아우터","상의","원피스","하의","레그웨어","신발","소품","모자"];
+function render(n){const sc=D.scen.find(s=>s["번호"]==n);if(!sc)return;
+ document.getElementById("pick").value=n;
+ const ch=[["기온",`아침 ${sc["아침 최저℃"]}℃ / 낮 ${sc["낮 최고℃"]}℃`],["구간",sc["기온 구간"]],["비·눈",sc["비 · 눈"]],["성별",sc["성별"]],["피부",sc["피부 밝기"]],["퍼컬",sc["퍼스널컬러"]],["선호 스타일",sc["선호 스타일"]],["목표 따뜻함",sc["목표 따뜻함"]],["아우터",sc["아우터"]]];
+ document.getElementById("chips").innerHTML=ch.map(([a,b])=>`<span class="chip">${esc(a)} <b>${esc(b)}</b></span>`).join("");
+ const outs=D.outs.filter(o=>o["번호"]==n).sort((a,b)=>a["순위"]-b["순위"]);
+ document.getElementById("looks").innerHTML=outs.map(o=>{const key=ver+"-"+n+"-"+o["순위"];const its=D.items.filter(i=>i.n==n&&i.rank==o["순위"]).sort((a,b)=>ORDER.indexOf(a.slot)-ORDER.indexOf(b.slot));
+  const parts=its.filter(i=>["아우터","상의","원피스","하의","신발"].includes(i.slot)).map(piece).filter(Boolean);
+  const nt=notes[key]||{};
+  return`<article class="look${nt.f?" flagged":""}" data-k="${key}">
+   <div class="studio"><span class="rank">${o["순위"]}순위 · ${esc(o["조합 ID"])}</span>
+    <div class="parts">${parts.join('<span class="plus">+</span>')}</div><div class="fig">${draw(its)}</div></div>
+   <div class="info">
+    <ul class="items">${its.map(i=>`<li><span class="sw" style="background:${HEX[i.color]||"#888"}"></span><span>${esc(i.color)} ${esc(i.item)} <small>${esc(i.slot)}${i.opt?" · 선택":""}${i.layer==="outer2"?" · 속 아우터":""}</small></span><a href="${musinsa(i.q||"")}" target="_blank" rel="noopener">무신사</a></li>`).join("")}</ul>
+    <div class="warm">야외 <b>${esc(o["따뜻함 (야외)"])}</b> · 실내 <b>${esc(o["따뜻함 (실내)"])}</b> · 합계 ${esc(o["합계 clo"])} clo</div>
+    ${o["안내 메시지"]?`<div class="msg">${esc(o["안내 메시지"])}</div>`:""}
+    <details><summary>추천 이유</summary><pre>${esc(o["추천 이유"])}</pre></details>
+    <div class="review"><label><input type="checkbox" class="f" ${nt.f?"checked":""}> 이상함</label>
+     <textarea class="m" placeholder="무엇이 이상한지 (예: 신발이 늘 스니커즈, 색이 너무 어두움)" aria-label="메모">${esc(nt.m||"")}</textarea></div>
+   </div></article>`}).join("");
+ try{history.replaceState(null,"","#s"+n)}catch(e){}}
+function stats(){const box=document.getElementById("stats");const groups=[["아우터","아우터"],["상의","상의"],["하의","하의"],["신발","신발"]];
+ let html=groups.map(([t,sl])=>{const m={};D.items.filter(i=>i.slot===sl).forEach(i=>m[i.item]=(m[i.item]||0)+1);return block(t+" 종류",m)}).join("");
+ const cm={};D.items.filter(i=>["아우터","상의","하의"].includes(i.slot)).forEach(i=>cm[i.color]=(cm[i.color]||0)+1);
+ html+=block("아우터 · 상의 · 하의 색",cm,true);box.innerHTML=html;
+ function block(t,m,col){const arr=Object.entries(m).sort((a,b)=>b[1]-a[1]);const mx=arr[0]?arr[0][1]:1;
+  return`<div class="stat"><h3>${esc(t)} (${arr.length}가지)</h3>${arr.map(([k,v])=>`<div class="row"><span>${col?`<span class="sw" style="display:inline-block;vertical-align:-3px;width:12px;height:12px;background:${HEX[k]||"#888"}"></span> `:""}${esc(k)}</span><span class="b" style="width:${v/mx*100}%;${col?`background:${HEX[k]};opacity:1;border:1px solid #0002`:""}"></span><span>${v}</span></div>`).join("")}</div>`}}
+const pick=document.getElementById("pick");
+document.getElementById("looks").addEventListener("change",e=>{const a=e.target.closest(".look");if(!a)return;const k=a.dataset.k;notes[k]=notes[k]||{};
+ if(e.target.classList.contains("f")){notes[k].f=e.target.checked;a.classList.toggle("flagged",e.target.checked)}save()});
+document.getElementById("looks").addEventListener("input",e=>{if(!e.target.classList.contains("m"))return;const k=e.target.closest(".look").dataset.k;notes[k]=notes[k]||{};notes[k].m=e.target.value;save()});
+const step=d=>{const i=D.scen.findIndex(s=>s["번호"]==pick.value);const j=(i+d+D.scen.length)%D.scen.length;render(D.scen[j]["번호"])};
+document.getElementById("prev").onclick=()=>step(-1);document.getElementById("next").onclick=()=>step(1);
+pick.onchange=()=>render(pick.value);
+document.addEventListener("keydown",e=>{if(e.target.matches("textarea,select,input"))return;if(e.key==="ArrowLeft")step(-1);if(e.key==="ArrowRight")step(1)});
+document.getElementById("copy").onclick=async()=>{const rows=[["버전","상황","순위","조합 ID","이상함","메모"].join("\t")];
+ for(const o of D.outs){const nt=notes[ver+"-"+o["번호"]+"-"+o["순위"]];if(nt&&(nt.f||nt.m))rows.push([{v3:"3차",after:"2차",before:"1차"}[ver],o["번호"],o["순위"],o["조합 ID"],nt.f?"✔":"",(nt.m||"").replace(/\s+/g," ")].join("\t"))}
+ const msg=document.getElementById("copyMsg");
+ try{await navigator.clipboard.writeText(rows.join("\n"));msg.textContent=rows.length>1?`${rows.length-1}줄 복사됨`:"표시한 코디가 없어요"}catch(e){msg.textContent="복사가 막혔어요"}};
+Promise.all(["data.json","data_v2.json","data_before.json"].map(f=>fetch(f).then(r=>r.json()))).then(([c,a,b])=>{DS={v3:c,after:a,before:b};D=DS.v3;pick.innerHTML=D.scen.map(s=>`<option value="${s["번호"]}">${s["번호"]}. ${esc(s["성별"])} · 아침 ${s["아침 최저℃"]}℃/낮 ${s["낮 최고℃"]}℃ · ${esc(s["피부 밝기"])} · ${esc(s["퍼스널컬러"])} · ${esc(s["선호 스타일"])}</option>`).join("");
+ const h=parseInt((location.hash||"").replace("#s",""));render(D.scen.some(s=>s["번호"]==h)?h:D.scen[0]["번호"]);stats()})
+ .catch(()=>{document.getElementById("looks").innerHTML='<p class="sub">데이터를 불러오지 못했어요.</p>'});
+document.getElementById("ver").onchange=e=>{ver=e.target.value;D=DS[ver];render(pick.value);stats()};
+window.addEventListener("hashchange",()=>{const h=parseInt(location.hash.replace("#s",""));if(D&&h&&h!=pick.value)render(h)});
+}
+</script>
+</body>
+</html>
