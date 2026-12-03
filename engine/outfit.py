@@ -46,6 +46,9 @@ class Outfit:
     # 색은 pieces와 같은 순서의 목록으로 둔다 (T-22). 아이템 이름을 키로 쓰면
     # 6단계에서 기모 아이템으로 바꿀 때 이름이 달라져 색을 잃는다.
     colors: tuple[str | None, ...] = ()
+    # 5단계가 세어 둔 값. 이유 문구를 다시 읽어 세면 T-24처럼 문구가 바뀔 때 틀린다.
+    challenge_count: int = 0
+    pc_recommend_count: int = 0
 
     def by_slot(self, slot: str) -> list[Piece]:
         return [p for p in self.pieces if p.slot == slot]

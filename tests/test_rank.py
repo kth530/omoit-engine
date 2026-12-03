@@ -11,7 +11,7 @@ def t():
 
 
 def fake(t, pair_id, *, grade="기본", caution=0, reasons=(), colors=None,
-         pieces=None, tiers=None, shoes=None):
+         pieces=None, tiers=None, shoes=None, challenges=0, pc_recommend=0):
     """손으로 만든 코디. colors는 pieces와 같은 순서다 (T-22)."""
     pieces = list(pieces or [("top", "맨투맨"), ("bottom", "데님 팬츠")])
     if shoes:
@@ -30,6 +30,8 @@ def fake(t, pair_id, *, grade="기본", caution=0, reasons=(), colors=None,
         style_caution=caution,
         reasons=tuple(reasons),
         colors=tuple(colors),
+        challenge_count=challenges,
+        pc_recommend_count=pc_recommend,
     )
 
 
@@ -67,15 +69,16 @@ def test_fewer_cautions_first(t):
 
 
 def test_fewer_challenges_first(t):
-    a = scored(t, fake(t, "C009", reasons=("색 짝 네이비–연청 '추천'",)))
-    b = scored(t, fake(t, "C009", reasons=("색 짝 카키–브라운 '도전'",)))
+    a = scored(t, fake(t, "C009", challenges=0))
+    b = scored(t, fake(t, "C009", challenges=1))
+    assert a.key["color_challenge"] == 0 and b.key["color_challenge"] == 1
     assert a.sort_key < b.sort_key
     assert "색 짝이 모두 '추천'" in a.reasons
 
 
 def test_more_pc_recommend_first(t):
-    a = scored(t, fake(t, "C009", reasons=("퍼스널컬러 '추천' 색 2칸 (P3 · P6)",)))
-    b = scored(t, fake(t, "C009", reasons=("퍼스널컬러 '추천' 색 0칸 (P3 · P6)",)))
+    a = scored(t, fake(t, "C009", pc_recommend=2))
+    b = scored(t, fake(t, "C009", pc_recommend=0))
     assert a.sort_key < b.sort_key
 
 
