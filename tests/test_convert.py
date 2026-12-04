@@ -108,10 +108,23 @@ def test_pairs_139(build):
 
 
 def test_exclusions_only_judged(build):
+    """판정이 있는 줄만 엔진이 쓴다. 빈 줄은 '쓰지 않기로 정한 줄'이다 (T-36).
+
+    02 v1.2에서 장원 추가 9줄을 줄마다 정했다 — 5줄은 우리 아이템으로 해석해 X가 되고
+    (블레이저 ↔ 러닝화 · 롱패딩 ↔ 반바지 · 셔츠 ↔ 부츠 · 셔츠 ↔ 더비 · 구두 ·
+    셔츠 ↔ 숏패딩), 4줄은 아이템이 없거나 해석이 과해서 비웠다 (OQ-07 CLOSED).
+    """
     excl = build["02_exclusions"]
     assert all(p["verdict"] in ("X", "주의") for p in excl["pairs"])
-    assert len(excl["pairs"]) == 9
-    assert len(excl["_skipped"]) == 9  # OQ-07: 판정이 빈 줄은 엔진이 무시
+    assert len(excl["pairs"]) == 14          # 확정 9 + T-36으로 들어온 5
+    assert len(excl["_skipped"]) == 5        # 비우기로 정한 줄 (아이템이 없거나 해석이 과함)
+    pairs = {frozenset({p["item_a"], p["item_b"]}): p["verdict"] for p in excl["pairs"]}
+    for a, b in [("블레이저", "러닝화"), ("롱패딩", "반바지"), ("셔츠", "부츠"),
+                 ("셔츠", "더비 · 구두"), ("셔츠", "숏패딩")]:
+        assert pairs.get(frozenset({a, b})) == "X", (a, b)
+    skipped = {frozenset({p["item_a"], p["item_b"]}) for p in excl["_skipped"]}
+    assert frozenset({"스키니진", "어글리슈즈"}) in skipped      # 해석이 과해서 비움
+    assert frozenset({"반팔", "목도리"}) in skipped              # 소품 칸은 이 표를 안 본다
     # D-09는 엔진에서 적용한다 — 변환은 이 줄을 지우지 않는다
     assert {"item_a": "반바지", "item_b": "부츠", "verdict": "주의"}.items() <= next(
         p for p in excl["pairs"] if p["item_a"] == "반바지").items()
