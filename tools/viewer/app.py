@@ -79,6 +79,7 @@ def issue_url(request, outfit, *, situation: int | None, note_mode: str) -> str:
 
 @st.cache_resource
 def tables():
+    """data/build를 읽은 표 묶음 (한 번만 읽어 둔다)."""
     return load.load()
 
 
@@ -92,6 +93,11 @@ def run(temp_min: int, temp_max: int, wet: bool, sex: str, skin: str,
 
 
 def save_notes(rows: list[dict]) -> int:
+    """메모 줄들을 review/notes.csv에 덧붙이고 쓴 줄 수를 돌려준다.
+
+    엑셀에서 열어도 한글이 깨지지 않게 utf-8-sig로 쓴다. 이 파일은 커밋하지 않는다
+    (사람마다 다른 메모 — .gitignore).
+    """
     NOTES.parent.mkdir(parents=True, exist_ok=True)
     new = not NOTES.exists()
     with NOTES.open("a", encoding="utf-8-sig", newline="") as handle:
@@ -104,6 +110,7 @@ def save_notes(rows: list[dict]) -> int:
 
 
 def main() -> None:
+    """뷰어 한 화면 — 왼쪽 조건 · 가운데 코디 그림 · 오른쪽 검수 메모."""
     st.set_page_config(page_title="오모잇 코디 검수", layout="wide",
                        initial_sidebar_state="expanded")
     t = tables()

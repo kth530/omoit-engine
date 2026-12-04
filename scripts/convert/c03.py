@@ -24,6 +24,11 @@ _ONE_SIDE_CLEAR = ("상의일 때만", "상의 쪽", "상의 +")
 
 
 def convert(warn=None) -> dict[str, dict]:
+    """03 엑셀 → 색 목록 · 색 짝 91쌍 · 조건 · 색 역할. 시트를 그대로 옮긴다 (D-17).
+
+    v0에서 안 쓰는 조건(진하기 · 레이어드 · 아이템)도 버리지 않고 담고 `warn`으로
+    몇 줄인지 알린다 — 나중에 살릴지 정해야 해서다 (T-12 · OQ-11 ~ OQ-13).
+    """
     wb = sheet.load(SRC)
     warn = warn or (lambda *a, **k: None)
     colors = _colors(wb)
@@ -39,6 +44,7 @@ def convert(warn=None) -> dict[str, dict]:
 # ----------------------------------------------------------------- 색 목록
 
 def _colors(wb) -> dict:
+    """'색 목록' → 14색의 그룹(기본 · 중간 · 강조) · 밝기. R4 · R6 · T-09가 본다."""
     table = sheet.rows(wb, "색 목록")
     head, idx = sheet.find_header(table, "색")
     out = []
@@ -59,6 +65,10 @@ def _colors(wb) -> dict:
 # ---------------------------------------------------------------- 최종 판정
 
 def _color_pairs(wb) -> dict:
+    """'최종 조합표' → 색 쌍 91개의 판정 (추천 · 도전 · 보류 · 금지).
+
+    대각선(같은 색끼리)은 '—'라서 담지 않는다 — R7이 따로 판정한다.
+    """
     table = sheet.rows(wb, "최종 판정")
     head, idx = sheet.find_header(table, "No")
     pairs = []
@@ -99,6 +109,7 @@ def _parse_direction(text: str, color_a: str, color_b: str) -> tuple[dict | None
     pair = (color_a, color_b)
     # '하늘 셔츠 상의' 처럼 색과 상의 · 하의 사이에 아이템 이름이 한 마디 끼기도 한다
     def says(color: str, side: str) -> bool:
+        """문장이 '<색> (아이템) <상의|하의>'라고 말하고 있나."""
         return re.search(rf"{re.escape(color)}(?:\s*\S{{1,4}})?\s*{side}", text) is not None
 
     tops = [c for c in pair if says(c, "상의")]
@@ -119,6 +130,11 @@ def _parse_direction(text: str, color_a: str, color_b: str) -> tuple[dict | None
 
 
 def _conditions(wb, names: list[str], warn) -> dict:
+    """'조건' 시트 → 색 쌍에 붙은 조건. v0은 '방향'만 쓴다 (T-12).
+
+    방향을 문장에서 못 읽은 줄은 경고(C5)로 남기고 engine/config.py의
+    COLOR_DIRECTION_OVERRIDE가 손으로 정한 값을 쓴다 (T-14).
+    """
     table = sheet.rows(wb, "조건")
     head, idx = sheet.find_header(table, "종류")
 
@@ -170,6 +186,11 @@ def _conditions(wb, names: list[str], warn) -> dict:
 # ------------------------------------------------------- 색 역할 · 레이어드
 
 def _roles(wb, names: list[str], warn) -> dict:
+    """'색 역할 · 레이어드' → 칸별 색 역할(A표)과 레이어드 짝(B표).
+
+    B표는 상태가 '근거 충분'인 7줄만 v0에서 쓴다 (03 '안내' · OQ-12). 나머지는
+    담아만 두고 경고(C1 ~ C3)로 몇 줄인지 알린다.
+    """
     table = sheet.rows(wb, "색 역할 · 레이어드")
 
     # A. 색 역할

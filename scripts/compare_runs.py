@@ -67,6 +67,7 @@ sys.stdout.write(json.dumps(
 
 
 def git(*args: str, cwd: Path = ROOT) -> str:
+    """git 명령 하나를 돌려 표준출력을 돌려준다. 실패하면 메시지와 함께 멈춘다."""
     done = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True)
     if done.returncode != 0:
         raise SystemExit(f"git {' '.join(args)} 실패:\n{done.stderr.strip()}")
@@ -83,6 +84,7 @@ def run_engine(cwd: Path, situations) -> dict:
 
 
 def summarize(rows: list[dict]) -> dict:
+    """90줄 → 비교에 쓰는 요약 (두 겹 수 · 1순위 두 겹 · 따뜻함 · 두 겹 쌍 · 아우터 종류)."""
     two = [r for r in rows if len(r["outers"]) >= 2]
     rank1 = [r for r in rows if r["rank"] == 1]
     return {
@@ -114,15 +116,18 @@ def _width(text: str) -> int:
 
 
 def _pad(text: str, width: int, *, right: bool = False) -> str:
+    """_width 기준으로 칸을 채운다 (한글 폭을 두 칸으로 세기 때문)."""
     gap = " " * max(0, width - _width(text))
     return gap + text if right else text + gap
 
 
 def warmth_text(counts: Counter) -> str:
+    """따뜻함 분포를 '적당 80 · 추움 7 · 더움 3'처럼 한 줄로."""
     return " · ".join(f"{k} {counts[k]}" for k in ("적당", "추움", "더움") if counts[k])
 
 
 def main(argv: list[str]) -> int:
+    """기준(커밋) ↔ 지금 코드, 또는 --pc-off면 퍼컬 있음 ↔ 없음을 표로 비교한다."""
     args = [a for a in argv if not a.startswith("--")]
     show_rows = "--rows" in argv
     situations = [list(s[:5]) + [list(s[5]), s[6]] for s in SITUATIONS]

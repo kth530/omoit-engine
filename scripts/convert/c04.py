@@ -16,6 +16,7 @@ SKINS = ("밝은 피부", "중간 피부", "어두운 피부")
 
 
 def convert(warn=None) -> dict[str, dict]:
+    """04 엑셀 → 4계절 표 · 피부 밝기 표 · 적용 규칙 P1~P6. 그대로 옮긴다 (D-17)."""
     wb = sheet.load(SRC)
     return {
         "04_season": _grid(wb, "퍼스널컬러 4계절", SEASONS),
@@ -25,6 +26,10 @@ def convert(warn=None) -> dict[str, dict]:
 
 
 def _grid(wb, sheet_name: str, groups: tuple[str, ...]) -> dict:
+    """퍼스널컬러 판정표 하나 → {색: {묶음: 추천 · 무난 · 피하기}}.
+
+    4계절 표와 피부 밝기 표가 모양이 같아 한 함수로 읽는다 (묶음 이름만 다르다).
+    """
     table = sheet.rows(wb, sheet_name)
     head, idx = sheet.find_header(table, groups[0])
     missing = [g for g in groups if g not in idx]
@@ -52,6 +57,7 @@ def _grid(wb, sheet_name: str, groups: tuple[str, ...]) -> dict:
 
 
 def _rules(wb) -> dict:
+    """'적용 규칙' → P1~P6 문구. 엔진이 해석한 결과는 D-16 · T-06으로 적어 두었다."""
     table = sheet.rows(wb, "적용 규칙")
     head, idx = sheet.find_header(table, "규칙")
     idx = sheet.drop_review(idx)

@@ -13,6 +13,7 @@ SLOT_LABEL = {code: label for label, code in config.SLOT_CODE.items()}
 
 
 def scen_row(no: int, request, weather: dict, tables: Tables) -> dict:
+    """상황 한 줄 (템플릿 위쪽 조건 표에 들어가는 값)."""
     band = tables.band_for(request.temp_min)
     return {
         "번호": no,
@@ -31,6 +32,7 @@ def scen_row(no: int, request, weather: dict, tables: Tables) -> dict:
 
 
 def out_rows(no: int, result: dict) -> list[dict]:
+    """코디 3개를 템플릿 카드가 읽는 줄로 (따뜻함 · 안내 · 추천 이유)."""
     rows = []
     for outfit in result["outfits"]:
         warmth = outfit["warmth"]
@@ -49,6 +51,11 @@ def out_rows(no: int, result: dict) -> list[dict]:
 
 
 def item_rows(no: int, result: dict) -> list[dict]:
+    """조각마다 한 줄 (그림 · 아이템 목록 · 무신사 링크에 쓰인다).
+
+    `layer`는 겹쳐 입는 자리 표시다 — outer2 = 속 아우터, over = 덧입기.
+    템플릿이 속 아우터를 먼저 그리고 겉 아우터를 위에 겹친다.
+    """
     rows = []
     for outfit in result["outfits"]:
         for item in outfit["items"]:

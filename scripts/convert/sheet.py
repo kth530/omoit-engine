@@ -79,6 +79,7 @@ def pick(row: tuple, idx: dict[str, int], name: str):
 
 
 def pick_text(row: tuple, idx: dict[str, int], name: str) -> str:
+    """pick과 같지만 없으면 빈 문자열 (문구 칸을 읽을 때 쓴다)."""
     v = pick(row, idx, name)
     return "" if v is None else text(v)
 

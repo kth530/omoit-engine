@@ -46,6 +46,7 @@ def _style_cols(idx: dict[str, int]) -> dict[str, int]:
 # ------------------------------------------------------------- 스타일 궁합
 
 def _style_fit(wb) -> dict:
+    """'스타일 궁합' 13 × 13 → 스타일 쌍 판정 (OK · 주의 · X · 남녀라 '—')."""
     table = sheet.rows(wb, "스타일 궁합")
     head, idx = sheet.find_header(table, "캐주얼")
     styles = [s for s, _ in sorted(idx.items(), key=lambda kv: kv[1])]
@@ -82,6 +83,7 @@ def _style_fit(wb) -> dict:
 # ------------------------------------------------------------ 아이템 스타일
 
 def _item_styles(wb) -> dict:
+    """'아이템 스타일' → 아이템마다 붙은 스타일 목록 (D-02의 13개)."""
     table = sheet.rows(wb, "아이템 스타일")
     head, idx = sheet.find_header(table, "ID")
     idx = sheet.drop_review(idx)
@@ -105,6 +107,7 @@ def _item_styles(wb) -> dict:
 # ------------------------------------------------------------- 상하의 조합
 
 def _pairs(wb) -> dict:
+    """'상하의 조합' → 조합 ID별 상의 · 하의 · 등급(기본 · 가능 · 빼기) · 기모 짝."""
     table = sheet.rows(wb, "상하의 조합")
     head, idx = sheet.find_header(table, "ID")
     idx = sheet.drop_review(idx)
@@ -161,6 +164,11 @@ def _exclusions(wb) -> dict:
 # ------------------------------------------------------------ 아우터 붙이기
 
 def _outer_fit(wb) -> dict:
+    """'아우터 붙이기' → 아우터마다 스타일 궁합 · 칸 종류 · 같이 못 입는 예외.
+
+    칸 종류(`slot_kind`)로 겉 아우터 · 속 아우터 · 덧입기 · 이너를 구분한다 — 3단계가
+    이 값으로 어디에 넣을지 정한다.
+    """
     table = sheet.rows(wb, "아우터 붙이기")
     head, idx = sheet.find_header(table, "아우터 · 덧입기")
     idx = sheet.drop_review(idx)
@@ -201,6 +209,11 @@ def _exception_text(value) -> list[dict]:
 # ------------------------------------------------------------- 아우터 두 겹
 
 def _outer_layer(wb) -> dict:
+    """'아우터 두 겹' → (속 아우터, 겉 아우터) 쌍과 등급.
+
+    02 v1.1부터 '후드 집업'과 '기모 후드 집업'이 표에서 따로 적혀 있다 (L23~L33 ·
+    L23F~L33F) — v1까지는 한 줄이 둘을 가리켜 변환이 펼쳤다.
+    """
     table = sheet.rows(wb, "아우터 두 겹")
     head, idx = sheet.find_header(table, "ID")
     idx = sheet.drop_review(idx)
@@ -226,6 +239,7 @@ def _outer_layer(wb) -> dict:
 # ----------------------------------------------------------------- 신발
 
 def _shoes(wb) -> dict:
+    """'신발 · 소품' 위쪽 → 신발마다 스타일 궁합 · 예외. 기본템 열은 없다 (T-18)."""
     table = sheet.rows(wb, "신발 · 소품")
     head, idx = sheet.find_header(table, "신발")
     idx = sheet.drop_review(idx)
@@ -248,6 +262,7 @@ def _shoes(wb) -> dict:
 # ------------------------------------------------------------ 소품 · 레그웨어
 
 def _acc_rules(wb) -> dict:
+    """'신발 · 소품' 아래쪽 → 소품 · 모자 · 레그웨어의 붙이는 기온 · 규칙."""
     table = sheet.rows(wb, "신발 · 소품")
     # 아래쪽 '소품 | 붙이는 기온 | 규칙' 머리글을 찾는다
     start = next(i for i, row in enumerate(table) if sheet.text(row[0]) == "소품"
@@ -270,6 +285,7 @@ def _acc_rules(wb) -> dict:
 # ---------------------------------------------------------------- 색 배치
 
 def _color_slots(wb) -> dict:
+    """'색 배치' → 칸마다 허용 색 · 색 역할, 그리고 한 벌 색 규칙 R1~R9."""
     table = sheet.rows(wb, "색 배치")
     head, idx = sheet.find_header(table, "칸")
     idx = sheet.drop_review(idx)

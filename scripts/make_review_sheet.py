@@ -96,6 +96,11 @@ def situations(*, no_pc: bool = False) -> list[tuple]:
 
 
 def main(out: Path | None = None, *, no_pc: bool = False) -> int:
+    """상황 30개를 엔진에 돌려 검수용 엑셀 한 벌(시트 4장)을 쓴다.
+
+    같은 엑셀 · 같은 코드면 같은 시트가 나온다 (AGENTS 7번) — 엔진을 고치면 다시
+    뽑아 커밋한다 (tests/test_review.py가 커밋된 시트와 대조한다).
+    """
     out = out or (OUT_NO_PC if no_pc else OUT)
     sits = situations(no_pc=no_pc)
     tables = load.load()
@@ -116,12 +121,14 @@ def main(out: Path | None = None, *, no_pc: bool = False) -> int:
 
 
 def _request(situation) -> Request:
+    """상황 묶음(기온 · 성별 · 피부 · 퍼컬 · 스타일 · 비 · 눈) → 엔진 입력 Request."""
     temp_min, temp_max, sex, skin, personal_color, styles, wet = situation
     return Request(temp_min=temp_min, temp_max=temp_max, sex=sex, skin=skin,
                    personal_color=personal_color, styles=tuple(styles), wet=wet)
 
 
 def _write_header(sheet, headers, check_from=None):
+    """머리글 한 줄을 쓰고 고정한다. check_from부터는 사람이 적는 노란 칸이다."""
     for col, name in enumerate(headers, start=1):
         cell = sheet.cell(row=1, column=col, value=name)
         cell.font = Font(bold=True)
@@ -132,6 +139,7 @@ def _write_header(sheet, headers, check_from=None):
 
 
 def _autosize(sheet, widths):
+    """열 너비를 손으로 정한 값대로 (자동 맞춤은 한글 폭이 안 맞는다)."""
     for col, width in enumerate(widths, start=1):
         sheet.column_dimensions[get_column_letter(col)].width = width
 
@@ -139,6 +147,10 @@ def _autosize(sheet, widths):
 # ------------------------------------------------------------------- 안내
 
 def _guide(sheet, tables, *, no_pc: bool = False) -> None:
+    """'안내' 시트 — 판단 기준(D-01) · 할 일 · 칸 읽는 법 · v0 잠정 결정 요약.
+
+    no_pc면 '퍼스널컬러 없음' 버전임을 맨 위에 적는다.
+    """
     sheet.title = "안내"
     lines = [
         ("OMOIT 추천 엔진 v0 — 결과 검수 시트"
@@ -250,6 +262,7 @@ def _guide(sheet, tables, *, no_pc: bool = False) -> None:
 # --------------------------------------------------------------- 상황 30개
 
 def _situations(sheet, sits=None) -> None:
+    """'상황 30개' 시트 — 입력 조건과 그 기온 구간에서 읽은 값(목표 clo · 아우터)."""
     headers = ["번호", "아침 최저℃", "낮 최고℃", "일교차", "비 · 눈", "성별",
                "피부 밝기", "퍼스널컬러", "선호 스타일", "기온 구간",
                "목표 따뜻함", "실내 상한", "아우터"]
@@ -276,6 +289,11 @@ def _situations(sheet, sits=None) -> None:
 # ------------------------------------------------------------------- 코디
 
 def _outfits(sheet, results) -> None:
+    """'코디' 시트 — 한 줄에 코디 하나 (칸별 아이템 · 색 · 따뜻함 · 이유 · 정렬 값).
+
+    맨 오른쪽 노란 칸은 두 사람이 적는 곳이다. '고칠 곳'을 엔진 · 표로 나눠 적게 한
+    이유는 섞이면 반영할 때 헷갈려서다 (engine-design 7장).
+    """
     slot_cols = [SLOT_LABEL[s] for s in SLOT_ORDER]
     headers = (["번호", "상황", "성별", "피부 · 퍼컬", "선호 스타일", "순위", "조합 ID"]
                + slot_cols
@@ -332,6 +350,10 @@ def _outfits(sheet, results) -> None:
 # --------------------------------------------------------- 아이템 · 검색어
 
 def _items(sheet, results) -> None:
+    """'아이템 · 검색어' 시트 — 조각마다 한 줄 (무신사 검색어 확인용).
+
+    화면 이름이 엑셀 이름과 다른 경우(T-08 스타킹)를 같이 보여준다.
+    """
     headers = ["번호", "순위", "조합 ID", "칸", "아이템 (엑셀 이름)", "화면 이름",
                "색", "무신사 검색어", "clo", "선택", "겹"]
     _write_header(sheet, headers)

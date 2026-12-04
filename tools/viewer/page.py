@@ -22,6 +22,11 @@ class TemplateChanged(RuntimeError):
 
 
 def _cut(html: str, needle: str, replacement: str = "", *, what: str) -> str:
+    """템플릿에서 한 군데를 바꿔 끼운다. 자리를 못 찾으면 TemplateChanged.
+
+    조용히 건너뛰지 않고 멈추는 이유: 템플릿이 바뀌면 뷰어가 빈 화면이 되는데,
+    그걸 검수 중에 알아차리기 어렵다.
+    """
     if needle not in html:
         raise TemplateChanged(
             f"look_template.html에서 '{what}' 자리를 못 찾았다. "

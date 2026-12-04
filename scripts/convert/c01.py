@@ -16,6 +16,11 @@ SRC = "data/source/01_weather_items.xlsx"
 
 
 def convert(warn=None) -> dict[str, dict]:
+    """01 엑셀 → {파일 이름: 내용} (data/build에 그대로 쓰인다).
+
+    시트를 **있는 그대로** 옮긴다 (D-17) — 엑셀과 다른 결정은 engine/config.py에서
+    적용한다. `warn`은 01에서 쓸 일이 없어 받기만 한다 (다른 변환과 모양을 맞춤).
+    """
     wb = sheet.load(SRC)
     return {
         "01_items": _items(wb),
@@ -28,6 +33,7 @@ def convert(warn=None) -> dict[str, dict]:
 # ---------------------------------------------------------------- 아이템 속성
 
 def _items(wb) -> dict:
+    """'아이템 속성' 시트 → 아이템 76개 (기온 · clo · 색 · 성별 · 검색어)."""
     table = sheet.rows(wb, "아이템 속성")
     head, idx = sheet.find_header(table, "ID")
     idx = sheet.drop_review(idx)
@@ -81,6 +87,10 @@ _PARAM_LABELS = {
 
 
 def _params(wb) -> dict:
+    """'기온별 후보' 왼쪽 위 설정값 → 2순위 폭 · 기모 · 린넨 추가 범위 등.
+
+    1단계가 후보를 거를 때 쓰는 숫자다. 코드에 적지 않고 여기서 읽는다 (AGENTS 3번).
+    """
     table = sheet.rows(wb, "기온별 후보")
     out: dict[str, dict] = {}
     for row in table[:8]:
@@ -117,6 +127,11 @@ _LISTED_COLS = {
 
 
 def _temp_bands(wb) -> dict:
+    """'기온별 후보' 11줄 → 기온 구간 (목표 clo · 실내 상한 · 아우터 필요도).
+
+    시트의 후보 목록(`_listed`)도 같이 담아 두는데, 엔진은 그 목록을 쓰지 않고
+    '아이템 속성'에서 다시 계산해 **대조만** 한다 (engine-design 6장 · 경고 B3).
+    """
     table = sheet.rows(wb, "기온별 후보")
     head, idx = sheet.find_header(table, "기온", limit=12)
     idx = sheet.drop_review(idx)
@@ -157,6 +172,10 @@ def _temp_bands(wb) -> dict:
 # --------------------------------------------------------------- 안내 메시지
 
 def _messages(wb) -> dict:
+    """'안내 메시지' 시트 → M1~M9와 '많이 추움' 기준값.
+
+    기준값(히트텍 clo)은 표 아래에 따로 적혀 있어 M으로 시작하는 줄과 나눠 읽는다.
+    """
     table = sheet.rows(wb, "안내 메시지")
     head, idx = sheet.find_header(table, "코드")
     idx = sheet.drop_review(idx)

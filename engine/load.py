@@ -51,6 +51,7 @@ class Item:
 
     @property
     def has_cool(self) -> bool:
+        """린넨 · 쿨 버전이 있는 아이템인가 (01 '무신사 근거' 5% 이상 기준)."""
         return self.cool_delta is not None
 
     def search_text(self, color: str, *, cool: bool = False) -> str:
@@ -101,6 +102,11 @@ class Tables:
     # -------------------------------------------------- 자주 쓰는 조회
 
     def pair_grade(self, color_a: str, color_b: str) -> str | None:
+        """색 두 개의 짝 판정 (추천 · 도전 · 보류 · 금지). 판정이 없으면 None.
+
+        같은 색끼리는 03 '최종 조합표'의 대각선이 '—'라서 None이다 — 한 벌에 같은 색을
+        여러 칸에 쓰는 것은 R7(톤온톤)이 따로 판정한다.
+        """
         if color_a == color_b:
             # 03 '최종 조합표'의 대각선은 '—' (판정 없음). R7이 따로 판정한다.
             return None
@@ -155,6 +161,7 @@ class Tables:
 
 
 def _read(name: str) -> dict:
+    """data/build의 JSON 하나를 읽는다 (파일 이름에서 .json은 뺀다)."""
     return json.loads((BUILD / f"{name}.json").read_text(encoding="utf-8"))
 
 

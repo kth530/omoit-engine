@@ -211,6 +211,7 @@ def inventory(path: Path) -> dict:
 
 
 def report_diff(before: dict, after: dict) -> None:
+    """고치기 전후 inventory를 대조해 달라진 것만 출력한다 (서식이 날아갔는지 확인)."""
     gone = [s for s in before if s not in after]
     if gone:
         print(f"  !! 시트가 사라졌다: {gone}")
@@ -227,6 +228,7 @@ def report_diff(before: dict, after: dict) -> None:
 # ----------------------------------------------------------------- 실행
 
 def apply(jobs: list[dict], *, backup_dir: Path | None = None) -> None:
+    """계획대로 엑셀을 고친다 — 전후 서식 비교 · 저장 뒤 값 확인까지 한다."""
     lines = plan_lines(jobs)
     if not SOFFICE.exists():
         raise SystemExit(f"LibreOffice가 없다: {SOFFICE}")
@@ -317,6 +319,7 @@ def verify(jobs: list[dict]) -> None:
 
 
 def main(argv: list[str]) -> int:
+    """계획 파일(JSON)을 읽어 지시를 보여주고, --dry-run이 아니면 적용한다."""
     args = [a for a in argv if not a.startswith("--")]
     if not args:
         print(__doc__)

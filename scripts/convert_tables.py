@@ -31,9 +31,15 @@ SOURCES = {
 
 
 def main() -> int:
+    """엑셀 4개를 읽어 data/build의 JSON을 쓰고, 검사 결과 · 경고를 출력한다.
+
+    경고는 코드(B1 · C3 …)와 문구로 모아 `_meta.json`에도 남긴다 — 엑셀을 고쳐야
+    풀리는 것(B)과 v0에서 안 쓰기로 한 것(C)을 구분해 보기 위함이다.
+    """
     warnings: list[tuple[str, str]] = []
 
     def warn(code: str, message: str) -> None:
+        """변환 중 발견한 것을 경고로 모은다 (출력 + _meta.json)."""
         warnings.append((code, message))
 
     data: dict[str, dict] = {}
@@ -57,6 +63,7 @@ def main() -> int:
 
 
 def _meta(summary: dict, warnings: list[tuple[str, str]]) -> dict:
+    """data/build/_meta.json 내용 — 데이터 버전 · 엑셀 해시 · 검사 요약 · 경고."""
     return {
         "_note": "변환 스크립트가 만든다. 손으로 고치지 않는다.",
         "generated_by": "scripts/convert_tables.py",
@@ -86,10 +93,12 @@ def _data_versions() -> dict[str, str]:
 
 
 def _sha256(path: Path) -> str:
+    """엑셀 파일 해시 — 어느 엑셀로 만든 JSON인지 _meta.json에 남긴다."""
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def _report(written: list[str], summary: dict, warnings: list[tuple[str, str]]) -> None:
+    """사람이 보는 요약을 출력한다 (쓴 파일 수 · 이름 검사 · 재계산 대조 · 경고)."""
     print(f"data/build/ 에 JSON {len(written)}개를 썼다")
     names = summary["names"]
     print(f"  이름 검사  : 아이템 01 {names['items_01']}개 · 02 {names['items_02']}개 / "

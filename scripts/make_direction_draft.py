@@ -42,6 +42,10 @@ DEFER_WHY = {
 
 
 def main() -> int:
+    """03 '조건'의 방향 줄을 모아 docs/color_direction_draft.md 초안을 쓴다.
+
+    엑셀에 '상의 쪽 색' 열이 생기면 이 스크립트는 지운다 (T-14).
+    """
     build = ROOT / "data" / "build" / "03_conditions.json"
     if not build.exists():
         print("data/build/03_conditions.json이 없다 — python scripts/convert_tables.py 먼저")

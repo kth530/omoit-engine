@@ -14,6 +14,12 @@ from .load import Tables, load
 
 @dataclass(frozen=True)
 class Request:
+    """엔진 입력 한 번 — 날씨와 사용자 정보 (engine-design 2장).
+
+    피부 밝기는 필수, 퍼스널컬러는 모르면 '모름'이다 (D-05 · P1 · P2).
+    선호 스타일은 필터가 아니라 정렬 가점이다 (T-02).
+    """
+
     temp_min: float
     temp_max: float
     sex: str                      # 남성 · 여성
@@ -23,6 +29,7 @@ class Request:
     wet: bool = False
 
     def snapshot(self) -> dict:
+        """로그 · 검수에 그대로 담을 수 있는 입력 스냅샷 (PRODUCT 6장 '로그 설계')."""
         return {
             "temp_min": self.temp_min,
             "temp_max": self.temp_max,
@@ -78,6 +85,11 @@ def recommend(request: Request, tables: Tables | None = None) -> dict:
 
 
 def _as_dict(tables: Tables, scored: rank.Scored, index: int, base_messages) -> dict:
+    """코디 하나를 출력 모양(JSON으로 바로 쓰는 dict)으로 (engine-design 2장).
+
+    추천 이유와 정렬 값(rank_key)을 함께 담는다 — 검수에서 "왜 이게 1순위인지"를
+    그대로 볼 수 있어야 한다 (AGENTS 8번).
+    """
     outfit = scored.outfit
     items = []
     for piece, chosen in outfit.colored_pieces():

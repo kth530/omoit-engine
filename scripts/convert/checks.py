@@ -34,6 +34,11 @@ def run(data: dict[str, dict], warn) -> dict:
 # -------------------------------------------------------------- 이름 검사
 
 def _check_names(data: dict, warn) -> dict:
+    """표끼리 이름이 맞나 — 01 아이템 · 02 스타일 · 03 색 · 스타일 13개.
+
+    이름이 어긋나면 엔진이 조용히 조합을 못 찾으니(빈 추천) 변환 때 잡는다.
+    히트텍 · 발열 내의는 코디에 안 넣어서 02에 없는 것이 맞다 (D-11).
+    """
     items = data["01_items"]["items"]
     styled = data["02_item_styles"]["items"]
 

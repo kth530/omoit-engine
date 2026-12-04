@@ -293,6 +293,12 @@ def signature(outfit: Outfit, colors: tuple[str | None, ...]) -> tuple:
 
 @dataclass(frozen=True)
 class Colored:
+    """색까지 입힌 코디 (안 쓰는 모양 — T-22 전에 쓰던 것).
+
+    T-22부터 색은 `Outfit.colors`에 **조각 자리 순서**로 들고 다닌다. 여기 `colors`는
+    아이템 이름을 키로 쓰던 옛 모양이라 지금은 아무도 쓰지 않는다.
+    """
+
     outfit: Outfit
     colors: dict[str, str]              # 칸 코드 + 아이템 이름 → 색
     color_reasons: tuple[str, ...]
@@ -385,6 +391,7 @@ def apply(tables: Tables, outfit: Outfit, *, skin: str, personal_color: str,
                         "hat", "legwear", "shoes").index(outfit.pieces[i].slot)))
 
     def options(piece: Piece) -> list[str]:
+        """그 자리에 쓸 수 있는 색을 고를 순서대로 (얼굴 가까운 칸은 퍼컬 먼저)."""
         colors = list(allowed_colors(tables, palettes, piece))
         if piece.slot in strong:
             # P3: '피하기'는 빼고 '추천'을 먼저 (같은 판정 안에서는 주력 색 순서 그대로)
@@ -403,6 +410,11 @@ def apply(tables: Tables, outfit: Outfit, *, skin: str, personal_color: str,
     nodes = [0]
 
     def walk(step: int) -> None:
+        """칸을 하나씩 채워 가며 R1~R9를 다 지키는 색 조합을 모은다 (깊이 우선).
+
+        색 묶음(T-17)이 이미 나온 것과 같으면 버린다 — 그러지 않으면 변형 N개가
+        신발 · 모자 색만 다르게 나온다. 가지 수는 MAX_COLOR_NODES_PER_SHAPE로 막는다.
+        """
         if len(results) >= limit or nodes[0] >= config.MAX_COLOR_NODES_PER_SHAPE:
             return
         if step == len(order):
@@ -450,4 +462,9 @@ def count_challenges(outfit: Outfit) -> int:
 
 
 def count_pc_recommend(outfit: Outfit) -> int:
+    """퍼스널컬러 '추천' 색이 들어간 칸 수 (정렬 6기준 · T-34가 칸 단위로 센 값).
+
+    5단계가 세어 둔 값을 그대로 읽는다 — 이유 문구를 다시 읽어 세면 문구가 바뀔 때
+    조용히 0이 된다 (T-24에서 실제로 겪었다).
+    """
     return outfit.pc_recommend_count

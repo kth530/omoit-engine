@@ -30,6 +30,8 @@ from .weather import Weather
 
 @dataclass(frozen=True)
 class Scored:
+    """정렬 값까지 매긴 코디 하나 — 7단계가 줄 세우고 3개를 고르는 단위."""
+
     outfit: Outfit
     warmth: Warmth
     key: dict
@@ -37,6 +39,7 @@ class Scored:
 
     @property
     def sort_key(self) -> tuple:
+        """config.RANK_KEYS 순서대로 늘어놓은 비교 키 (작을수록 앞, T-01)."""
         return tuple(self.key[name] for name in config.RANK_KEYS)
 
     @property
@@ -56,6 +59,7 @@ class Scored:
 
     @property
     def shoe(self) -> str | None:
+        """신은 신발 이름 (T-19로 세 벌이 겹치지 않게 보는 값). 없으면 None."""
         for piece in self.outfit.pieces:
             if piece.slot == "shoes":
                 return piece.item.name
@@ -63,6 +67,7 @@ class Scored:
 
     @property
     def color_signature(self) -> tuple:
+        """색 묶음 (아우터 · 상의 · 하의). 세 벌이 같으면 안 된다 (T-17)."""
         return color_mod.signature(self.outfit, self.outfit.colors)
 
 
@@ -77,6 +82,12 @@ def _light_bottom(tables: Tables, outfit: Outfit) -> int:
 
 
 def _basic_count(outfit: Outfit) -> int:
+    """기본템 조각 수 (정렬 7기준). '있으면 좋다' 칸은 세지 않는다.
+
+    후보를 자를 때는 신발 · 아우터를 빼고 세지만(T-18 · T-26), **최종 정렬에서는
+    아우터도 그대로 센다** — 1순위는 기본템 위주로 무난하게 가고, 2 · 3순위에서
+    다양성 규칙이 다른 아우터를 올린다.
+    """
     return sum(1 for p in outfit.pieces if p.item.basic and not p.optional)
 
 
@@ -90,6 +101,11 @@ def _pref_style_count(outfit: Outfit, styles) -> int:
 
 def score(tables: Tables, outfit: Outfit, warmth: Warmth, *,
           wet: bool, pref_styles=()) -> Scored:
+    """색까지 입힌 코디 + 따뜻함 판정 → 정렬 값과 이유를 붙인 Scored.
+
+    점수를 더하지 않고 기준을 순서대로 비교한다 (T-01). 값은 모두 **작을수록 앞**이라
+    '많을수록 좋은' 기준(퍼스널컬러 '추천' 수 · 기본템 수 · 선호 스타일)은 음수로 넣는다.
+    """
     key = {
         "pair_grade": 0 if outfit.pair_grade == "기본" else 1,
         "tier2": outfit.tier2_count,          # T-01: 2순위 아이템이 적은 쪽
@@ -153,6 +169,7 @@ def pick(scored: list[Scored], weather: Weather | None = None, *,
     relaxed: list[str] = []
 
     def admissible(s: Scored, *, slot: int) -> bool:
+        """이 자리에 이 코디를 넣어도 되나 (앞서 고른 것들과의 다양성 규칙)."""
         if s.outfit.item_names in used_shapes:
             return False
         if slot == 0 and "style_layer" not in relaxed and config.STYLE_LAYER_NOT_FIRST:
@@ -173,6 +190,7 @@ def pick(scored: list[Scored], weather: Weather | None = None, *,
         return True
 
     def take(s: Scored) -> None:
+        """고른 코디를 결과에 넣고, 다음 자리에서 겹치지 않게 쓴 값들을 기록한다."""
         chosen.append(s)
         used_pairs.add(s.outfit.pair_id)
         used_shapes.add(s.outfit.item_names)

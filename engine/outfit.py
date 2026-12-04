@@ -30,6 +30,7 @@ class Piece:
 
     @property
     def clo(self) -> float:
+        """이 자리의 따뜻함. 린넨 · 쿨로 입는 자리면 그만큼 시원하게 센다."""
         if self.cool and self.item.cool_delta is not None:
             return round(self.item.clo + self.item.cool_delta, 4)
         return self.item.clo
@@ -58,6 +59,11 @@ class Outfit:
         return [p for p in self.pieces if p.slot == slot]
 
     def color_at(self, index: int) -> str | None:
+        """그 자리(pieces의 index)에 입힌 색. 아직 색이 없으면 None.
+
+        색을 아이템 이름이 아니라 **자리**로 보는 이유는 T-22다 — 6단계가 기모
+        아이템으로 바꾸면 이름이 달라져 이름을 키로 쓰면 색을 잃는다.
+        """
         return self.colors[index] if index < len(self.colors) else None
 
     def colored_pieces(self):
@@ -66,6 +72,7 @@ class Outfit:
             yield piece, self.color_at(i)
 
     def color_of_slot(self, slot: str) -> str | None:
+        """그 칸의 색 (한 칸에 여러 조각이면 첫 조각). 없으면 None."""
         for piece, chosen in self.colored_pieces():
             if piece.slot == slot:
                 return chosen
@@ -98,6 +105,11 @@ class Outfit:
         return tuple(dict.fromkeys(base))
 
     def outdoor_clo(self) -> float:
+        """밖에 나갈 때의 따뜻함 합계. 기본 0.08(속옷 · 양말 · 신발)을 더한다.
+
+        '있으면 좋다' 칸(장갑 · 볼캡 · 스타킹)은 세지 않는다 — 안 쓸 수도 있는 칸으로
+        목표를 채우면 실제보다 따뜻하다고 판정된다 (01 '안내' 2단계 · D-11).
+        """
         return round(sum(p.clo for p in self.pieces if not p.optional) + config.BASE_CLO, 4)
 
     def indoor_clo(self) -> float:
@@ -108,6 +120,7 @@ class Outfit:
             + config.BASE_CLO, 4)
 
     def with_pieces(self, pieces, *, reasons=()) -> "Outfit":
+        """조각 목록만 바꾼 새 코디 (이유는 뒤에 덧붙인다). 원래 코디는 그대로 둔다."""
         return replace(self, pieces=tuple(pieces), reasons=self.reasons + tuple(reasons))
 
 
@@ -468,6 +481,11 @@ def add_accessories(tables: Tables, weather: Weather, outfit: Outfit, cands, *,
 
 
 def _hat_allowed(tables: Tables, outfit: Outfit, name: str, sex: str) -> bool:
+    """이 코디에 그 모자를 붙여도 되나.
+
+    볼캡은 포멀 · 댄디에 안 붙이고(D-11), 비니는 02 '신발 · 소품'이 적어 둔
+    캐주얼 · 스트릿 · 아메카지에만 붙인다.
+    """
     styles = set(tables.styles_for_sex(outfit.styles, sex))
     if name == "볼캡":
         return not (styles & set(config.CAP_BLOCKED_STYLES))     # D-11
@@ -477,6 +495,11 @@ def _hat_allowed(tables: Tables, outfit: Outfit, name: str, sex: str) -> bool:
 
 
 def _legwear_allowed(outfit: Outfit, name: str) -> bool:
+    """이 코디에 그 레그웨어를 붙여도 되나 (T-05 · D-10).
+
+    스커트 · 원피스에만 붙이고 핫팬츠에는 붙이지 않는다. 니삭스는 미니 스커트에만
+    (기장에 따라 어울림이 달라서 — OQ-08).
+    """
     bottom = outfit.first("bottom")
     dress = outfit.first("dress")
     if name == "니삭스":

@@ -32,18 +32,26 @@ class Weather:
 
     @property
     def outer_required(self) -> bool:
+        """아우터를 꼭 붙여야 하는 구간인가 (01 '기온별 후보'의 아우터 열 = '필수')."""
         return self.outer_need == "필수"
 
     @property
     def outer_allowed(self) -> bool:
+        """아우터를 붙일 수 있는 구간인가. '없음'(23℃ 이상)이면 아예 안 붙인다."""
         return self.outer_need != "없음"
 
     @property
     def temp_gap(self) -> float:
+        """일교차. 10℃ 이상이면 안내 M5가 붙는다."""
         return self.temp_max - self.temp_min
 
 
 def read(tables: Tables, *, temp_min: float, temp_max: float, wet: bool = False) -> Weather:
+    """기온 둘 + 비 · 눈 → 그 날의 Weather (구간 값까지 채운 것).
+
+    구간은 **아침 최저**로 고르고, 목표 따뜻함 · 실내 상한 · 아우터 필요도를 그 구간에서
+    그대로 읽는다 (T-03 · AGENTS 3번). 낮 최고는 1단계가 상의 · 하의를 거를 때 쓴다.
+    """
     band = tables.band_for(temp_min)          # T-03: 구간 · 목표 clo는 아침 최저로
     return Weather(
         temp_min=temp_min,

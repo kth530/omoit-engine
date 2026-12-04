@@ -32,6 +32,8 @@ NOT_WORN = ("내의",)
 
 @dataclass(frozen=True)
 class Candidate:
+    """1단계를 통과한 아이템 하나 — 그 날씨에 쓸 수 있다고 본 후보."""
+
     item: Item
     tier: int           # 1 = 1순위, 2 = 2순위
     cool: bool = False  # 린넨 · 쿨 버전으로 봐야 들어온 후보
@@ -39,6 +41,7 @@ class Candidate:
 
     @property
     def clo(self) -> float:
+        """이 후보의 따뜻함. 린넨 · 쿨로 들어온 후보면 그만큼 시원하게 센다 (01 '안내')."""
         if self.cool and self.item.cool_delta is not None:
             return round(self.item.clo + self.item.cool_delta, 4)
         return self.item.clo

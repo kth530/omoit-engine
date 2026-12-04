@@ -28,6 +28,8 @@ SWAP_SLOTS = ("top", "bottom", "dress")
 
 @dataclass(frozen=True)
 class Warmth:
+    """코디 하나의 따뜻함 판정 결과 — 야외 · 실내 판정과 그때 붙는 안내 메시지."""
+
     outdoor: str
     indoor: str
     outdoor_clo: float
