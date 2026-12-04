@@ -15,7 +15,7 @@ T-15 R6 · T-16 레그웨어)은 config에 있다.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import replace
 
 from . import config
 from .load import Tables
@@ -290,21 +290,6 @@ def signature(outfit: Outfit, colors: tuple[str | None, ...]) -> tuple:
 
 
 # --------------------------------------------------------------- 색 입히기
-
-@dataclass(frozen=True)
-class Colored:
-    """색까지 입힌 코디 (안 쓰는 모양 — T-22 전에 쓰던 것).
-
-    T-22부터 색은 `Outfit.colors`에 **조각 자리 순서**로 들고 다닌다. 여기 `colors`는
-    아이템 이름을 키로 쓰던 옛 모양이라 지금은 아무도 쓰지 않는다.
-    """
-
-    outfit: Outfit
-    colors: dict[str, str]              # 칸 코드 + 아이템 이름 → 색
-    color_reasons: tuple[str, ...]
-    challenge_count: int
-    pc_recommend_count: int
-
 
 def _can_add(tables: Tables, slot: str, chosen_color: str, item_name: str,
              placed: list[tuple[str, str, str]]) -> bool:
