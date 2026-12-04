@@ -120,7 +120,7 @@ def test_cold_wave_reaches_target_without_longpadding(t):
     assert any(o["warmth"]["outdoor"] == "적당" for o in got["outfits"])
     assert all(i["item"] != "롱패딩" for o in got["outfits"] for i in o["items"])
     # 한파 안내는 따뜻함과 무관하게 그대로 붙는다 (추위를 많이 타는 사람용)
-    assert config.COLD_WAVE_OUTER_MESSAGE["text"] in got["message_texts"]
+    assert t.messages["M9"]["text"] in got["message_texts"]
 
 
 def test_heattech_message_not_item(t):
@@ -132,12 +132,13 @@ def test_heattech_message_not_item(t):
 
 
 def test_message_texts_resolve(t):
+    """문구는 모두 01 '안내 메시지' 표에서 읽는다 (M9도 — 옷 · 날씨표 v1.3)."""
     got = recommend(Request(temp_min=-15, temp_max=-10, sex="여성", skin="중간 피부"), t)
-    extra = [config.COLD_WAVE_OUTER_MESSAGE["text"]]      # T-27 한파 안내
     for outfit in got["outfits"]:
-        assert len(outfit["message_texts"]) == len(outfit["messages"]) + len(extra)
+        assert len(outfit["message_texts"]) == len(outfit["messages"])
         assert all(text for text in outfit["message_texts"])
-        assert outfit["message_texts"][-1] == extra[0]
+    assert "M9" in got["messages"]
+    assert t.messages["M9"]["text"] in got["message_texts"]
 
 
 def test_survival_outer_is_not_recommended(t):
@@ -150,9 +151,11 @@ def test_survival_outer_is_not_recommended(t):
 
     wave = recommend(Request(temp_min=-15, temp_max=-10, sex="여성",
                              skin="중간 피부"), t)
-    assert config.COLD_WAVE_OUTER_MESSAGE["text"] in wave["message_texts"]
+    assert "M9" in wave["messages"]
+    assert t.messages["M9"]["text"] in wave["message_texts"]
     mild = recommend(Request(temp_min=2, temp_max=6, sex="여성", skin="중간 피부"), t)
-    assert config.COLD_WAVE_OUTER_MESSAGE["text"] not in mild["message_texts"]
+    assert "M9" not in mild["messages"]
+    assert t.messages["M9"]["text"] not in mild["message_texts"]
 
 
 def test_outers_differ_across_three(t):

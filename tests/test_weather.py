@@ -40,7 +40,8 @@ def test_extremes_clamp(t):
 
 
 def test_weather_messages(t):
-    assert weather.messages(t, weather.read(t, temp_min=-15, temp_max=-5)) == ["M8", "M5"]
+    # 한파면 M8 + M9 (M9 = 롱패딩은 코디에서 뺐다는 안내, T-27)
+    assert weather.messages(t, weather.read(t, temp_min=-15, temp_max=-5)) == ["M8", "M9", "M5"]
     assert weather.messages(t, weather.read(t, temp_min=8, temp_max=17)) == []   # 일교차 9℃
     assert weather.messages(t, weather.read(t, temp_min=8, temp_max=18)) == ["M5"]  # 일교차 10℃
     assert weather.messages(t, weather.read(t, temp_min=26, temp_max=30)) == ["M6"]

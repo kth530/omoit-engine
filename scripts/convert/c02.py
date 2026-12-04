@@ -17,24 +17,19 @@ from . import sheet
 
 SRC = "data/source/02_outfit_combos.xlsx"
 
-# 엑셀이 고쳐지면 지울 임시 정규화 (checks에서 경고로 알린다)
-FIX_LAYER_INNER = "후드 집업 (+기모)"          # → 후드 집업 · 기모 후드 집업
-FIX_LAYER_INNER_AS = ["후드 집업", "기모 후드 집업"]
-FIX_ACC_NAME = {"히트텍": "히트텍 · 발열 내의"}  # 01 '아이템 속성'의 이름
 
-
-def convert(warn=None) -> dict[str, dict]:
+def convert(warn=None) -> dict[str, dict]:   # noqa: ARG001 (다른 변환과 같은 모양)
+    """02는 경고를 내지 않는다 — 엑셀 v1.1에서 이름이 01과 맞아 임시 정규화가 없어졌다."""
     wb = sheet.load(SRC)
-    warn = warn or (lambda *a, **k: None)
     return {
         "02_style_fit": _style_fit(wb),
         "02_item_styles": _item_styles(wb),
         "02_pairs": _pairs(wb),
         "02_exclusions": _exclusions(wb),
         "02_outer_fit": _outer_fit(wb),
-        "02_outer_layer": _outer_layer(wb, warn),
+        "02_outer_layer": _outer_layer(wb),
         "02_shoes": _shoes(wb),
-        "02_acc_rules": _acc_rules(wb, warn),
+        "02_acc_rules": _acc_rules(wb),
         "02_color_slots": _color_slots(wb),
     }
 
@@ -205,37 +200,25 @@ def _exception_text(value) -> list[dict]:
 
 # ------------------------------------------------------------- 아우터 두 겹
 
-def _outer_layer(wb, warn) -> dict:
+def _outer_layer(wb) -> dict:
     table = sheet.rows(wb, "아우터 두 겹")
     head, idx = sheet.find_header(table, "ID")
     idx = sheet.drop_review(idx)
 
-    out, normalized = [], []
+    out = []
     for row in table[head + 1:]:
         layer_id = sheet.pick_text(row, idx, "ID")
         if not layer_id.startswith("L"):
             continue
-        inner = sheet.pick(row, idx, "속 아우터 (안)")
-        base = {
+        out.append({
             "id": layer_id,
+            "inner": sheet.pick(row, idx, "속 아우터 (안)"),
             "outer": sheet.pick(row, idx, "겉 아우터 (밖)"),
             "clo_ref": sheet.pick(row, idx, "두 겹 따뜻함 (참고)"),
             "style_fit": sheet.pick(row, idx, "스타일 궁합 (자동)"),
             "grade": sheet.pick(row, idx, "등급 (기본/가능/빼기)"),
             "reason": sheet.pick(row, idx, "근거"),
-        }
-        if inner == FIX_LAYER_INNER:
-            # 임시 정규화: 한 줄이 아이템 두 개를 가리킨다 (01에 '후드 집업 (+기모)'라는 이름은 없다)
-            normalized.append(layer_id)
-            for name in FIX_LAYER_INNER_AS:
-                out.append({**base, "inner": name, "_normalized_from": inner})
-        else:
-            out.append({**base, "inner": inner})
-
-    if normalized:
-        warn("B1", f"02 '아우터 두 겹' {len(normalized)}줄({normalized[0]}~{normalized[-1]})의 "
-                   f"속 아우터 {FIX_LAYER_INNER!r}를 {FIX_LAYER_INNER_AS}로 펼쳤다 "
-                   f"— 엑셀을 고치면 이 코드를 지운다")
+        })
 
     return {"_sheet": "아우터 두 겹", "rows": out}
 
@@ -264,7 +247,7 @@ def _shoes(wb) -> dict:
 
 # ------------------------------------------------------------ 소품 · 레그웨어
 
-def _acc_rules(wb, warn) -> dict:
+def _acc_rules(wb) -> dict:
     table = sheet.rows(wb, "신발 · 소품")
     # 아래쪽 '소품 | 붙이는 기온 | 규칙' 머리글을 찾는다
     start = next(i for i, row in enumerate(table) if sheet.text(row[0]) == "소품"
@@ -276,10 +259,6 @@ def _acc_rules(wb, warn) -> dict:
         name = sheet.pick_text(row, idx, "소품")
         if not name:
             continue
-        if name in FIX_ACC_NAME:
-            warn("B2", f"02 '신발 · 소품': 소품 이름 {name!r} → {FIX_ACC_NAME[name]!r}로 "
-                       f"맞췄다 (01 '아이템 속성' 이름) — 엑셀을 고치면 이 코드를 지운다")
-            name = FIX_ACC_NAME[name]
         out[name] = {
             "name": name,
             "temp_rule": sheet.pick(row, idx, "붙이는 기온"),

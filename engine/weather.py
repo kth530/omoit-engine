@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from . import config
 from .load import Tables
 
 
@@ -58,10 +59,11 @@ def read(tables: Tables, *, temp_min: float, temp_max: float, wet: bool = False)
 
 
 def messages(tables: Tables, weather: Weather) -> list[str]:
-    """날씨만 보고 붙는 안내 메시지 (M5 · M6 · M8). 따뜻함 메시지는 6단계에서."""
+    """날씨만 보고 붙는 안내 메시지 (M5 · M6 · M8 · M9). 따뜻함 메시지는 6단계에서."""
     codes = []
-    if weather.temp_min <= -12:
+    if weather.temp_min <= config.COLD_WAVE_TEMP:
         codes.append("M8")                        # 한파
+        codes.append("M9")                        # 롱패딩은 코디에서 뺐다는 안내 (T-27)
     if weather.temp_gap >= 10:
         codes.append("M5")                        # 일교차 큼
     if weather.temp_max >= 28:

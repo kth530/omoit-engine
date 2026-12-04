@@ -62,7 +62,8 @@ def test_params_from_sheet(build):
 
 def test_messages(build):
     messages = build["01_messages"]
-    assert [m["code"] for m in messages["messages"]] == [f"M{i}" for i in range(1, 9)]
+    # M9 = 한파 롱패딩 안내 (옷 · 날씨표 v1.3에서 표에 들어왔다 — T-27)
+    assert [m["code"] for m in messages["messages"]] == [f"M{i}" for i in range(1, 10)]
     assert messages["very_cold_gap_clo"] == 0.2  # 히트텍 clo와 같은 값
     assert messages["very_cold_gap_clo"] == build["01_items"]["items"]["I76"]["clo"]
 
@@ -131,15 +132,27 @@ def test_outer_fit(build):
     assert {e["item"]: e["verdict"] for e in entries["롱패딩"]["exceptions"]}["블레이저"] == "X"
 
 
-def test_outer_layer_expanded(build):
+def test_outer_layer_rows(build):
+    """속 아우터 6 × 겉 아우터 11 = 66줄 (옷 조합표 v1.1에서 후드 집업을 둘로 나눴다).
+
+    v1까지는 한 줄('후드 집업 (+기모)')이 아이템 둘을 가리켜 변환이 펼쳤다.
+    v1.1부터는 표에 L23~L33(후드 집업) · L23F~L33F(기모 후드 집업)로 들어 있다.
+    """
     rows = build["02_outer_layer"]["rows"]
-    # 속 아우터 5 × 겉 아우터 11 = 55줄, '후드 집업 (+기모)' 11줄이 2줄씩 펼쳐져 66줄
     assert len(rows) == 66
-    assert len({r["id"] for r in rows}) == 55
+    assert len({r["id"] for r in rows}) == 66       # ID도 66개 (펼치기 없음)
     assert len({r["outer"] for r in rows}) == 11
     inners = {r["inner"] for r in rows}
     assert "후드 집업 (+기모)" not in inners
     assert {"후드 집업", "기모 후드 집업"} <= inners
+    assert not any("_normalized_from" in r for r in rows)
+    # 기모는 후드 집업보다 0.08 따뜻하다 (01 '안내')
+    hood = next(r for r in rows if r["id"] == "L26")
+    fleece = next(r for r in rows if r["id"] == "L26F")
+    assert (hood["inner"], hood["outer"]) == ("후드 집업", "숏패딩")
+    assert (fleece["inner"], fleece["outer"]) == ("기모 후드 집업", "숏패딩")
+    assert fleece["grade"] == hood["grade"] == "기본"
+    assert round(fleece["clo_ref"] - hood["clo_ref"], 4) == 0.08
     # 블레이저 + 롱패딩은 '같이 못 입는 조합'대로 빼기
     assert next(r for r in rows if r["id"] == "L47")["grade"] == "빼기"
 
@@ -245,13 +258,13 @@ def test_checks_in_meta(build):
         "items_01": 76, "items_02": 75, "colors": 14, "styles": 13,
     }
     assert meta["checks"]["color_matrix"]["mismatches"] == 0
-    # 01 '기온별 후보' 23~27℃ 아우터에서 볼레로가 빠진 것 하나만 남아 있어야 한다
-    assert meta["checks"]["temp_bands"]["diffs"] == 1
+    # 01 v1.3에서 23~27℃ 아우터 후보 수식을 고쳐 재계산 대조 차이가 0이 됐다 (B3이 사라짐)
+    assert meta["checks"]["temp_bands"]["diffs"] == 0
     codes = Counter(w["code"] for w in meta["warnings"])
-    assert codes["B3"] == 1
-    assert "볼레로" in next(w["message"] for w in meta["warnings"] if w["code"] == "B3")
-    # 엑셀을 고치면 사라질 임시 정규화 2건
-    assert codes["B1"] == 1 and codes["B2"] == 1
+    # 02 v1.1에서 이름이 01과 맞아 임시 정규화 경고 B1 · B2도 사라졌다
+    assert codes["B1"] == 0 and codes["B2"] == 0 and codes["B3"] == 0
+    # 남은 경고는 03 색조합표의 OPEN_QUESTIONS 항목뿐이다 (OQ-11 ~ OQ-13)
+    assert set(codes) == {"C1", "C2", "C3", "C4", "C5"}
 
 
 def test_data_versions_match_decisions(build):
