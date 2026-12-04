@@ -13,6 +13,7 @@ docs/DECISIONS.md의 T-01을 같이 고친다. 따뜻함은 먼저 거르는 조
 - T-19 신발은 가능하면 서로 다르게 (못 채우면 겹쳐도 됨)
 - T-26 아우터는 서로 다르게 (아우터가 없는 구간은 상의 기준)
 - T-33 '멋 레이어드'(따뜻함이 아니라 멋으로 입는 두 겹)는 1순위에 올리지 않음
+- T-40 포인트 색이 든 코디는 1순위에 올리지 않음 (config.POINT_WHERE = "tail"일 때)
 세 벌을 못 채우면 제약을 풀어서라도 채운다 — 빈칸으로 내보내지 않는다.
 """
 
@@ -58,6 +59,11 @@ class Scored:
         return self.outfit.style_layered
 
     @property
+    def point_color(self) -> str | None:
+        """T-38: 소품 한 칸에 넣은 포인트 색 (5단계가 값으로 표시해 둔다)."""
+        return self.outfit.point_color
+
+    @property
     def shoe(self) -> str | None:
         """신은 신발 이름 (T-19로 세 벌이 겹치지 않게 보는 값). 없으면 None."""
         for piece in self.outfit.pieces:
@@ -79,6 +85,14 @@ def _light_bottom(tables: Tables, outfit: Outfit) -> int:
         if tables.colors.get(chosen, {}).get("lightness") == "밝음":
             return 1
     return 0
+
+
+def _point_rank(tables: Tables, outfit: Outfit) -> int:
+    """T-40: 포인트 색이 없으면 0, 기본색 포인트 -1, 강조색 포인트 -2 (작을수록 앞)."""
+    if not outfit.point_color:
+        return 0
+    group = tables.colors.get(outfit.point_color, {}).get("group")
+    return -2 if group == "강조색" else -1
 
 
 def _basic_count(outfit: Outfit) -> int:
@@ -115,6 +129,9 @@ def score(tables: Tables, outfit: Outfit, warmth: Warmth, *,
         "pc_recommend": -color_mod.count_pc_recommend(outfit),
         "basic": -_basic_count(outfit),
         "pref_style": -_pref_style_count(outfit, pref_styles),
+        # T-40: 같은 조건이면 포인트가 있는 쪽을 앞으로 (1순위 제외는 pick이 한다).
+        # 강조색(03 '색 목록')을 기본색보다 앞세운다 — R4가 '포인트 색'이라 부르는 색이다.
+        "point": _point_rank(tables, outfit),
         # T-30: 다른 기준이 다 같을 때만 보는 마지막 기준 (적당 > 조금 벗어남)
         "warmth": warmth_rank(warmth),
         "id": outfit.pair_id,
@@ -136,6 +153,8 @@ def score(tables: Tables, outfit: Outfit, warmth: Warmth, *,
         reasons.append(f"선호 스타일이 {-key['pref_style']}칸에 붙음 (T-02)")
     if wet and key["wet_light_bottom"]:
         reasons.append("비 · 눈인데 밝은 색 하의 → 순위 낮춤 (T-09)")
+    if outfit.point_color:
+        reasons.append(f"포인트 색 {outfit.point_color} → 같은 조건이면 앞으로 (T-40)")
 
     return Scored(outfit=outfit, warmth=warmth, key=key,
                   reasons=tuple(dict.fromkeys(reasons)))
@@ -147,7 +166,7 @@ def score(tables: Tables, outfit: Outfit, warmth: Warmth, *,
 # 아무것도 안 걸려 있어(쓴 것이 없다) 이것만이 그 자리를 막을 수 있다. 1순위를 채운
 # 뒤에는 푸나 마나 결과가 같다 — 2 · 3순위에는 애초에 안 걸리는 제약이다.
 # 아우터를 그다음에 푸는 이유: 한파처럼 쓸 수 있는 아우터가 두세 개뿐인 날이 있다.
-RELAX_ORDER = ("style_layer", "outer", "shoes", "color_signature", "pair")
+RELAX_ORDER = ("style_layer", "point", "outer", "shoes", "color_signature", "pair")
 
 
 def pick(scored: list[Scored], weather: Weather | None = None, *,
@@ -175,6 +194,9 @@ def pick(scored: list[Scored], weather: Weather | None = None, *,
         if slot == 0 and "style_layer" not in relaxed and config.STYLE_LAYER_NOT_FIRST:
             if s.style_layered:
                 return False                                # T-33
+        if slot == 0 and "point" not in relaxed and config.POINT_WHERE == "tail":
+            if s.point_color:
+                return False                                # T-40
         if "pair" not in relaxed and config.UNIQUE_PAIR_PER_RESULT:
             if s.outfit.pair_id in used_pairs:
                 return False                                # T-04

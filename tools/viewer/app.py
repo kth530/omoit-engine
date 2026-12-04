@@ -85,8 +85,16 @@ def tables():
 
 @st.cache_data(show_spinner=False)
 def run(temp_min: int, temp_max: int, wet: bool, sex: str, skin: str,
-        personal_color: str, styles: tuple[str, ...]) -> dict:
-    """같은 입력이면 같은 결과다 (AGENTS 7번) — 캐시해도 안전하다."""
+        personal_color: str, styles: tuple[str, ...],
+        point_where: str = "tail") -> dict:
+    """같은 입력이면 같은 결과다 (AGENTS 7번) — 캐시해도 안전하다.
+
+    `point_where`는 포인트 색을 어디에 넣을지다 (T-40, `config.POINT_WHERE`).
+    엔진 설정이라 인자로 받아 **캐시 키에 들어가게** 한다 — 안 그러면 토글을 바꿔도
+    예전 결과가 그대로 나온다.
+    """
+    config.POINT_WHERE = point_where.split('-')[0]
+    config.POINT_ENABLED = point_where.endswith('True')
     request = Request(temp_min=temp_min, temp_max=temp_max, wet=wet, sex=sex,
                       skin=skin, personal_color=personal_color, styles=styles)
     return {"request": request, "result": recommend(request, tables())}
@@ -169,13 +177,24 @@ def main() -> None:
                               styles=styles)
 
         st.divider()
+        st.markdown("##### 포인트 색 (T-38 ~ T-41)")
+        point_where = st.radio(
+            "소품 한 칸에 색 주기", ("2 · 3순위만", "항상", "끔"), index=0,
+            help="기본은 2 · 3순위만 — 1순위는 무채색으로 무난하게 둔다 (T-40). "
+                 "'끔'은 포인트 없이 지금까지의 결과를 본다.",
+            horizontal=True, key="point_where")
+        config.POINT_ENABLED = point_where != "끔"
+        point_mode = {"2 · 3순위만": "tail", "항상": "always", "끔": "tail"}[point_where]
+
+        st.divider()
         st.caption(f"엔진 {config.ALGO_VERSION} · 코디 {config.OUTFIT_COUNT}개 · "
                    f"메모는 `review/notes.csv`")
         if mode == "검수 시트 상황 30개":
             st.caption("퍼컬 없는 검수 시트: `python scripts/make_review_sheet.py --no-pc`")
 
     got = run(request.temp_min, request.temp_max, request.wet, request.sex,
-              request.skin, request.personal_color, tuple(request.styles))
+              request.skin, request.personal_color, tuple(request.styles),
+              f"{point_mode}-{config.POINT_ENABLED}")
     result = got["result"]
 
     if mode == "검수 시트 상황 30개":
@@ -183,10 +202,12 @@ def main() -> None:
         for index, situation in enumerate(sits, start=1):
             each = _request(situation)
             one = run(each.temp_min, each.temp_max, each.wet, each.sex, each.skin,
-                      each.personal_color, tuple(each.styles))
+                      each.personal_color, tuple(each.styles),
+                      f"{point_mode}-{config.POINT_ENABLED}")
             entries.append((index, each, one["result"]))
         subtitle = ("검수 시트 상황 30개 × 코디 3개"
                     + (" · 퍼스널컬러 있음" if use_pc else " · 퍼스널컬러 끔(모두 '모름')")
+                    + f" · 포인트 {point_where}"
                     + ". 왼쪽에서 상황을 고르거나 페이지 안 ← → 로 넘기고, "
                       "이상한 코디는 왼쪽에서 메모하세요.")
         show_nav = show_stats = True

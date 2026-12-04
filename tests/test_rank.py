@@ -277,14 +277,14 @@ def test_outer_key_falls_back_to_top(t):
     assert coat.outer_key == ("outer", "숏패딩")
 
 
-def test_relax_order_starts_with_style_layer_then_outer(t):
-    """멋 레이어드 금지(T-33)를 먼저 풀고, 그다음 아우터 제약을 푼다.
+def test_relax_order_starts_with_first_slot_rules(t):
+    """1순위 자리만 막는 제약(T-33 멋 레이어드 · T-40 포인트)을 먼저 푼다.
 
-    1순위 자리는 다른 제약이 아직 아무것도 안 걸려 있어 T-33만이 막을 수 있다.
-    아우터가 그다음인 이유: 한파엔 쓸 수 있는 아우터가 두셋뿐인 날이 있다.
+    1순위 자리는 다른 제약이 아직 아무것도 안 걸려 있어(쓴 것이 없다) 이 둘만이
+    그 자리를 막을 수 있다. 아우터가 그다음인 이유: 한파엔 쓸 수 있는 아우터가
+    두셋뿐인 날이 있다.
     """
-    assert rank.RELAX_ORDER[0] == "style_layer"
-    assert rank.RELAX_ORDER[1] == "outer"
+    assert rank.RELAX_ORDER[:3] == ("style_layer", "point", "outer")
     assert "practical" not in rank.RELAX_ORDER
 
 
@@ -303,6 +303,44 @@ def test_style_layer_never_first(t):
     assert len(got) == 2
     assert got[0] is plain, "1순위가 멋 레이어드가 됐다"
     assert got[1] is layered, "2순위에는 멋 레이어드가 올라와야 한다"
+
+
+def test_point_never_first_in_tail_mode(t):
+    """T-40: 포인트 색이 든 코디는 1순위에 올리지 않는다 (POINT_WHERE = 'tail')."""
+    point = scored(t, fake(t, "C009", shoes="가죽 스니커즈"))
+    point = rank.score(t, outfit_mod.Outfit(
+        pair_id="C009", pieces=point.outfit.pieces, pair_grade="기본",
+        colors=point.outfit.colors, point_color="버건디"),
+        point.warmth, wet=False)
+    plain = scored(t, fake(t, "C033", shoes="러닝화",
+                           pieces=[("top", "맨투맨"), ("bottom", "슬랙스")]))
+    assert point.sort_key < plain.sort_key, "포인트가 정렬에서는 앞이다 (T-40)"
+
+    got = rank.pick([point, plain], count=2)
+    assert got[0] is plain, "1순위가 포인트 코디가 됐다"
+    assert got[1] is point, "2순위에는 포인트가 올라와야 한다"
+
+    # 'always'면 1순위에도 올라온다
+    try:
+        config.POINT_WHERE = "always"
+        first = rank.pick([point, plain], count=1)
+    finally:
+        config.POINT_WHERE = "tail"
+    assert first[0] is point
+
+
+def test_point_prefers_accent_color(t):
+    """T-40: 강조색 포인트가 기본색 포인트보다 앞 (03 '색 목록'의 강조색)."""
+    def with_point(color_name):
+        base = fake(t, "C009", shoes="가죽 스니커즈")
+        o = outfit_mod.Outfit(pair_id="C009", pieces=base.pieces, pair_grade="기본",
+                              colors=base.colors, point_color=color_name)
+        return rank.score(t, o, scored(t, base).warmth, wet=False)
+    accent = with_point("버건디")      # 강조색
+    basic = with_point("네이비")       # 기본색
+    assert t.colors["버건디"]["group"] == "강조색"
+    assert accent.key["point"] < basic.key["point"] < 0
+    assert accent.sort_key < basic.sort_key
 
 
 def test_style_layer_allowed_first_when_nothing_else(t):

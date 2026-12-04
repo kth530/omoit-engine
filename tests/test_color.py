@@ -114,6 +114,80 @@ def test_pc_recommend_counted_per_slot(t):
         config.PC_COUNT_PER_SLOT = True
 
 
+def test_point_colors_only_on_point_items(t):
+    """T-38: 포인트 색은 소품 · 모자(목도리 · 비니 · 볼캡)에만, 무채색이 아닌 색만.
+
+    포인트 칸에서만 보조 색까지 본다 — 01 '안내'가 "보조 색은 포인트 · 레이어드용"이라고
+    적어 둔 대로다. 주력 색만 쓰면 포인트가 브라운 · 네이비뿐이다.
+    """
+    neutral = {c for c, v in t.colors.items() if v["group"] == "무채색"}
+    for name in config.POINT_ITEMS:
+        got = color.point_colors(t, outfit_mod.Piece(slot="acc", item=t.items[name]))
+        assert got, name
+        assert not (set(got) & neutral), (name, got)
+        # 강조색이 먼저 온다
+        groups = [t.colors[c]["group"] for c in got]
+        assert groups == sorted(groups, key=config.POINT_COLOR_GROUPS.index)
+    # 포인트 칸이 아닌 아이템은 후보가 없다
+    assert color.point_colors(t, outfit_mod.Piece(slot="acc", item=t.items["장갑"])) == ()
+    assert color.point_colors(
+        t, outfit_mod.Piece(slot="shoes", item=t.items["러닝화"])) == ()
+    # 보조 색을 끄면 목도리 포인트가 주력 색(브라운 · 네이비)으로 좁아진다
+    try:
+        config.POINT_ALLOW_SUB_COLORS = False
+        narrow = color.point_colors(t, outfit_mod.Piece(slot="acc", item=t.items["목도리"]))
+    finally:
+        config.POINT_ALLOW_SUB_COLORS = True
+    assert "버건디" not in narrow and set(narrow) <= set(t.items["목도리"].main_colors)
+
+
+def test_point_variant_keeps_one_point_and_skips_direction(t, palettes):
+    """T-38 ~ T-41: 포인트는 한 칸, 이미 쓴 색은 포인트가 아니다, R3 · R6은 예외.
+
+    - 포인트 색은 옷에 안 쓰인 색이어야 한다 (아우터와 같은 색이면 톤온톤이지 포인트가 아니다)
+    - 03 '조건'의 방향(R3)은 포인트 칸에 적용하지 않는다 (T-39)
+    - 포인트 색은 R6 '3색 이하'에서 뺀다 (T-41) — 안 빼면 이미 3색인 코디에 못 넣는다
+    """
+    base = build_one(t, 2, 6, sex="여성", pick=lambda o: any(
+        p.item.name in config.POINT_ITEMS for p in o.pieces))
+    colored = color.apply(t, base, skin="중간 피부", personal_color="모름",
+                          palettes=palettes, limit=1)
+    assert colored
+    variants = color.point_variants(t, colored[0], skin="중간 피부",
+                                    personal_color="모름")
+    assert variants, "포인트 변형이 하나도 안 나왔다"
+    for v in variants:
+        assert v.point_color
+        spots = [i for i, c in enumerate(v.colors) if c == v.point_color
+                 and v.pieces[i].slot in config.POINT_SLOTS]
+        assert len(spots) == 1                       # 포인트는 한 칸 (T-38)
+        worn = {c for i, c in enumerate(colored[0].colors)
+                if c and colored[0].pieces[i].slot not in color.COLOR_COUNT_EXEMPT}
+        assert v.point_color not in worn             # 이미 쓴 색은 포인트가 아니다
+        assert any("포인트 색" in r for r in v.reasons)
+    # R6 예외를 끄면 포인트가 안 만들어진다 (이미 3색이라)
+    try:
+        config.POINT_EXEMPT_FROM_COLOR_COUNT = False
+        off = color.point_variants(t, colored[0], skin="중간 피부", personal_color="모름")
+    finally:
+        config.POINT_EXEMPT_FROM_COLOR_COUNT = True
+    assert len(off) < len(variants)
+
+
+def test_point_can_be_turned_off(t, palettes):
+    """T-40: POINT_ENABLED를 끄면 포인트 변형이 안 나온다 (끄기 전 상태)."""
+    base = build_one(t, 2, 6, sex="여성", pick=lambda o: any(
+        p.item.name in config.POINT_ITEMS for p in o.pieces))
+    colored = color.apply(t, base, skin="중간 피부", personal_color="모름",
+                          palettes=palettes, limit=1)[0]
+    try:
+        config.POINT_ENABLED = False
+        assert color.point_variants(t, colored, skin="중간 피부",
+                                    personal_color="모름") == []
+    finally:
+        config.POINT_ENABLED = True
+
+
 def test_avoid_colors_dropped_on_face_slots(t, palettes):
     """P3: 얼굴 가까운 칸에 '피하기' 색은 안 쓴다."""
     o = build_one(t, 18, 21, sex="여성")

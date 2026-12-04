@@ -59,12 +59,16 @@ def recommend(request: Request, tables: Tables | None = None) -> dict:
                 tables, shape, skin=request.skin,
                 personal_color=request.personal_color, palettes=palettes,
                 limit=config.MAX_COLORINGS_PER_SHAPE):
-            fixed, warmth = warmth_mod.adjust(tables, weather, colored)
-            # T-28: 따뜻함은 정렬 기준이 아니라 거르는 조건이다
-            if not warmth_mod.wearable(warmth, weather):
-                continue
-            scored.append(rank.score(tables, fixed, warmth,
-                                     wet=request.wet, pref_styles=request.styles))
+            # 포인트 색 변형(T-38)은 기본 코디를 밀어내지 않게 따로 더한다 (T-35)
+            for variant in [colored] + color_mod.point_variants(
+                    tables, colored, skin=request.skin,
+                    personal_color=request.personal_color):
+                fixed, warmth = warmth_mod.adjust(tables, weather, variant)
+                # T-28: 따뜻함은 정렬 기준이 아니라 거르는 조건이다
+                if not warmth_mod.wearable(warmth, weather):
+                    continue
+                scored.append(rank.score(tables, fixed, warmth,
+                                         wet=request.wet, pref_styles=request.styles))
 
     chosen = rank.pick(scored, weather)
     return {

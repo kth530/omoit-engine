@@ -54,6 +54,8 @@ class Outfit:
     # T-33: 따뜻함이 아니라 멋으로 입는 두 겹인가 (1순위에 올리지 않는다).
     # 7단계가 보는 값이라 이유 문구가 아니라 값으로 들고 다닌다.
     style_layered: bool = False
+    # T-38: 소품 한 칸에 넣은 포인트 색 (없으면 None). 5단계가 넣고 7단계가 본다.
+    point_color: str | None = None
 
     def by_slot(self, slot: str) -> list[Piece]:
         return [p for p in self.pieces if p.slot == slot]

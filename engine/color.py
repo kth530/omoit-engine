@@ -214,18 +214,25 @@ def _sky_only_inner(tables: Tables, slot: str, color: str) -> bool:
 
 
 def check_outfit_colors(tables: Tables, outfit: Outfit,
-                        colors: tuple[str | None, ...]) -> tuple[list[str], int] | None:
+                        colors: tuple[str | None, ...], *,
+                        point_index: int | None = None) -> tuple[list[str], int] | None:
     """R1 ~ R8을 확인한다. 통과하면 (이유 목록, '도전' 쌍 수), 걸리면 None.
 
     colors는 outfit.pieces와 같은 순서다 (T-22).
     '도전' 수는 **서로 다른 색 쌍**으로 센다 (T-32). 03 색조합표가 판정하는 건
     색 쌍이지 아이템 쌍이 아니다 — 아이템 쌍마다 세면 겹쳐 입을수록 같은 색 조합이
     중복으로 벌점을 받아 두 겹 · 덧입기 코디가 체계적으로 불리해진다.
+
+    `point_index`는 포인트 색을 넣은 조각 자리다. 그 자리와 묶이는 쌍에는 R3(방향)을
+    적용하지 않는다 (T-39) — 03 '조건'의 방향은 상의 · 하의 · 아우터를 보고 쓴 것이라
+    소품에 그대로 걸면 늘 막힌다.
     """
     reasons: list[str] = []
     challenge_pairs: set[frozenset] = set()
     worn = [(p.slot, colors[i], p.item.name) for i, p in enumerate(outfit.pieces)
             if i < len(colors) and colors[i] is not None]
+    point_color = (colors[point_index] if point_index is not None
+                   and point_index < len(colors) else None)
 
     # R5
     for slot, chosen, _name in worn:
@@ -248,7 +255,10 @@ def check_outfit_colors(tables: Tables, outfit: Outfit,
             grade = effective_grade(tables, color_a, item_a, color_b, item_b)
             if grade is None or grade not in USABLE_GRADES:
                 return None
-            if not direction_ok(tables, color_a, slot_a, color_b, slot_b):
+            skip_direction = (config.POINT_SKIP_DIRECTION and point_color is not None
+                              and point_color in (color_a, color_b))
+            if not skip_direction and not direction_ok(tables, color_a, slot_a,
+                                                       color_b, slot_b):
                 return None
             if grade == "도전":
                 challenge_pairs.add(frozenset({color_a, color_b}))
@@ -262,9 +272,12 @@ def check_outfit_colors(tables: Tables, outfit: Outfit,
     if sum(1 for _, c, _ in main if _is_point(tables, c)) > 1:
         return None
 
-    # R6: 신발 전부 + 이너 흰색을 빼고 3색 이하 (T-15)
+    # R6: 신발 전부 + 이너 흰색을 빼고 3색 이하 (T-15).
+    # 포인트 색도 뺀다 (T-41) — 안 빼면 이미 3색인 코디에 포인트를 넣을 수 없다.
     counted = {c for slot, c, _ in worn
                if slot not in COLOR_COUNT_EXEMPT and not (slot == "inner" and c == "흰색")}
+    if config.POINT_EXEMPT_FROM_COLOR_COUNT and point_color is not None:
+        counted -= {point_color}
     if len(counted) > 3:
         return None
 
@@ -333,6 +346,85 @@ def _can_add(tables: Tables, slot: str, chosen_color: str, item_name: str,
         if not direction_ok(tables, chosen_color, slot, other_color, other_slot):
             return False
     return True
+
+
+# ------------------------------------------------------------- 포인트 색 (T-38)
+
+def point_colors(tables: Tables, piece: Piece) -> tuple[str, ...]:
+    """그 조각에 포인트로 쓸 수 있는 색 (강조색 먼저, 그다음 기본색).
+
+    포인트 칸에서만 **보조 색**까지 본다 (T-38) — 01 '안내'가 "보조 색은 포인트 ·
+    레이어드용"이라고 적어 둔 대로다. 주력 색만 쓰면 포인트가 브라운 · 네이비뿐이다.
+    """
+    if piece.item.name not in config.POINT_ITEMS:
+        return ()
+    pool = list(piece.item.main_colors)
+    if config.POINT_ALLOW_SUB_COLORS:
+        pool += list(piece.item.sub_colors)
+    groups = config.POINT_COLOR_GROUPS
+    picked = [c for c in dict.fromkeys(pool)
+              if tables.colors.get(c, {}).get("group") in groups]
+    return tuple(sorted(picked, key=lambda c: groups.index(tables.colors[c]["group"])))
+
+
+def point_variants(tables: Tables, outfit: Outfit, *, skin: str, personal_color: str,
+                   limit: int | None = None) -> list[Outfit]:
+    """색을 다 입힌 코디에 **포인트 색 한 칸**을 넣은 변형들 (T-38 ~ T-40).
+
+    기본 코디는 그대로 두고 변형을 따로 만든다 — 기존 후보를 밀어내지 않게
+    (T-35에서 배운 것). 7단계가 `point_color`를 보고 1순위에 올릴지 정한다.
+
+    고르는 순서: 강조색(버건디 · 하늘) 먼저, 그다음 얼굴에 가까운 칸부터
+    (`POINT_ITEMS` 순서 = 목도리 · 비니 · 볼캡).
+    """
+    if not config.POINT_ENABLED or outfit.point_color:
+        return []
+    limit = config.MAX_POINT_VARIANTS_PER_OUTFIT if limit is None else limit
+    strong = pc_strong_slots(outfit)
+
+    # 이미 옷에 쓰인 색은 포인트가 아니다 (아우터가 브라운인데 목도리도 브라운이면
+    # 톤온톤이지 포인트가 아니다). 신발 · 레그웨어 색은 R8 · T-16으로 따로 보니 뺀다.
+    worn = {c for i, c in enumerate(outfit.colors)
+            if c is not None and i < len(outfit.pieces)
+            and outfit.pieces[i].slot not in COLOR_COUNT_EXEMPT}
+
+    tries: list[tuple[int, int, int, str]] = []
+    for index, piece in enumerate(outfit.pieces):
+        if piece.slot not in config.POINT_SLOTS:
+            continue
+        for color in point_colors(tables, piece):
+            if color == outfit.color_at(index) or color in worn:
+                continue
+            # 목도리는 퍼스널컬러 칸이다 (T-06) — '피하기' 색만 뺀다 (T-39)
+            if (config.POINT_PC_DROP_AVOID_ONLY and piece.slot in strong
+                    and pc_grade(tables, color, skin=skin,
+                                 personal_color=personal_color) == PC_AVOID):
+                continue
+            group = config.POINT_COLOR_GROUPS.index(tables.colors[color]["group"])
+            tries.append((group, config.POINT_ITEMS.index(piece.item.name), index, color))
+    tries.sort()
+
+    out: list[Outfit] = []
+    for _group, _slot_rank, index, color in tries:
+        piece = outfit.pieces[index]
+        colors = tuple(color if i == index else c for i, c in enumerate(outfit.colors))
+        checked = check_outfit_colors(tables, outfit, colors, point_index=index)
+        if checked is None:
+            continue
+        reasons, challenges = checked
+        kept = [r for r in reasons if color in r]        # 포인트 색이 든 색 짝만
+        out.append(replace(
+            outfit,
+            colors=colors,
+            challenge_count=challenges,
+            pc_recommend_count=count_pc_hits(tables, outfit, colors, strong,
+                                             skin=skin, personal_color=personal_color),
+            point_color=color,
+            reasons=outfit.reasons + tuple(dict.fromkeys(kept)) + (
+                f"{piece.item.display_name}에 포인트 색 {color} (소품 한 칸만 · T-38)",)))
+        if len(out) >= limit:
+            break
+    return out
 
 
 def count_pc_hits(tables: Tables, outfit: Outfit, colors, strong: set[str], *,
