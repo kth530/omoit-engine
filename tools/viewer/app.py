@@ -179,9 +179,9 @@ def main() -> None:
         st.divider()
         st.markdown("##### 포인트 색 (T-38 ~ T-41)")
         point_where = st.radio(
-            "소품 한 칸에 색 주기", ("2 · 3순위만", "항상", "끔"), index=0,
-            help="기본은 2 · 3순위만 — 1순위는 무채색으로 무난하게 둔다 (T-40). "
-                 "'끔'은 포인트 없이 지금까지의 결과를 본다.",
+            "소품 한 칸에 색 주기", ("항상", "2 · 3순위만", "끔"), index=0,
+            help="기본은 항상 — 1순위에도 포인트를 넣는다 (T-40, 회의 합의). "
+                 "'2 · 3순위만'은 1순위를 무채색으로 두고, '끔'은 포인트 없이 본다.",
             horizontal=True, key="point_where")
         config.POINT_ENABLED = point_where != "끔"
         point_mode = {"2 · 3순위만": "tail", "항상": "always", "끔": "tail"}[point_where]

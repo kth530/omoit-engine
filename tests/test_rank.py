@@ -306,7 +306,12 @@ def test_style_layer_never_first(t):
 
 
 def test_point_never_first_in_tail_mode(t):
-    """T-40: 포인트 색이 든 코디는 1순위에 올리지 않는다 (POINT_WHERE = 'tail')."""
+    """T-40: POINT_WHERE에 따라 1순위에 포인트를 올릴지 달라진다.
+
+    기본값은 'always'(회의 합의) — 1순위에도 올린다. 'tail'로 두면 1순위는
+    무채색으로 두고 2 · 3순위에만 올린다.
+    """
+    assert config.POINT_WHERE == "always"          # 기본값
     point = scored(t, fake(t, "C009", shoes="가죽 스니커즈"))
     point = rank.score(t, outfit_mod.Outfit(
         pair_id="C009", pieces=point.outfit.pieces, pair_grade="기본",
@@ -316,17 +321,17 @@ def test_point_never_first_in_tail_mode(t):
                            pieces=[("top", "맨투맨"), ("bottom", "슬랙스")]))
     assert point.sort_key < plain.sort_key, "포인트가 정렬에서는 앞이다 (T-40)"
 
-    got = rank.pick([point, plain], count=2)
+    # 기본값('always')에서는 1순위에 올라온다
+    assert rank.pick([point, plain], count=1)[0] is point
+
+    # 'tail'로 두면 1순위에서 빠지고 2순위로 간다
+    try:
+        config.POINT_WHERE = "tail"
+        got = rank.pick([point, plain], count=2)
+    finally:
+        config.POINT_WHERE = "always"
     assert got[0] is plain, "1순위가 포인트 코디가 됐다"
     assert got[1] is point, "2순위에는 포인트가 올라와야 한다"
-
-    # 'always'면 1순위에도 올라온다
-    try:
-        config.POINT_WHERE = "always"
-        first = rank.pick([point, plain], count=1)
-    finally:
-        config.POINT_WHERE = "tail"
-    assert first[0] is point
 
 
 def test_point_prefers_accent_color(t):

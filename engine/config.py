@@ -251,9 +251,9 @@ POINT_PC_DROP_AVOID_ONLY = True
 # 신발 색 전부와 흰 이너를 색 수에서 뺐다. 끄면 포인트는 사실상 안 나온다.
 POINT_EXEMPT_FROM_COLOR_COUNT = True
 
-# T-40: 포인트를 어디에 넣나. "tail" = 2 · 3순위만 (1순위는 무채색 그대로) ·
-# "always" = 1순위에도. 뷰어에서 바꿔 볼 수 있다.
-POINT_WHERE = "tail"
+# T-40: 포인트를 어디에 넣나. "always" = 1순위에도 (회의에서 합의한 기본값) ·
+# "tail" = 2 · 3순위만 (1순위는 무채색 그대로). 뷰어에서 바꿔 볼 수 있다.
+POINT_WHERE = "always"
 # 색을 입힌 코디 하나에 만들어 볼 포인트 변형 수. 2로 두면 강조색 변형만 만들어지고
 # 그게 색 짝에서 많이 걸려 포인트가 11/90으로 준다 — 4면 기본색 변형까지 만들어 37/90.
 MAX_POINT_VARIANTS_PER_OUTFIT = 4
