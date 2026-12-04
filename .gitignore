@@ -5,3 +5,6 @@ __pycache__/
 .DS_Store
 ~$*.xlsx
 .env*
+
+# 뷰어에서 찍는 검수 메모 (사람마다 다르고 커밋하지 않는다)
+review/notes.csv
