@@ -11,7 +11,8 @@ def t():
 
 
 def fake(t, pair_id, *, grade="기본", caution=0, reasons=(), colors=None,
-         pieces=None, tiers=None, shoes=None, challenges=0, pc_recommend=0):
+         pieces=None, tiers=None, shoes=None, challenges=0, pc_recommend=0,
+         style_layered=False):
     """손으로 만든 코디. colors는 pieces와 같은 순서다 (T-22)."""
     pieces = list(pieces or [("top", "맨투맨"), ("bottom", "데님 팬츠")])
     if shoes:
@@ -32,6 +33,7 @@ def fake(t, pair_id, *, grade="기본", caution=0, reasons=(), colors=None,
         colors=tuple(colors),
         challenge_count=challenges,
         pc_recommend_count=pc_recommend,
+        style_layered=style_layered,
     )
 
 
@@ -275,10 +277,48 @@ def test_outer_key_falls_back_to_top(t):
     assert coat.outer_key == ("outer", "숏패딩")
 
 
-def test_relax_order_starts_with_outer(t):
-    """못 채우면 아우터 제약부터 푼다 (한파엔 쓸 수 있는 아우터가 두셋뿐)."""
-    assert rank.RELAX_ORDER[0] == "outer"
+def test_relax_order_starts_with_style_layer_then_outer(t):
+    """멋 레이어드 금지(T-33)를 먼저 풀고, 그다음 아우터 제약을 푼다.
+
+    1순위 자리는 다른 제약이 아직 아무것도 안 걸려 있어 T-33만이 막을 수 있다.
+    아우터가 그다음인 이유: 한파엔 쓸 수 있는 아우터가 두셋뿐인 날이 있다.
+    """
+    assert rank.RELAX_ORDER[0] == "style_layer"
+    assert rank.RELAX_ORDER[1] == "outer"
     assert "practical" not in rank.RELAX_ORDER
+
+
+def test_style_layer_never_first(t):
+    """T-33: 멋 레이어드는 1순위에 올리지 않는다 (2 · 3순위에는 올라온다).
+
+    속 아우터(후드 집업 · 카디건)가 기본템이라 그냥 두면 정렬 7기준 '기본템 수'에서
+    한 겹을 이겨 1순위를 10/30이나 차지했다.
+    """
+    layered = scored(t, fake(t, "C009", style_layered=True, shoes="가죽 스니커즈"))
+    plain = scored(t, fake(t, "C033", shoes="러닝화",
+                           pieces=[("top", "맨투맨"), ("bottom", "슬랙스")]))
+    assert layered.sort_key < plain.sort_key, "멋 레이어드가 정렬에서는 더 앞이다"
+
+    got = rank.pick([layered, plain], count=2)
+    assert len(got) == 2
+    assert got[0] is plain, "1순위가 멋 레이어드가 됐다"
+    assert got[1] is layered, "2순위에는 멋 레이어드가 올라와야 한다"
+
+
+def test_style_layer_allowed_first_when_nothing_else(t):
+    """멋 레이어드밖에 없으면 1순위도 채운다 — 빈칸으로 내보내지 않는다."""
+    layered = scored(t, fake(t, "C009", style_layered=True))
+    got = rank.pick([layered], count=1)
+    assert [s.outfit.pair_id for s in got] == ["C009"]
+
+
+def test_warmth_driven_two_layer_can_be_first(t):
+    """따뜻함 때문에 필요한 두 겹(T-31)은 1순위에 올 수 있다 (T-33과 다른 점)."""
+    warm_two = scored(t, fake(t, "C009", style_layered=False, shoes="가죽 스니커즈"))
+    plain = scored(t, fake(t, "C033", shoes="러닝화",
+                           pieces=[("top", "맨투맨"), ("bottom", "슬랙스")]))
+    got = rank.pick([warm_two, plain], count=1)
+    assert got[0] is warm_two
 
 
 def test_warmth_breaks_ties_only(t):

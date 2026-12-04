@@ -82,6 +82,38 @@ def test_pc_strong_slots_include_outer_only_with_outer(t):
         assert "acc" in color.pc_strong_slots(with_outer)
 
 
+def test_pc_recommend_counted_per_slot(t):
+    """T-34: 퍼스널컬러 '추천' 수는 칸 단위로 센다 (조각마다 세지 않는다).
+
+    아우터 두 겹은 '아우터 칸' 하나, 덧입기는 '상의 칸' 하나다. 조각마다 세면
+    겹쳐 입은 코디가 정렬에서 체계적으로 유리해진다 — T-32와 같은 모양의 문제.
+    """
+    season = "겨울쿨"
+    good = next(c for c, row in t.pc_season.items()
+                if row.get(season) == color.PC_RECOMMEND)
+    pieces = (
+        outfit_mod.Piece(slot="top", item=t.items["맨투맨"]),
+        outfit_mod.Piece(slot="bottom", item=t.items["슬랙스"]),
+        outfit_mod.Piece(slot="outer", item=t.items["숏패딩"]),
+        outfit_mod.Piece(slot="outer", item=t.items["후드 집업"], role="outer2"),
+    )
+    o = outfit_mod.Outfit(pair_id="C009", pieces=pieces, pair_grade="기본")
+    colors = (good, good, good, good)
+    strong = color.pc_strong_slots(o)
+    assert strong == {"top", "dress", "outer"}
+
+    hits = color.count_pc_hits(t, o, colors, strong, skin="중간 피부",
+                               personal_color=season)
+    assert hits == 2, "상의 칸 + 아우터 칸 = 2 (두 겹이어도 아우터는 한 칸)"
+
+    try:
+        config.PC_COUNT_PER_SLOT = False
+        assert color.count_pc_hits(t, o, colors, strong, skin="중간 피부",
+                                   personal_color=season) == 3
+    finally:
+        config.PC_COUNT_PER_SLOT = True
+
+
 def test_avoid_colors_dropped_on_face_slots(t, palettes):
     """P3: 얼굴 가까운 칸에 '피하기' 색은 안 쓴다."""
     o = build_one(t, 18, 21, sex="여성")

@@ -344,6 +344,28 @@ def _can_add(tables: Tables, slot: str, chosen_color: str, item_name: str,
     return True
 
 
+def count_pc_hits(tables: Tables, outfit: Outfit, colors, strong: set[str], *,
+                  skin: str, personal_color: str) -> int:
+    """퍼스널컬러 '추천' 색이 몇 군데인가 (P3 · P6 — 정렬 6기준).
+
+    T-34: **칸 단위**로 센다. 조각마다 세면 아우터 두 겹이 같은 '아우터 칸'을 2번,
+    덧입기가 '상의 칸'을 2번 세서 겹쳐 입은 코디가 정렬에서 유리해진다 — T-32가
+    색 '도전' 수에서 고친 것과 같은 모양의 문제다. 04 표가 판정하는 것은 색이고,
+    P3 · P4가 정하는 것은 '얼굴에 가까운 칸'이다.
+    """
+    hits = set()
+    for index, piece in enumerate(outfit.pieces):
+        color = colors[index] if index < len(colors) else None
+        if piece.slot not in strong or color is None:
+            continue
+        if pc_grade(tables, color, skin=skin,
+                    personal_color=personal_color) != PC_RECOMMEND:
+            continue
+        # 칸 하나를 한 번만. 끄면(T-34 이전) 조각마다 센다.
+        hits.add(piece.slot if config.PC_COUNT_PER_SLOT else index)
+    return len(hits)
+
+
 def apply(tables: Tables, outfit: Outfit, *, skin: str, personal_color: str,
           palettes=None, limit: int = 4) -> list[Outfit]:
     """한 벌 하나에 색을 입힌 결과들 (앞쪽이 더 나은 색). 못 입히면 빈 목록.
@@ -394,11 +416,8 @@ def apply(tables: Tables, outfit: Outfit, *, skin: str, personal_color: str,
                 return
             reasons, challenges = checked
             seen_signatures.add(sig)
-            pc_hits = sum(
-                1 for i, piece in enumerate(outfit.pieces)
-                if piece.slot in strong and colors[i] is not None
-                and pc_grade(tables, colors[i], skin=skin,
-                             personal_color=personal_color) == PC_RECOMMEND)
+            pc_hits = count_pc_hits(tables, outfit, colors, strong,
+                                    skin=skin, personal_color=personal_color)
             results.append(replace(
                 outfit,
                 colors=colors,

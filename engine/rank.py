@@ -11,7 +11,8 @@ docs/DECISIONS.md의 T-01을 같이 고친다. 따뜻함은 먼저 거르는 조
 - T-04 같은 상하의 조합 ID는 한 번만
 - T-17 색 묶음(아우터 · 상의 · 하의)이 서로 같으면 안 됨
 - T-19 신발은 가능하면 서로 다르게 (못 채우면 겹쳐도 됨)
-- T-21 롱패딩은 최대 1개 · 1순위 불가 (한파에 다른 아우터로 '적당'이 안 되면 풀린다)
+- T-26 아우터는 서로 다르게 (아우터가 없는 구간은 상의 기준)
+- T-33 '멋 레이어드'(따뜻함이 아니라 멋으로 입는 두 겹)는 1순위에 올리지 않음
 세 벌을 못 채우면 제약을 풀어서라도 채운다 — 빈칸으로 내보내지 않는다.
 """
 
@@ -47,6 +48,11 @@ class Scored:
             return ("outer", *sorted(outer))
         top = [p.item.name for p in self.outfit.pieces if p.slot in ("top", "dress")]
         return ("top", top[0]) if top else ("none",)
+
+    @property
+    def style_layered(self) -> bool:
+        """T-33: 멋으로 입는 두 겹인가 (3단계가 값으로 표시해 둔다)."""
+        return self.outfit.style_layered
 
     @property
     def shoe(self) -> str | None:
@@ -121,8 +127,11 @@ def score(tables: Tables, outfit: Outfit, warmth: Warmth, *,
 
 # 세 벌을 못 채울 때 푸는 순서. 앞쪽을 먼저 풀고, 그래도 못 채우면 다음을 푼다.
 # 형태 중복(같은 아이템 묶음)은 어느 단계에서도 풀지 않는다 — 같은 코디를 두 번 보여줄 일은 없다.
-# 아우터를 가장 먼저 푸는 이유: 한파처럼 쓸 수 있는 아우터가 두세 개뿐인 날이 있다.
-RELAX_ORDER = ("outer", "shoes", "color_signature", "pair")
+# 멋 레이어드 금지(T-33)를 가장 먼저 푸는 이유: 1순위 자리에서는 다른 제약이 아직
+# 아무것도 안 걸려 있어(쓴 것이 없다) 이것만이 그 자리를 막을 수 있다. 1순위를 채운
+# 뒤에는 푸나 마나 결과가 같다 — 2 · 3순위에는 애초에 안 걸리는 제약이다.
+# 아우터를 그다음에 푸는 이유: 한파처럼 쓸 수 있는 아우터가 두세 개뿐인 날이 있다.
+RELAX_ORDER = ("style_layer", "outer", "shoes", "color_signature", "pair")
 
 
 def pick(scored: list[Scored], weather: Weather | None = None, *,
@@ -143,9 +152,12 @@ def pick(scored: list[Scored], weather: Weather | None = None, *,
     used_outers: set[tuple] = set()
     relaxed: list[str] = []
 
-    def admissible(s: Scored, *, slot: int) -> bool:  # noqa: ARG001
+    def admissible(s: Scored, *, slot: int) -> bool:
         if s.outfit.item_names in used_shapes:
             return False
+        if slot == 0 and "style_layer" not in relaxed and config.STYLE_LAYER_NOT_FIRST:
+            if s.style_layered:
+                return False                                # T-33
         if "pair" not in relaxed and config.UNIQUE_PAIR_PER_RESULT:
             if s.outfit.pair_id in used_pairs:
                 return False                                # T-04

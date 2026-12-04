@@ -50,6 +50,9 @@ class Outfit:
     # 5단계가 세어 둔 값. 이유 문구를 다시 읽어 세면 T-24처럼 문구가 바뀔 때 틀린다.
     challenge_count: int = 0
     pc_recommend_count: int = 0
+    # T-33: 따뜻함이 아니라 멋으로 입는 두 겹인가 (1순위에 올리지 않는다).
+    # 7단계가 보는 값이라 이유 문구가 아니라 값으로 들고 다닌다.
+    style_layered: bool = False
 
     def by_slot(self, slot: str) -> list[Piece]:
         return [p for p in self.pieces if p.slot == slot]
@@ -218,14 +221,23 @@ def _shortfall(clo: float, weather: Weather) -> float:
     return max(0.0, round(weather.target_clo_min - clo, 4))
 
 
+def _in_target(clo: float, weather: Weather) -> bool:
+    """목표 따뜻함 범위 안인가 ('적당' — T-33이 멋 레이어드를 만들 기준)."""
+    return weather.target_clo_min <= clo <= weather.target_clo_max
+
+
 def add_outers(tables: Tables, weather: Weather, outfit: Outfit,
                cands: dict[str, list[Candidate]], *, sex: str) -> list[Outfit]:
     """따뜻함이 모자라면 아우터를 붙인다. 모자라지 않으면 아우터 없는 벌도 남긴다.
 
-    두 겹은 **같은 상하의에 한 겹 아우터로는 '입고 나갈 수 있음'이 안 될 때만** 만든다
-    (T-31 — 부족분이 0.2 초과). 그전에는 아우터마다 따로 따져서 다른 아우터 한 겹으로
-    충분한데도 두 겹이 생겼고(10~13℃ 블루종 + 경량 패딩), 목표 최저만 보던 동안에는
-    0.0085 모자란 것까지 두 겹을 만들어 상한을 넘겼다(-11~-1℃).
+    두 겹은 두 가지 이유로 만든다.
+
+    ① **따뜻함** — 같은 상하의에 한 겹 아우터로는 '입고 나갈 수 있음'이 안 될 때
+       (T-31 — 부족분이 0.2 초과). 그전에는 아우터마다 따로 따져서 다른 아우터 한 겹으로
+       충분한데도 두 겹이 생겼고(10~13℃ 블루종 + 경량 패딩), 목표 최저만 보던 동안에는
+       0.0085 모자란 것까지 두 겹을 만들어 상한을 넘겼다(-11~-1℃).
+    ② **멋** — 두 겹 합계가 목표 범위 안('적당')일 때 (T-33). ①만 쓰면 두 겹이 한파에서만
+       나온다. ②로 만든 벌은 `style_layered`로 표시해 7단계가 1순위에 올리지 않는다.
     """
     results: list[Outfit] = []
     needs_outer = (weather.outer_required
@@ -262,17 +274,29 @@ def add_outers(tables: Tables, weather: Weather, outfit: Outfit,
         results.append(with_outer)
         singles.append((with_outer, cand.item))
 
-    # 두 겹은 **같은 상하의에 한 겹 아우터로는 '입고 나갈 수 있음'이 안 될 때만** 만든다
+    # ① 따뜻함 때문에 필요한 두 겹 — **한 겹 아우터로는 '입고 나갈 수 있음'이 안 될 때만**
     # (01 '안내' "기본은 아우터 한 겹, 한 겹으로 따뜻함이 모자랄 때만 두 겹").
     # 기준선은 T-28과 같다 — 부족분이 WARMTH_ALLOWED_GAP을 넘을 때만.
-    # 한 겹으로 '조금 추움'까지 되면 두 겹을 만들지 않는다 (T-31).
-    if singles and _shortfall(max(one.outdoor_clo() for one, _i in singles),
-                              weather) > config.WARMTH_ALLOWED_GAP:
-        for one, item in singles:
-            if _shortfall(one.outdoor_clo(), weather) > 0:
-                results.extend(_add_second_layer(
-                    tables, one, cands, item, sex=sex, wet=weather.wet,
-                    outer_tier=max(p.tier for p in one.by_slot("outer"))))
+    # 한 겹으로 '조금 추움'까지 되면 이 이유로는 두 겹을 만들지 않는다 (T-31).
+    needs_warmth = bool(singles) and _shortfall(
+        max(one.outdoor_clo() for one, _i in singles),
+        weather) > config.WARMTH_ALLOWED_GAP
+
+    for one, item in singles:
+        warmth_driven = needs_warmth and _shortfall(one.outdoor_clo(), weather) > 0
+        if not warmth_driven and not config.STYLE_LAYER_IN_TARGET:
+            continue
+        for two in _add_second_layer(
+                tables, one, cands, item, sex=sex, wet=weather.wet,
+                outer_tier=max(p.tier for p in one.by_slot("outer"))):
+            if warmth_driven:
+                results.append(two)
+            elif _in_target(two.outdoor_clo(), weather):
+                # ② T-33 멋 레이어드 — 1순위에는 올리지 않는다 (7단계)
+                results.append(replace(
+                    two, style_layered=True,
+                    reasons=two.reasons + ("두 겹 합계가 목표 따뜻함 안 → "
+                                           "멋으로 입는 두 겹 (T-33)",)))
 
     if not results:
         results.append(outfit)
@@ -488,7 +512,18 @@ def _outer_key(outfit: Outfit) -> tuple:
     return tuple(p.item.name for p in outfit.pieces if p.slot == "outer")
 
 
-def _round_robin_by_outer(outfits: list[Outfit], limit: int) -> list[Outfit]:
+def _outside_key(outfit: Outfit) -> tuple:
+    """겉 아우터만. 멋 레이어드 가지를 겉 아우터별로 나눌 때 쓴다 (T-33).
+
+    (겉, 속) 쌍으로 나누면 숏패딩 변형끼리 칸을 나눠 가져서 겉 아우터 종류가
+    늘지 않는다 — 겨울 울 코트 두 겹이 숏패딩 변형들에 밀린다.
+    """
+    return tuple(p.item.name for p in outfit.pieces
+                 if p.slot == "outer" and p.role != "outer2")
+
+
+def _round_robin_by_outer(outfits: list[Outfit], limit: int, *,
+                          key=_outer_key) -> list[Outfit]:
     """조합 안에서 아우터별로 한 개씩 돌아가며 뽑는다 (T-26).
 
     그냥 자르면 신발 가지가 자리를 다 먹어 조합마다 아우터가 한두 가지만 남는다
@@ -496,7 +531,7 @@ def _round_robin_by_outer(outfits: list[Outfit], limit: int) -> list[Outfit]:
     """
     buckets: dict[tuple, list[Outfit]] = {}
     for outfit in _prefer(outfits, len(outfits)):
-        buckets.setdefault(_outer_key(outfit), []).append(outfit)
+        buckets.setdefault(key(outfit), []).append(outfit)
 
     out: list[Outfit] = []
     depth = 0
@@ -543,23 +578,42 @@ def build(tables: Tables, weather: Weather, cands: dict[str, list[Candidate]], *
 
     상하의 조합마다 형태를 같은 수만큼 만든다 — 한 조합이 가지를 다 써 버리면
     뒤쪽 조합이 추천에 아예 못 올라온다.
+
+    **멋 레이어드(T-33)는 가지 예산을 따로 쓴다** (T-35). 한 겹과 같은 칸을 나눠 쓰면
+    두 겹 후보가 `prefer_outers`(3) · `_round_robin_by_outer`(8) · `MAX_OUTFITS_PER_RUN`
+    에서 자리를 다퉈, 살아남는 한 겹 · 덧입기 형태가 달라지고 1순위까지 바뀐다
+    (상황 30개에서 1순위 4줄). 예산을 떼면 한 겹 쪽 형태 목록은 T-33을 끈 것과 같다.
     """
-    out: list[Outfit] = []
+    plain: list[Outfit] = []
+    styled: list[Outfit] = []
     for pair in build_pairs(tables, weather, cands, sex=sex):
         overlays = _prefer(add_overlays(tables, pair, cands, sex=sex),
                            config.MAX_OVERLAYS_PER_PAIR)
         shapes: list[Outfit] = []
+        styled_shapes: list[Outfit] = []
         for with_overlay in overlays:
-            outers = prefer_outers(
-                add_outers(tables, weather, with_overlay, cands, sex=sex),
-                config.MAX_OUTERS_PER_PAIR)
-            for with_outer in outers:
-                for with_shoes in _prefer(
-                        add_shoes(tables, with_outer, cands, sex=sex),
-                        config.MAX_SHOES_PER_PAIR):
-                    shapes.append(
-                        add_accessories(tables, weather, with_shoes, cands, sex=sex))
-        out.extend(_round_robin_by_outer(shapes, config.MAX_SHAPES_PER_PAIR))
-        if len(out) >= config.MAX_OUTFITS_PER_RUN:
+            got = add_outers(tables, weather, with_overlay, cands, sex=sex)
+            # 한 겹 · 따뜻함 때문에 필요한 두 겹: 지금 그대로 (상한 · 순서 안 바꿈)
+            lanes = [(prefer_outers([o for o in got if not o.style_layered],
+                                    config.MAX_OUTERS_PER_PAIR), shapes)]
+            # 멋 레이어드: 따로 뗀 예산 안에서 겉 아우터별로 돌아가며 (T-35)
+            lanes.append((_round_robin_by_outer(
+                [o for o in got if o.style_layered],
+                config.MAX_STYLE_LAYER_OUTERS_PER_PAIR,
+                key=_outside_key), styled_shapes))
+            for outers, into in lanes:
+                for with_outer in outers:
+                    for with_shoes in _prefer(
+                            add_shoes(tables, with_outer, cands, sex=sex),
+                            config.MAX_SHOES_PER_PAIR):
+                        into.append(
+                            add_accessories(tables, weather, with_shoes, cands, sex=sex))
+        plain.extend(_round_robin_by_outer(shapes, config.MAX_SHAPES_PER_PAIR))
+        styled.extend(_round_robin_by_outer(
+            styled_shapes, config.MAX_STYLE_LAYER_SHAPES_PER_PAIR,
+            key=_outside_key))
+        # 전체 상한도 한 겹 쪽으로만 센다 — 멋 레이어드가 뒤쪽 조합을 밀어내지 않는다
+        if len(plain) >= config.MAX_OUTFITS_PER_RUN:
             break
-    return out[:config.MAX_OUTFITS_PER_RUN]
+    return (plain[:config.MAX_OUTFITS_PER_RUN]
+            + styled[:config.MAX_STYLE_LAYER_OUTFITS_PER_RUN])
