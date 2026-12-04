@@ -1,0 +1,52 @@
+name: 의논
+description: 둘이 정해야 하는 것 (엔진 · 표 · 범위)
+title: "[의논] "
+labels: ["의논"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        정하면 `docs/DECISIONS.md`로 옮기고, 엑셀 밖 결정이면 **D-xx**(확정) · **T-xx**(v0 잠정)로 번호를 답니다.
+        아직 안 정한 것은 `docs/OPEN_QUESTIONS.md`의 **OQ-xx**입니다 — 그 항목은 임의로 정하지 않습니다 (AGENTS 5번).
+  - type: textarea
+    id: decide
+    attributes:
+      label: 정할 것
+      description: 한 문장으로. "무엇을 어떻게 할지"
+      placeholder: 두 겹 아우터를 90줄 중 몇 줄까지 보여줄지 (지금 10줄)
+    validations:
+      required: true
+  - type: textarea
+    id: options
+    attributes:
+      label: 선택지
+      description: 고를 수 있는 안과 각각의 결과 (수치가 있으면 함께)
+      value: |
+        - A:
+        - B:
+        - C:
+    validations:
+      required: true
+  - type: textarea
+    id: taehyun
+    attributes:
+      label: 태현 의견
+  - type: textarea
+    id: jangwon
+    attributes:
+      label: 장원 의견
+  - type: input
+    id: related
+    attributes:
+      label: 관련 결정 번호
+      description: 이어지는 결정 · 열린 질문 (D- · T- · OQ-)
+      placeholder: T-33 · T-35 · OQ-07
+  - type: dropdown
+    id: blocking
+    attributes:
+      label: 급한가
+      options:
+        - 막혀 있다 — 이걸 정해야 다음 작업이 된다
+        - 안 급하다 — 검수 끝나고 같이 정하자
+    validations:
+      required: true

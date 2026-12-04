@@ -1,0 +1,67 @@
+name: 검수 메모
+description: 뷰어 · 검수 시트에서 이상한 코디를 봤을 때
+title: "[검수] "
+labels: ["검수"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        판단 기준은 **"옷을 잘 못 입는 사람이 이대로 입고 나가도 실패 없이 무난한가?"** 입니다 (DECISIONS D-01).
+        화려함보다 실패 없음이 먼저입니다. 두 사람 판정이 다르면 한 칸 차이는 더 조심스러운 쪽, 두 칸 이상은 의논합니다 (D-04).
+
+        뷰어의 **'검수 메모 이슈 열기'** 로 들어오면 아래 세 칸이 채워진 채로 열립니다.
+  - type: input
+    id: situation
+    attributes:
+      label: 상황
+      description: 상황 번호 또는 조건 (기온 · 성별 · 피부 밝기 · 퍼스널컬러 · 비 · 눈)
+      placeholder: 상황 7 · 아침 6℃ / 낮 10℃ · 여성 · 밝은 피부 · 퍼컬 모름
+    validations:
+      required: true
+  - type: dropdown
+    id: rank
+    attributes:
+      label: 순위
+      options:
+        - 1순위
+        - 2순위
+        - 3순위
+        - 세 벌 모두
+    validations:
+      required: true
+  - type: input
+    id: outfit
+    attributes:
+      label: 코디
+      description: 조합 ID와 아이템 · 색
+      placeholder: C023 — 검정 두꺼운 니트 + 검정 슬랙스 + 검정 겨울 울 코트 + 검정 가죽 스니커즈
+  - type: textarea
+    id: problem
+    attributes:
+      label: 무엇이 어색한지
+      description: 한 줄로 충분합니다. "왜 어색한지"까지 적어 주면 반영이 빨라집니다.
+      placeholder: 세 벌이 다 검정이라 고를 재미가 없다 / 얇은 니트에 패딩은 안 어울린다
+    validations:
+      required: true
+  - type: dropdown
+    id: fix_where
+    attributes:
+      label: 고칠 곳
+      description: 섞이면 반영할 때 헷갈립니다 (검수 시트의 '고칠 곳' 칸과 같습니다)
+      options:
+        - 엔진 — 규칙을 잘못 적용했다 (아우터가 안 붙었다 · 순서가 이상하다)
+        - 표 — 표 값이 잘못됐다 (이 조합은 '빼기'여야 한다 · 이 색은 안 어울린다)
+        - 모르겠다 — 같이 봐 주세요
+    validations:
+      required: true
+  - type: textarea
+    id: shots
+    attributes:
+      label: 스크린샷
+      description: 이 칸에 이미지를 끌어다 놓거나 붙여넣기(Ctrl/Cmd+V) 하면 올라갑니다.
+  - type: input
+    id: mode
+    attributes:
+      label: 어디서 봤는지
+      description: 뷰어 모드 · 퍼컬 켬/끔, 또는 검수 시트 파일 이름
+      placeholder: 검수 시트 상황 30개 · 퍼컬 끔

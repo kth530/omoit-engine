@@ -7,12 +7,18 @@
 왼쪽에서 조건을 바꾸면 바로 recommend()를 돌리고, 오른쪽에 코디 3개를 착장 그림으로
 보여준다. 그림은 tools/viewer/look_template.html을 그대로 재사용한다 (tools/viewer/page.py).
 '이상함'과 메모는 review/notes.csv에 쌓인다.
+
+**클라우드(Streamlit Community Cloud)에서는 파일 저장이 남지 않는다** — 앱이 쉬거나
+다시 뜨면 사라진다. 그래서 클라우드에서는 메모 저장 대신 GitHub 이슈
+('검수 메모' 템플릿)로 안내한다. 판정은 `on_cloud()`가 한다.
 """
 
 from __future__ import annotations
 
 import csv
+import os
 import sys
+import urllib.parse
 from datetime import datetime
 from pathlib import Path
 
@@ -31,12 +37,44 @@ from engine.recommend import Request, recommend       # noqa: E402
 from make_review_sheet import SITUATIONS, _request, situations  # noqa: E402
 
 NOTES = ROOT / "review" / "notes.csv"
+REPO = "kth530/omoit"            # 이슈 링크를 만들 저장소
+ISSUE_TEMPLATE = "review-note.yml"   # .github/ISSUE_TEMPLATE/
 NOTE_FIELDS = ["시각", "모드", "상황 번호", "아침 최저℃", "낮 최고℃", "비 · 눈", "성별",
                "피부 밝기", "퍼스널컬러", "선호 스타일", "순위", "조합 ID",
                "아이템 · 색", "이상함", "메모"]
 
 SKINS = ("밝은 피부", "중간 피부", "어두운 피부")
 SEASONS = ("모름", "봄웜", "여름쿨", "가을웜", "겨울쿨")
+
+
+def on_cloud() -> bool:
+    """Streamlit Community Cloud에서 돌고 있나 (= 파일로 메모를 남길 수 없는 환경).
+
+    클라우드는 저장소를 /mount/src/<저장소>에 올려 두고 앱이 쉬면 파일이 사라진다.
+    환경변수 · Secrets에 OMOIT_CLOUD=1을 넣어 강제로 켤 수도 있다.
+    """
+    if os.environ.get("OMOIT_CLOUD") == "1":
+        return True
+    return str(ROOT).startswith("/mount/src")
+
+
+def issue_url(request, outfit, *, situation: int | None, note_mode: str) -> str:
+    """'검수 메모' 이슈를 칸이 채워진 상태로 여는 링크 (클라우드에서 메모 대신 쓴다)."""
+    fields = {
+        "template": ISSUE_TEMPLATE,
+        "title": f"[검수] {situation or request.temp_min}번 "
+                 f"{outfit['rank']}순위 — ",
+        "situation": (f"상황 {situation}" if situation else "직접 입력")
+                     + f" · 아침 {request.temp_min}℃ / 낮 {request.temp_max}℃"
+                     + f" · {request.sex} · {request.skin}"
+                     + f" · 퍼컬 {request.personal_color}"
+                     + (" · 비 · 눈" if request.wet else ""),
+        "rank": f"{outfit['rank']}순위",
+        "outfit": f"{outfit['pair_id']} — {adapter.summary(outfit)}",
+        "mode": note_mode,
+    }
+    return (f"https://github.com/{REPO}/issues/new?"
+            + urllib.parse.urlencode(fields))
 
 
 @st.cache_resource
@@ -172,6 +210,26 @@ def main() -> None:
         if result["messages"]:
             st.info(" / ".join(t.messages[code]["text"] for code in result["messages"]
                                if code in t.messages))
+
+        if on_cloud():
+            # 클라우드에서는 파일이 남지 않는다 → 이슈로 남기게 안내한다
+            st.info("여기(클라우드)에서는 메모가 저장되지 않아요. 이상한 코디는 아래 "
+                    "**'검수 메모' 이슈 열기**로 남겨 주세요 — 칸이 채워진 채로 열립니다.")
+            note_mode = mode + (("" if mode != "검수 시트 상황 30개"
+                                 else (" · 퍼컬 켬" if pc_tag == "pc" else " · 퍼컬 끔")))
+            for outfit in result["outfits"]:
+                st.markdown(f"**{outfit['rank']}순위 · {outfit['pair_id']}**")
+                st.code(adapter.summary(outfit), language=None)
+                st.link_button(
+                    "검수 메모 이슈 열기",
+                    issue_url(request, outfit,
+                              situation=picked if mode == "검수 시트 상황 30개" else None,
+                              note_mode=note_mode),
+                    use_container_width=True)
+                st.divider()
+            st.caption("로컬에서 돌리면 메모가 review/notes.csv에 쌓인다 "
+                       "(README '같이 작업하기').")
+            return
 
         with st.form(f"notes-{mode}{pc_tag}-{picked}", clear_on_submit=True):
             rows = []

@@ -1,0 +1,10 @@
+# Streamlit Community Cloud가 쓰는 의존성 파일.
+#
+# 클라우드는 **진입 파일이 있는 폴더 → 저장소 뿌리** 순서로 의존성 파일을 찾고,
+# 처음 찾은 하나만 쓴다 (여러 개를 합치지 않는다). 진입 파일이
+# tools/viewer/app.py라서 이 파일이 쓰이고, 뿌리의 requirements.txt(pytest 포함)는
+# 쓰이지 않는다 — 클라우드에 테스트 도구를 올리지 않으려고 이렇게 나눴다.
+#
+# 로컬에서는 이 파일을 쓸 필요가 없다: pip install -r requirements-dev.txt
+streamlit==1.41.1   # 뷰어
+openpyxl==3.1.5     # app.py가 scripts/make_review_sheet.py를 import한다
