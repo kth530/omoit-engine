@@ -12,7 +12,8 @@ from engine.recommend import Request, recommend
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 
-from make_review_sheet import OUT, SITUATIONS, _request  # noqa: E402
+from make_review_sheet import (OUT, OUT_NO_PC, SITUATIONS,  # noqa: E402
+                              _request, situations)
 
 
 @pytest.fixture(scope="module")
@@ -89,6 +90,38 @@ def test_sheet_is_reproducible(tmp_path):
     # 커밋된 시트도 같은 값이어야 한다 (엔진을 고치면 다시 뽑아 커밋한다)
     assert OUT.exists()
     assert _snapshot(load_workbook(OUT)) == first
+
+
+def test_no_pc_sheet(tmp_path):
+    """--no-pc 시트: 상황 30개의 퍼컬이 모두 '모름'이고, 커밋된 것과 값이 같다.
+
+    검수를 '퍼컬 없이 기본 코디 먼저, 그다음 퍼컬 켜고 바뀐 곳만'으로 나눠 보기 위한
+    시트다. 퍼컬이 있는 시트(review/engine_v0_review.xlsx)는 그대로 둔다.
+    """
+    from openpyxl import load_workbook
+
+    assert [s[4] for s in situations(no_pc=True)] == ["모름"] * len(SITUATIONS)
+    # 퍼컬 말고는 그대로다
+    for before, after in zip(SITUATIONS, situations(no_pc=True)):
+        assert before[:4] == after[:4] and before[5:] == after[5:]
+
+    out = tmp_path / "no_pc.xlsx"
+    done = subprocess.run(
+        [sys.executable, "scripts/make_review_sheet.py", str(out), "--no-pc"],
+        cwd=ROOT, check=True, capture_output=True, text=True)
+    assert "상황 30개 · 코디 90개" in done.stdout
+    fresh = load_workbook(out)
+    head = [c.value for c in fresh["상황 30개"][1]]
+    column = head.index("퍼스널컬러")
+    values = {row[column] for row in fresh["상황 30개"].iter_rows(min_row=2,
+                                                                 values_only=True)}
+    assert values == {"모름"}
+    assert "퍼스널컬러 없음" in fresh["안내"]["A1"].value
+
+    assert OUT_NO_PC.exists(), "python scripts/make_review_sheet.py --no-pc 를 돌려 커밋한다"
+    assert _snapshot(load_workbook(OUT_NO_PC)) == _snapshot(fresh)
+    # 퍼컬 있는 시트와는 달라야 한다 (안 다르면 퍼컬이 아무 영향이 없다는 뜻)
+    assert _snapshot(load_workbook(OUT)) != _snapshot(fresh)
 
 
 def _snapshot(book):

@@ -3,6 +3,7 @@
 
 쓰는 법:
     python scripts/make_review_sheet.py            # review/engine_v0_review.xlsx
+    python scripts/make_review_sheet.py --no-pc    # 퍼컬을 모두 '모름'으로 → _no_pc.xlsx
     python scripts/make_review_sheet.py <경로>      # 다른 곳에 쓰기 (테스트용)
 
 두 사람이 '이상함' 칸에 O를 찍고 무엇이 이상한지 적는다. 고칠 곳이 엔진인지
@@ -28,6 +29,7 @@ from engine import config, load                      # noqa: E402
 from engine.recommend import Request, recommend      # noqa: E402
 
 OUT = ROOT / "review" / "engine_v0_review.xlsx"
+OUT_NO_PC = ROOT / "review" / "engine_v0_review_no_pc.xlsx"
 
 # 대표 상황 30개 — (기온 최저, 최고, 성별, 피부 밝기, 퍼스널컬러, 선호 스타일, 비·눈)
 SITUATIONS = [
@@ -82,14 +84,26 @@ THIN = Side(style="thin", color="BFBFBF")
 BORDER = Border(left=THIN, right=THIN, top=THIN, bottom=THIN)
 
 
-def main(out: Path | None = None) -> int:
-    out = out or OUT
+def situations(*, no_pc: bool = False) -> list[tuple]:
+    """상황 30개. no_pc면 퍼스널컬러를 모두 '모름'으로 돌린다 (검수 순서용).
+
+    '모름'은 '색 규칙 없음'이 아니다 — 04 퍼스널컬러표의 4계절 표 대신
+    **피부 밝기 표**를 쓴다 (P1 · P2 · D-05). 피부 밝기는 필수 입력이다.
+    """
+    if not no_pc:
+        return list(SITUATIONS)
+    return [s[:4] + ("모름",) + s[5:] for s in SITUATIONS]
+
+
+def main(out: Path | None = None, *, no_pc: bool = False) -> int:
+    out = out or (OUT_NO_PC if no_pc else OUT)
+    sits = situations(no_pc=no_pc)
     tables = load.load()
     book = Workbook()
-    _guide(book.active, tables)
-    _situations(book.create_sheet("상황 30개"))
+    _guide(book.active, tables, no_pc=no_pc)
+    _situations(book.create_sheet("상황 30개"), sits)
     results = [(i, s, recommend(_request(s), tables))
-               for i, s in enumerate(SITUATIONS, start=1)]
+               for i, s in enumerate(sits, start=1)]
     _outfits(book.create_sheet("코디"), results)
     _items(book.create_sheet("아이템 · 검색어"), results)
 
@@ -124,16 +138,29 @@ def _autosize(sheet, widths):
 
 # ------------------------------------------------------------------- 안내
 
-def _guide(sheet, tables) -> None:
+def _guide(sheet, tables, *, no_pc: bool = False) -> None:
     sheet.title = "안내"
     lines = [
-        ("OMOIT 추천 엔진 v0 — 결과 검수 시트", True),
+        ("OMOIT 추천 엔진 v0 — 결과 검수 시트"
+         + (" (퍼스널컬러 없음)" if no_pc else ""), True),
         ("", False),
         (f"엔진 버전: {config.ALGO_VERSION} / 데이터 버전: "
          + " · ".join(f"{k} {v}" for k, v in tables.meta["data_versions"].items()), False),
-        ("만든 방법: python scripts/make_review_sheet.py "
-         "(같은 엑셀 · 같은 코드면 같은 시트가 나온다)", False),
+        ("만든 방법: python scripts/make_review_sheet.py"
+         + (" --no-pc" if no_pc else "")
+         + " (같은 엑셀 · 같은 코드면 같은 시트가 나온다)", False),
         ("", False),
+    ] + ([
+        ("퍼스널컬러 없이 뽑은 시트", True),
+        ("상황 30개의 퍼스널컬러를 모두 '모름'으로 돌렸다. 퍼컬이 있는 시트는 "
+         "review/engine_v0_review.xlsx 그대로 있다.", False),
+        ("'모름'은 '색 규칙 없음'이 아니다 — 04 퍼스널컬러표의 4계절 표 대신 "
+         "피부 밝기 표를 쓴다 (P1 · P2 · D-05). 피부 밝기는 필수 입력이다.", False),
+        ("피부 밝기 표에는 '피하기'가 거의 없다 (밝은 · 중간 피부 0개 / 어두운 피부 2개 "
+         "= 연청 · 하늘). 그래서 얼굴 가까운 칸에서 빠지는 색이 거의 없고, "
+         "주로 정렬 6기준(퍼스널컬러 '추천' 수)과 칸 안의 색 순서에만 영향이 간다.", False),
+        ("", False),
+    ] if no_pc else []) + [
         ("판단 기준 (D-01)", True),
         ("\"옷을 잘 못 입는 사람이 이대로 입고 나가도 실패 없이 무난한가?\" "
          "화려함보다 실패 없음이 우선이다.", False),
@@ -210,8 +237,8 @@ def _guide(sheet, tables) -> None:
         ("· 한파 상황 2는 1순위만 '적당'(숏패딩 + 후드 집업 1.68)이고 2 · 3순위는 "
          "'추움'(숏패딩 1.38)이다. 따뜻함이 정렬 기준에서 빠져(T-28) 색 묶음 · 신발 다양성이 "
          "더 따뜻한 쪽을 밀어낸 결과다. 이게 맞는지 봐 주세요.", False),
-        ("· 01 '기온별 후보' 23~27℃ 아우터에 볼레로가 빠져 있어 엔진은 "
-         "'아이템 속성'에서 다시 계산한다 (엑셀 수정 필요).", False),
+        ("· 01 '기온별 후보' 23~27℃ 아우터에 볼레로가 빠져 있던 것은 "
+         "옷 · 날씨표 v1.3에서 수식을 고쳐 해결했다 (12/4).", False),
     ]
     for row, (text, bold) in enumerate(lines, start=1):
         cell = sheet.cell(row=row, column=1, value=text)
@@ -222,13 +249,13 @@ def _guide(sheet, tables) -> None:
 
 # --------------------------------------------------------------- 상황 30개
 
-def _situations(sheet) -> None:
+def _situations(sheet, sits=None) -> None:
     headers = ["번호", "아침 최저℃", "낮 최고℃", "일교차", "비 · 눈", "성별",
                "피부 밝기", "퍼스널컬러", "선호 스타일", "기온 구간",
                "목표 따뜻함", "실내 상한", "아우터"]
     _write_header(sheet, headers)
     tables = load.load()
-    for row, situation in enumerate(SITUATIONS, start=2):
+    for row, situation in enumerate(sits or SITUATIONS, start=2):
         temp_min, temp_max, sex, skin, pc, styles, wet = situation
         band = tables.band_for(temp_min)
         values = [
@@ -326,4 +353,6 @@ def _items(sheet, results) -> None:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main(Path(sys.argv[1]) if len(sys.argv) > 1 else None))
+    _args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    raise SystemExit(main(Path(_args[0]) if _args else None,
+                          no_pc="--no-pc" in sys.argv[1:]))

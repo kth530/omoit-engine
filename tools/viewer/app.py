@@ -28,7 +28,7 @@ import adapter                                        # noqa: E402
 import page                                           # noqa: E402
 from engine import config, load                       # noqa: E402
 from engine.recommend import Request, recommend       # noqa: E402
-from make_review_sheet import SITUATIONS, _request    # noqa: E402
+from make_review_sheet import SITUATIONS, _request, situations  # noqa: E402
 
 NOTES = ROOT / "review" / "notes.csv"
 NOTE_FIELDS = ["시각", "모드", "상황 번호", "아침 최저℃", "낮 최고℃", "비 · 눈", "성별",
@@ -75,11 +75,21 @@ def main() -> None:
         mode = st.radio("모드", ("직접 입력", "검수 시트 상황 30개"),
                         help="상황 30개는 scripts/make_review_sheet.py가 쓰는 것과 같다")
 
+        pc_tag = ""
         if mode == "검수 시트 상황 30개":
+            # 검수 순서: 먼저 퍼컬 없이 기본 코디를 보고, 문제 없으면 켜서 바뀐 곳만 본다.
+            # 끄기 = 퍼스널컬러를 '모름'으로 (색 규칙이 사라지는 게 아니라 04의 4계절 표
+            # 대신 피부 밝기 표를 쓴다 — P1 · P2 · D-05).
+            use_pc = st.toggle(
+                "퍼스널컬러 쓰기", value=False,
+                help="끄면 상황 30개의 퍼컬을 모두 '모름'으로 돌린다 "
+                     "(피부 밝기 표만 적용 — P1 · P2). 기본은 끄기.")
+            sits = situations(no_pc=not use_pc)
+            pc_tag = "pc" if use_pc else "nopc"
             labels = [
                 f"{i}. {s[2]} · 아침 {s[0]}℃ / 낮 {s[1]}℃ · {s[3]} · {s[4]}"
                 + (" · 비 · 눈" if s[6] else "")
-                for i, s in enumerate(SITUATIONS, start=1)
+                for i, s in enumerate(sits, start=1)
             ]
             # ← → 로 넘긴 값이 다음 리런에서도 남아야 하므로 session_state에 둔다.
             # (selectbox보다 먼저 고쳐야 widget 값으로 들어간다)
@@ -89,11 +99,13 @@ def main() -> None:
                 st.session_state.sit = st.session_state.sit - 1 or len(SITUATIONS)
             if right.button("다음 →", use_container_width=True):
                 st.session_state.sit = st.session_state.sit % len(SITUATIONS) + 1
-            picked = st.selectbox("상황", range(1, len(SITUATIONS) + 1), key="sit",
+            picked = st.selectbox("상황", range(1, len(sits) + 1), key="sit",
                                   format_func=lambda n: labels[n - 1])
-            situation = SITUATIONS[picked - 1]
+            situation = sits[picked - 1]
             request = _request(situation)
             st.caption(f"선호 스타일: {' · '.join(situation[5]) or '없음'}")
+            if not use_pc:
+                st.caption("퍼스널컬러 끔 — 30개 모두 '모름' (피부 밝기 표만)")
         else:
             picked = 1
             temp_min = st.number_input("아침 최저 ℃", -30, 45, 8, 1)
@@ -114,6 +126,8 @@ def main() -> None:
         st.divider()
         st.caption(f"엔진 {config.ALGO_VERSION} · 코디 {config.OUTFIT_COUNT}개 · "
                    f"메모는 `review/notes.csv`")
+        if mode == "검수 시트 상황 30개":
+            st.caption("퍼컬 없는 검수 시트: `python scripts/make_review_sheet.py --no-pc`")
 
     got = run(request.temp_min, request.temp_max, request.wet, request.sex,
               request.skin, request.personal_color, tuple(request.styles))
@@ -121,13 +135,15 @@ def main() -> None:
 
     if mode == "검수 시트 상황 30개":
         entries = []
-        for index, situation in enumerate(SITUATIONS, start=1):
+        for index, situation in enumerate(sits, start=1):
             each = _request(situation)
             one = run(each.temp_min, each.temp_max, each.wet, each.sex, each.skin,
                       each.personal_color, tuple(each.styles))
             entries.append((index, each, one["result"]))
-        subtitle = ("검수 시트 상황 30개 × 코디 3개. 왼쪽에서 상황을 고르거나 "
-                    "페이지 안 ← → 로 넘기고, 이상한 코디는 왼쪽에서 메모하세요.")
+        subtitle = ("검수 시트 상황 30개 × 코디 3개"
+                    + (" · 퍼스널컬러 있음" if use_pc else " · 퍼스널컬러 끔(모두 '모름')")
+                    + ". 왼쪽에서 상황을 고르거나 페이지 안 ← → 로 넘기고, "
+                      "이상한 코디는 왼쪽에서 메모하세요.")
         show_nav = show_stats = True
     else:
         entries = [(1, request, result)]
@@ -157,14 +173,15 @@ def main() -> None:
             st.info(" / ".join(t.messages[code]["text"] for code in result["messages"]
                                if code in t.messages))
 
-        with st.form(f"notes-{mode}-{picked}", clear_on_submit=True):
+        with st.form(f"notes-{mode}{pc_tag}-{picked}", clear_on_submit=True):
             rows = []
             for outfit in result["outfits"]:
                 st.markdown(f"**{outfit['rank']}순위 · {outfit['pair_id']}**")
                 st.caption(adapter.summary(outfit))
-                flagged = st.checkbox("이상함", key=f"f{picked}-{outfit['rank']}")
+                flagged = st.checkbox("이상함",
+                                      key=f"f{pc_tag}{picked}-{outfit['rank']}")
                 memo = st.text_area(
-                    "메모", key=f"m{picked}-{outfit['rank']}", height=68,
+                    "메모", key=f"m{pc_tag}{picked}-{outfit['rank']}", height=68,
                     placeholder="무엇이 이상한지 (예: 신발이 늘 스니커즈)",
                     label_visibility="collapsed")
                 rows.append((outfit, flagged, memo))
@@ -174,7 +191,8 @@ def main() -> None:
                 stamp = datetime.now().isoformat(timespec="seconds")
                 keep = [{
                     "시각": stamp,
-                    "모드": mode,
+                    "모드": mode + ("" if mode != "검수 시트 상황 30개"
+                                     else (" · 퍼컬 켬" if use_pc else " · 퍼컬 끔")),
                     "상황 번호": picked if mode == "검수 시트 상황 30개" else "",
                     "아침 최저℃": request.temp_min,
                     "낮 최고℃": request.temp_max,
