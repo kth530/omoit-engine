@@ -1,6 +1,6 @@
 """엑셀 읽기 공용 헬퍼.
 
-규칙 (AGENTS.md · data/CLAUDE.md):
+규칙 (AGENTS.md · data/AGENTS.md):
 - 수식 칸은 계산된 값으로 읽는다 (openpyxl data_only=True).
 - 검수용 칸(태현 확인 · 장원 확인 · 고칠 내용)은 엔진 데이터에 넣지 않는다.
 - 이름은 엑셀 표기 그대로 쓴다 (' · '의 가운뎃점과 공백까지).

@@ -4,7 +4,7 @@
 쓰는 법:
     python scripts/convert_tables.py
 
-엑셀은 읽기만 한다 (AGENTS.md 1번). data/build는 이 스크립트로만 만든다 (data/CLAUDE.md).
+엑셀은 읽기만 한다 (AGENTS.md 1번). data/build는 이 스크립트로만 만든다 (data/AGENTS.md).
 같은 엑셀이면 같은 바이트가 나온다 — 키 순서를 고정하고 시각 · 랜덤을 쓰지 않는다.
 """
 
