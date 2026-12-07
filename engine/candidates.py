@@ -112,13 +112,16 @@ def collect(tables: Tables, weather: Weather, *, sex: str) -> dict[str, list[Can
     return out
 
 
-def inner_layer(tables: Tables, name: str, *, sex: str, wet: bool,
-                tier: int) -> Candidate | None:
-    """속 아우터 후보 하나. **기온은 겉 아우터를 따른다** (01 '안내' 칸 뜻).
+def inner_layer(tables: Tables, name: str, *, sex: str, wet: bool, tier: int,
+                label: str = "속 아우터", follows: str = "겉 아우터") -> Candidate | None:
+    """**안에 받쳐 입는** 후보 하나. 기온은 겉에 입는 옷을 따른다 (01 '안내' 칸 뜻).
 
     1단계에서 제 기온으로 거르면 안 된다 — 후드 집업(12~19℃)은 한파에 탈락하는데,
     01 '기온별 후보'의 '안에 받쳐 입기' 열과 02 '아우터 두 겹' L26(후드 집업 + 숏패딩
     = 기본)은 그때도 쓸 수 있다고 적어 두었다. 성별 · 비 · 눈 · 생존템만 따진다.
+
+    속 아우터(기본)와 **속 상의**(02 '상의 두 겹', T-45)가 같은 규칙이라 함께 쓴다 —
+    `label` · `follows`는 이유 문구에만 쓴다.
     """
     item = tables.items.get(name)
     if item is None:
@@ -126,7 +129,7 @@ def inner_layer(tables: Tables, name: str, *, sex: str, wet: bool,
     if wearable(item, sex=sex, wet=wet) is not None:
         return None
     return Candidate(item=item, tier=tier,
-                     reason=f"{name}: 속 아우터라 기온은 겉 아우터를 따름 (01 '안내')")
+                     reason=f"{name}: {label}라 기온은 {follows}를 따름 (01 '안내')")
 
 
 def legwear_extends(tables: Tables, item_name: str) -> float | None:

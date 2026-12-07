@@ -14,6 +14,7 @@ docs/DECISIONS.md의 T-01을 같이 고친다. 따뜻함은 먼저 거르는 조
 - T-26 아우터는 서로 다르게 (아우터가 없는 구간은 상의 기준)
 - T-33 '멋 레이어드'(따뜻함이 아니라 멋으로 입는 두 겹)는 1순위에 올리지 않음
 - T-40 포인트 색이 든 코디는 1순위에 올리지 않음 (config.POINT_WHERE = "tail"일 때)
+- T-48 상의 두 겹은 1순위에 '기본' 등급만 ('가능'은 2 · 3순위에서)
 세 벌을 못 채우면 제약을 풀어서라도 채운다 — 빈칸으로 내보내지 않는다.
 """
 
@@ -62,6 +63,11 @@ class Scored:
     def point_color(self) -> str | None:
         """T-38: 소품 한 칸에 넣은 포인트 색 (5단계가 값으로 표시해 둔다)."""
         return self.outfit.point_color
+
+    @property
+    def top_layer_grade(self) -> str | None:
+        """T-48: 상의 두 겹이면 그 줄의 등급 (아니면 None)."""
+        return self.outfit.top_layer_grade
 
     @property
     def shoe(self) -> str | None:
@@ -155,6 +161,8 @@ def score(tables: Tables, outfit: Outfit, warmth: Warmth, *,
         reasons.append("비 · 눈인데 밝은 색 하의 → 순위 낮춤 (T-09)")
     if outfit.point_color:
         reasons.append(f"포인트 색 {outfit.point_color} → 같은 조건이면 앞으로 (T-40)")
+    if outfit.top_layer_grade == "가능":
+        reasons.append("상의 두 겹이 '가능' 등급 → 1순위에는 올리지 않는다 (T-48)")
 
     return Scored(outfit=outfit, warmth=warmth, key=key,
                   reasons=tuple(dict.fromkeys(reasons)))
@@ -166,7 +174,8 @@ def score(tables: Tables, outfit: Outfit, warmth: Warmth, *,
 # 아무것도 안 걸려 있어(쓴 것이 없다) 이것만이 그 자리를 막을 수 있다. 1순위를 채운
 # 뒤에는 푸나 마나 결과가 같다 — 2 · 3순위에는 애초에 안 걸리는 제약이다.
 # 아우터를 그다음에 푸는 이유: 한파처럼 쓸 수 있는 아우터가 두세 개뿐인 날이 있다.
-RELAX_ORDER = ("style_layer", "point", "outer", "shoes", "color_signature", "pair")
+RELAX_ORDER = ("style_layer", "point", "top_layer", "outer", "shoes",
+               "color_signature", "pair")
 
 
 def pick(scored: list[Scored], weather: Weather | None = None, *,
@@ -197,6 +206,9 @@ def pick(scored: list[Scored], weather: Weather | None = None, *,
         if slot == 0 and "point" not in relaxed and config.POINT_WHERE == "tail":
             if s.point_color:
                 return False                                # T-40
+        if slot == 0 and "top_layer" not in relaxed and s.top_layer_grade is not None:
+            if s.top_layer_grade not in config.TOP_LAYER_FIRST_GRADES:
+                return False                                # T-48
         if "pair" not in relaxed and config.UNIQUE_PAIR_PER_RESULT:
             if s.outfit.pair_id in used_pairs:
                 return False                                # T-04

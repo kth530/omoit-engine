@@ -106,7 +106,8 @@ def test_item_fields(data):
     for row in rows:
         assert {"n", "rank", "slot", "item", "color", "q"} <= set(row)
         assert row["color"] and row["q"]
-        assert row.get("layer") in (None, "over", "outer2")
+        # top2 = 겉 상의 (02 v1.3 '상의 두 겹') · outer2 = 속 아우터
+        assert row.get("layer") in (None, "top2", "outer2")
     # 칸 이름은 엑셀 · 템플릿 표기 그대로 (영어 코드가 새어 나오면 그림이 안 그려진다)
     slots = {row["slot"] for row in rows}
     assert slots <= {"아우터", "상의", "이너", "하의", "원피스", "신발",

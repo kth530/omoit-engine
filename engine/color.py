@@ -294,11 +294,21 @@ def check_outfit_colors(tables: Tables, outfit: Outfit,
 
 
 def signature(outfit: Outfit, colors: tuple[str | None, ...]) -> tuple:
-    """T-17 색 묶음 — 아우터 · 상의(원피스) · 하의 색."""
+    """T-17 색 묶음 — 아우터 · 상의(원피스) · 하의 색.
+
+    상의가 두 장이면 **겉 상의** 색으로 센다 (T-43) — 밖에서 보이는 쪽이 그 코디의
+    색 인상이다. 속 상의 색만 다른 변형을 '다른 묶음'으로 보면 세 벌이 겉보기로는
+    같은 색이 될 수 있다.
+    """
     by_slot: dict[str, str | None] = {}
     for i, piece in enumerate(outfit.pieces):
-        if piece.slot in config.COLOR_SIGNATURE_SLOTS and piece.slot not in by_slot:
-            by_slot[piece.slot] = colors[i] if i < len(colors) else None
+        if piece.slot not in config.COLOR_SIGNATURE_SLOTS:
+            continue
+        outer_top = (config.COLOR_SIGNATURE_USES_OUTER_TOP
+                     and piece.slot == "top" and piece.role == "top2")
+        if piece.slot in by_slot and not outer_top:
+            continue
+        by_slot[piece.slot] = colors[i] if i < len(colors) else None
     return tuple(by_slot.get(slot) for slot in config.COLOR_SIGNATURE_SLOTS)
 
 

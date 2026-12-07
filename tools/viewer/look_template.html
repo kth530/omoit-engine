@@ -96,7 +96,7 @@ const st=h=>lum(h)<.35?"rgba(255,255,255,.32)":"rgba(0,0,0,.38)";
 const shade=(h,k)=>{const n=parseInt(h.slice(1),16);const f=v=>Math.max(0,Math.min(255,Math.round(v*k)));return`rgb(${f(n>>16)},${f((n>>8)&255)},${f(n&255)})`};
 function kind(slot,name){const n=name||"";
  if(slot==="아우터"){if(/롱패딩/.test(n))return"longpad";if(/숏패딩/.test(n))return"shortpad";if(/경량 패딩|패딩 베스트/.test(n))return"lightpad";if(/코트|트렌치/.test(n))return"coat";if(/블레이저|트위드|재킷|자켓/.test(n))return"blazer";if(/카디건|볼레로/.test(n))return"cardigan";if(/후드|집업|플리스/.test(n))return"hoodzip";return"bomber"}
- if(slot==="상의"||slot==="이너"){if(/뷔스티에|베스트/.test(n))return"bustier";if(/민소매|나시/.test(n))return"sleeveless";if(/카라|피케/.test(n))return"polo";if(/반소매 셔츠/.test(n))return"shirtS";if(/셔츠|블라우스/.test(n)&&!/티셔츠/.test(n))return"shirt";if(/반소매/.test(n))return"teeS";if(/두꺼운 니트|터틀넥/.test(n))return"knit";if(/니트/.test(n))return"knitT";if(/맨투맨|후드 티/.test(n))return"sweat";return"tee"}
+ if(slot==="상의"||slot==="이너"){if(/카디건/.test(n))return"cardigan";if(/뷔스티에|베스트/.test(n))return"bustier";if(/민소매|나시/.test(n))return"sleeveless";if(/카라|피케/.test(n))return"polo";if(/반소매 셔츠/.test(n))return"shirtS";if(/셔츠|블라우스/.test(n)&&!/티셔츠/.test(n))return"shirt";if(/반소매/.test(n))return"teeS";if(/두꺼운 니트|터틀넥/.test(n))return"knit";if(/니트/.test(n))return"knitT";if(/맨투맨|후드 티/.test(n))return"sweat";return"tee"}
  if(slot==="하의"){if(/반바지|핫팬츠/.test(n))return"shorts";if(/스커트/.test(n))return/미니/.test(n)?"mini":"skirt";if(/트레이닝|조거|레깅스/.test(n))return"jogger";if(/데님|청바지/.test(n))return"jeans";if(/슬랙스/.test(n))return"slacks";return"chino"}
  if(slot==="원피스")return"dress";if(slot==="신발")return/러닝|운동화/.test(n)?"runner":/부츠/.test(n)?"boots":/로퍼|구두|더비/.test(n)?"loafer":"sneaker";
  if(slot==="모자")return/볼캡|캡/.test(n)?"cap":"beanie";if(slot==="소품")return/장갑/.test(n)?"gloves":"scarf";if(slot==="레그웨어")return"legwear";return"tee"}
@@ -142,7 +142,7 @@ function draw(items,view){const by=sl=>items.filter(i=>i.slot===sl);let g="";
  if(lw)g+=SHAPES.legwear(HEX[lw.color]||"#888");
  if(b)g+=SHAPES.bottom(kind("하의",b.item),HEX[b.color]||"#888");
  if(d)g+=SHAPES.dress(kind("원피스",d.item),HEX[d.color]||"#888");
- for(const t of tops.filter(t=>t.layer!=="over"))g+=SHAPES.top(kind("상의",t.item),HEX[t.color]||"#888");
+ for(const t of tops.filter(t=>t.layer!=="over")){const tk=kind("상의",t.item),tc=HEX[t.color]||"#888";g+=tk==="cardigan"?SHAPES.outer("cardigan",tc):SHAPES.top(tk,tc)}
  for(const t of tops.filter(t=>t.layer==="over"))g+=SHAPES.top("bustier",HEX[t.color]||"#888");
  for(const x of o.filter(x=>x.layer==="outer2"))g+=SHAPES.outer(kind("아우터",x.item),HEX[x.color]||"#888");
  for(const x of o.filter(x=>x.layer!=="outer2"))g+=SHAPES.outer(kind("아우터",x.item),HEX[x.color]||"#888");
@@ -152,7 +152,7 @@ function draw(items,view){const by=sl=>items.filter(i=>i.slot===sl);let g="";
  return`<svg viewBox="${view||"20 4 160 428"}" role="img" aria-label="착장 그림">${g}</svg>`}
 function piece(it){const k=kind(it.slot,it.item),c=HEX[it.color]||"#888";let g,v;
  if(it.slot==="아우터"){g=SHAPES.outer(k,c);v=k==="longpad"?"20 30 160 350":k==="coat"?"20 30 160 320":"20 34 160 190"}
- else if(it.slot==="상의"){g=SHAPES.top(it.layer==="over"?"bustier":k,c);v="30 46 140 170"}
+ else if(it.slot==="상의"){if(k==="cardigan"){g=SHAPES.outer("cardigan",c);v="20 34 160 190"}else{g=SHAPES.top(it.layer==="over"?"bustier":k,c);v="30 46 140 170"}}
  else if(it.slot==="원피스"){g=SHAPES.dress(k,c);v="30 50 140 290"}
  else if(it.slot==="하의"){g=SHAPES.bottom(k,c);v=/shorts|mini/.test(k)?"30 196 140 96":k==="skirt"?"30 196 140 140":"40 196 120 206"}
  else if(it.slot==="신발"){g=SHAPES.shoes(k,c);v="44 374 112 50"}else return"";

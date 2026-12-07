@@ -131,12 +131,18 @@ def test_exclusions_only_judged(build):
 
 
 def test_outer_fit(build):
+    """'아우터 붙이기' → 아우터 20 + 이너 1.
+
+    02 v1.3에서 **덧입기(니트 베스트 · 뷔스티에) 2줄이 빠졌다** — '상의 두 겹' 표의
+    겉 상의로 옮겨졌다 (S39~S47). 이너(경량 패딩 베스트)는 여기 남아 있다.
+    """
     entries = build["02_outer_fit"]["entries"]
-    assert len(entries) == 23  # 아우터 20 + 덧입기 2 + 이너 1
+    assert len(entries) == 21  # 아우터 20 + 이너 1
     # '아우터 (속 가능)' 5개 = 01 '아이템 속성'에서 겹쳐 입기가 '안에'인 아우터 5개
     assert Counter(e["slot_kind"] for e in entries.values()) == {
-        "아우터": 15, "아우터 (속 가능)": 5, "덧입기 (위에)": 2, "이너 (안에)": 1,
+        "아우터": 15, "아우터 (속 가능)": 5, "이너 (안에)": 1,
     }
+    assert not any(e["slot_kind"].startswith("덧입기") for e in entries.values())
     inner_outers = {v["name"] for v in build["01_items"]["items"].values()
                     if v["slot"] == "아우터" and v["layer"] == "안에"}
     assert inner_outers == {name for name, e in entries.items()

@@ -28,6 +28,7 @@ def convert(warn=None) -> dict[str, dict]:   # noqa: ARG001 (다른 변환과 �
         "02_exclusions": _exclusions(wb),
         "02_outer_fit": _outer_fit(wb),
         "02_outer_layer": _outer_layer(wb),
+        "02_top_layer": _top_layer(wb),
         "02_shoes": _shoes(wb),
         "02_acc_rules": _acc_rules(wb),
         "02_color_slots": _color_slots(wb),
@@ -234,6 +235,48 @@ def _outer_layer(wb) -> dict:
         })
 
     return {"_sheet": "아우터 두 겹", "rows": out}
+
+
+# ------------------------------------------------------------- 상의 두 겹
+
+# 01에 없는 이름 — 카디건을 '잠가 입어' 상의로 쓰는 경우다 (02 v1.3 S48~S51).
+# 아이템은 카디건 그대로 쓰고 `worn_as`로 상의로 입었다는 것만 남긴다.
+TOP_LAYER_ALIAS = {"카디건 (잠가 입기)": ("카디건", "상의로 입음")}
+
+
+def _top_layer(wb) -> dict:
+    """'상의 두 겹' → (속 상의, 겉 상의) 쌍과 등급 (02 v1.3에서 생긴 시트).
+
+    v1.2까지는 니트 베스트 · 뷔스티에가 '아우터 붙이기'의 '덧입기' 줄이었는데,
+    v1.3에서 이 표의 겉 상의로 옮겨졌다 (S39~S47). 카디건은 아우터로 남고
+    '카디건 (잠가 입기)'가 겉 상의로 따로 들어왔다 (S48~S51) — 01에 없는 이름이라
+    `TOP_LAYER_ALIAS`로 카디건에 이어 주고 `worn_as`에 '상의로 입음'을 남긴다.
+    """
+    table = sheet.rows(wb, "상의 두 겹")
+    head, idx = sheet.find_header(table, "ID")
+    idx = sheet.drop_review(idx)
+
+    out = []
+    for row in table[head + 1:]:
+        layer_id = sheet.pick_text(row, idx, "ID")
+        if not layer_id.startswith("S"):
+            continue
+        inner = sheet.pick(row, idx, "속 상의 (안)")
+        outer = sheet.pick(row, idx, "겉 상의 (밖)")
+        item, worn_as = TOP_LAYER_ALIAS.get(outer, (outer, None))
+        out.append({
+            "id": layer_id,
+            "inner": inner,
+            "outer": outer,              # 표에 적힌 이름 (그대로 보여 줄 때 쓴다)
+            "outer_item": item,          # 01 '아이템 속성'의 아이템 이름
+            "worn_as": worn_as,          # '상의로 입음' (잠근 카디건) · 없으면 None
+            "clo_ref": sheet.pick(row, idx, "두 겹 따뜻함 (참고)"),
+            "style_fit": sheet.pick(row, idx, "스타일 궁합 (자동)"),
+            "grade": sheet.pick(row, idx, "등급 (기본/가능/빼기)"),
+            "reason": sheet.pick(row, idx, "근거"),
+        })
+
+    return {"_sheet": "상의 두 겹", "rows": out}
 
 
 # ----------------------------------------------------------------- 신발

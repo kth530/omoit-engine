@@ -56,6 +56,8 @@ class Outfit:
     style_layered: bool = False
     # T-38: 소품 한 칸에 넣은 포인트 색 (없으면 None). 5단계가 넣고 7단계가 본다.
     point_color: str | None = None
+    # T-48: 상의 두 겹이면 그 줄의 등급 (기본 · 가능). 7단계가 1순위를 가를 때 본다.
+    top_layer_grade: str | None = None
 
     def by_slot(self, slot: str) -> list[Piece]:
         return [p for p in self.pieces if p.slot == slot]
@@ -297,6 +299,11 @@ def add_outers(tables: Tables, weather: Weather, outfit: Outfit,
         max(one.outdoor_clo() for one, _i in singles),
         weather) > config.WARMTH_ALLOWED_GAP
 
+    # T-42: 상의가 두 겹이면 아우터는 한 겹까지 (상의 2 + 아우터 1 = 세 겹)
+    if (len(outfit.by_slot("top")) > 1
+            and config.TOP_LAYER_MAX_OUTER_LAYERS < config.MAX_OUTER_LAYERS):
+        return results
+
     for one, item in singles:
         warmth_driven = needs_warmth and _shortfall(one.outdoor_clo(), weather) > 0
         if not warmth_driven and not config.STYLE_LAYER_IN_TARGET:
@@ -346,7 +353,11 @@ def _add_second_layer(tables: Tables, outfit: Outfit, cands, outer: Item, *,
 
 
 def add_overlays(tables: Tables, outfit: Outfit, cands, *, sex: str) -> list[Outfit]:
-    """덧입기(니트 베스트 · 뷔스티에)와 이너(경량 패딩 베스트) — '아우터 붙이기' 표의 칸 열."""
+    """이너(경량 패딩 베스트)를 안에 받쳐 입은 벌 — '아우터 붙이기' 표의 `칸` 열.
+
+    02 v1.3부터 '덧입기'(니트 베스트 · 뷔스티에)는 이 표에서 빠져 '상의 두 겹'의
+    겉 상의가 됐다 (S39~S47) → `add_top_layer()`가 맡는다.
+    """
     results = [outfit]
     if outfit.first("dress") and outfit.first("dress").item.name in config.DRESS_WITHOUT_INNER:
         return results   # T-11: 뷔스티에 원피스는 이너 없이
@@ -355,8 +366,7 @@ def add_overlays(tables: Tables, outfit: Outfit, cands, *, sex: str) -> list[Out
     pool = {c.item.name: c for c in
             cands.get("top", []) + cands.get("inner", []) + cands.get("dress", [])}
     for name, entry in tables.outer_fit.items():
-        kind = entry["slot_kind"]
-        if not (kind.startswith("덧입기") or kind.startswith("이너")):
+        if not entry["slot_kind"].startswith("이너"):
             continue
         cand = pool.get(name)
         if cand is None or name in names:
@@ -364,16 +374,134 @@ def add_overlays(tables: Tables, outfit: Outfit, cands, *, sex: str) -> list[Out
         fit = _fit_for(tables, entry, outfit.styles, sex)
         if fit in (None, "X"):
             continue
-        slot = "inner" if kind.startswith("이너") else "top"
-        if slot == "top" and outfit.first("dress"):
-            continue
         pieces = list(outfit.pieces) + [
-            Piece(slot=slot, item=cand.item, cool=cand.cool, tier=cand.tier,
-                  role="over" if kind.startswith("덧입기") else "")]
+            Piece(slot="inner", item=cand.item, cool=cand.cool, tier=cand.tier)]
         results.append(replace(
-            outfit.with_pieces(pieces, reasons=(f"{name}: 덧입기 · 이너로 {fit}",)),
+            outfit.with_pieces(pieces, reasons=(f"{name}: 이너로 받쳐 입기 {fit}",)),
             style_caution=outfit.style_caution + (1 if fit == "주의" else 0)))
     return results
+
+
+def _pair_top_names(tables: Tables) -> frozenset[str]:
+    """02 '상하의 조합'에서 상의 자리에 올 수 있는 아이템 이름 (기모 짝 포함)."""
+    names = set()
+    for pair in tables.pairs.values():
+        names.add(pair["top"])
+        names.update(pair["fleece_pairs"])
+    return frozenset(names)
+
+
+def _with_inner_top(outfit: Outfit, inner: Piece) -> list[Piece]:
+    """속 상의를 겉 상의 **앞에** 끼운 조각 목록.
+
+    순서가 뜻을 갖는다 — 첫 상의 조각이 속 상의, `role="top2"`가 겉 상의다.
+    뷰어도 이 순서로 속 상의를 먼저 그리고 겉 상의를 위에 겹친다.
+    """
+    pieces: list[Piece] = []
+    placed = False
+    for piece in outfit.pieces:
+        if piece.slot == "top" and not placed:
+            pieces.append(inner)
+            pieces.append(replace(piece, role="top2"))
+            placed = True
+            continue
+        pieces.append(piece)
+    return pieces
+
+
+def add_top_layer(tables: Tables, weather: Weather, outfit: Outfit, cands, *,
+                  sex: str) -> list[Outfit]:
+    """02 '상의 두 겹'대로 상의 자리에 두 장을 넣은 벌들 (T-42 ~ T-45, 02 v1.3).
+
+    **기온은 겉 상의를 따른다** (T-45 · 아우터 두 겹과 같은 방식) — 속 상의는 성별 ·
+    비 · 눈만 따지고 제 적정 기온은 보지 않는다. 그래서 셔츠 + 니트처럼 속 상의가
+    추운 날 후보에서 빠지는 쌍도 코트 아래 조합으로 나올 수 있다. 따뜻함은 두 장을
+    더해서 판정한다 (`outdoor_clo`가 조각을 다 더한다).
+
+    만드는 방향이 둘이다.
+    ① 이 조합의 상의가 **겉 상의**인 줄 → 속 상의를 아래에 끼운다. 상하의 등급은
+       밖에서 보이는 겉 상의 × 하의로 판정된 값을 그대로 쓴다.
+    ② 이 조합의 상의가 **속 상의**인 줄 → 겉 상의를 위에 올린다. 겉 상의가 상하의
+       조합의 상의로 쓰일 수 없는 것(니트 베스트 · 뷔스티에 · 카디건)만 이 방향으로
+       만든다 — 그러지 않으면 ①과 같은 코디를 두 번 만든다. 이때 겉 상의는 1단계
+       후보여야 한다 (기온 기준이 겉 상의라서).
+
+    등급 기본 · 가능만 쓴다 (`TOP_LAYER_GRADES`). 원피스 코디는 상의 칸이 없어 건너뛴다.
+    '카디건 (잠가 입기)'는 01에 없는 이름이라 변환이 `outer_item`(카디건) ·
+    `worn_as`('상의로 입음')로 풀어 두었고, 여기서는 **상의 칸에** 넣는다 — 실내에서도
+    벗지 않는 옷으로 보기 때문이다 (T-42).
+    """
+    if not config.TOP_LAYER_ENABLED:
+        return []
+    top = outfit.first("top")
+    if top is None or outfit.first("dress") or len(outfit.by_slot("top")) > 1:
+        return []
+
+    names = set(outfit.item_names)
+    pool = {c.item.name: c for c in
+            cands.get("top", []) + cands.get("outer", []) + cands.get("inner", [])}
+    pair_tops = _pair_top_names(tables)
+    seen: set[tuple[str, str]] = set()
+    out: list[Outfit] = []
+
+    def inner_ok(item: Item) -> bool:
+        """속 상의로 쓸 수 있나 — **최고 기온 제한은 지키고 최저만 무시한다** (T-45).
+
+        최저를 무시해야 셔츠 + 두꺼운 니트가 코트 아래로 나오고, 최고를 지켜야 긴팔
+        속 상의가 폭염에 나오지 않는다. 폭은 1단계와 같은 2순위 값을 쓴다.
+        """
+        temp = candidates.reference_temp(item, weather)
+        return temp <= item.temp_max + tables.params["tier2_hotter"]
+
+    def keep(row, inner_piece: Piece, outer_name: str, pieces: list[Piece]) -> None:
+        key = (inner_piece.item.name, outer_name)
+        if key in seen:
+            return
+        # T-47: 두 겹 합계가 목표 최고를 넘으면 만들지 않는다 (T-31 · T-33과 같은 기준).
+        # 추운 쪽 미달은 아우터가 채우니 **넘침만** 막는다 — 폭염에 두 장을 겹쳐 입는
+        # 코디가 1순위로 올라오던 것을 막는다.
+        if config.TOP_LAYER_SKIP_OVERSHOOT:
+            total = round(sum(x.clo for x in pieces if not x.optional)
+                          + config.BASE_CLO, 4)
+            if total > weather.target_clo_max:
+                return
+        seen.add(key)
+        worn = f" ({row['worn_as']})" if row["worn_as"] else ""
+        out.append(replace(
+            outfit.with_pieces(
+                pieces,
+                reasons=(f"상의 두 겹 {row['id']} '{row['grade']}': "
+                         f"{row['inner']} 안에 + {row['outer']}{worn} 밖에",)),
+            style_caution=outfit.style_caution
+            + (1 if row["style_fit"] == "주의" else 0),
+            top_layer_grade=row["grade"]))
+
+    for row in tables.top_layer:
+        if row["grade"] not in config.TOP_LAYER_GRADES:
+            continue
+
+        # ① 이 조합의 상의가 겉 상의 → 속 상의를 아래에 (기온은 겉 상의를 따른다)
+        if row["outer_item"] == top.item.name and row["inner"] not in names:
+            cand = candidates.inner_layer(
+                tables, row["inner"], sex=sex, wet=weather.wet, tier=top.tier,
+                label="속 상의", follows="겉 상의")
+            if cand is not None and inner_ok(cand.item):
+                inner = Piece(slot="top", item=cand.item, tier=cand.tier)
+                keep(row, inner, top.item.name, _with_inner_top(outfit, inner))
+
+        # ② 이 조합의 상의가 속 상의 → 겉 상의를 위에 (겉 상의는 1단계 후보여야 한다)
+        if (row["inner"] == top.item.name and row["outer_item"] not in names
+                and row["outer_item"] not in pair_tops):
+            cand = pool.get(row["outer_item"])
+            if cand is None:
+                continue
+            if tables.excluded_together(list(names) + [row["outer_item"]]) == "X":
+                continue
+            outer_piece = Piece(slot="top", item=cand.item, cool=cand.cool,
+                                tier=cand.tier, role="top2")
+            keep(row, top, row["outer_item"], list(outfit.pieces) + [outer_piece])
+
+    return out
 
 
 # ------------------------------- 4단계 신발 · 레그웨어 · 모자 · 소품
@@ -547,6 +675,12 @@ def _outside_key(outfit: Outfit) -> tuple:
                  if p.slot == "outer" and p.role != "outer2")
 
 
+def _top_key(outfit: Outfit) -> tuple:
+    """겉 상의 묶음 — 상의 두 겹 가지를 겉 상의별로 나눌 때 쓴다 (T-46)."""
+    return tuple(p.item.name for p in outfit.pieces
+                 if p.slot == "top" and p.role == "top2")
+
+
 def _round_robin_by_outer(outfits: list[Outfit], limit: int, *,
                           key=_outer_key) -> list[Outfit]:
     """조합 안에서 아우터별로 한 개씩 돌아가며 뽑는다 (T-26).
@@ -611,11 +745,24 @@ def build(tables: Tables, weather: Weather, cands: dict[str, list[Candidate]], *
     """
     plain: list[Outfit] = []
     styled: list[Outfit] = []
+    topped: list[Outfit] = []
     for pair in build_pairs(tables, weather, cands, sex=sex):
         overlays = _prefer(add_overlays(tables, pair, cands, sex=sex),
                            config.MAX_OVERLAYS_PER_PAIR)
+        # T-46: 상의 두 겹도 가지 예산을 따로 쓴다 (한 장짜리를 밀어내지 않게)
+        top_layers = _prefer(add_top_layer(tables, weather, pair, cands, sex=sex),
+                             config.MAX_TOP_LAYERS_PER_PAIR)
         shapes: list[Outfit] = []
         styled_shapes: list[Outfit] = []
+        topped_shapes: list[Outfit] = []
+        for with_overlay in top_layers:
+            got = add_outers(tables, weather, with_overlay, cands, sex=sex)
+            for with_outer in prefer_outers(got, config.MAX_OUTERS_PER_PAIR):
+                for with_shoes in _prefer(
+                        add_shoes(tables, with_outer, cands, sex=sex),
+                        config.MAX_SHOES_PER_PAIR):
+                    topped_shapes.append(
+                        add_accessories(tables, weather, with_shoes, cands, sex=sex))
         for with_overlay in overlays:
             got = add_outers(tables, weather, with_overlay, cands, sex=sex)
             # 한 겹 · 따뜻함 때문에 필요한 두 겹: 지금 그대로 (상한 · 순서 안 바꿈)
@@ -637,8 +784,11 @@ def build(tables: Tables, weather: Weather, cands: dict[str, list[Candidate]], *
         styled.extend(_round_robin_by_outer(
             styled_shapes, config.MAX_STYLE_LAYER_SHAPES_PER_PAIR,
             key=_outside_key))
-        # 전체 상한도 한 겹 쪽으로만 센다 — 멋 레이어드가 뒤쪽 조합을 밀어내지 않는다
+        topped.extend(_round_robin_by_outer(
+            topped_shapes, config.MAX_TOP_LAYER_SHAPES_PER_PAIR, key=_top_key))
+        # 전체 상한도 한 겹 쪽으로만 센다 — 레이어드가 뒤쪽 조합을 밀어내지 않는다
         if len(plain) >= config.MAX_OUTFITS_PER_RUN:
             break
     return (plain[:config.MAX_OUTFITS_PER_RUN]
-            + styled[:config.MAX_STYLE_LAYER_OUTFITS_PER_RUN])
+            + styled[:config.MAX_STYLE_LAYER_OUTFITS_PER_RUN]
+            + topped[:config.MAX_TOP_LAYER_OUTFITS_PER_RUN])

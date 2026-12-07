@@ -82,6 +82,7 @@ class Tables:
     exclusions: dict[frozenset, str]           # {아이템 둘} → X · 주의
     outer_fit: dict[str, dict]
     outer_layer: tuple[dict, ...]
+    top_layer: tuple[dict, ...]            # 02 '상의 두 겹' (v1.3~)
     shoes: dict[str, dict]
     acc_rules: dict[str, dict]
     color_slots: dict[str, dict]
@@ -248,6 +249,7 @@ def load() -> Tables:
         exclusions=exclusions,
         outer_fit=_read("02_outer_fit")["entries"],
         outer_layer=tuple(_read("02_outer_layer")["rows"]),
+        top_layer=tuple(_read("02_top_layer")["rows"]),
         shoes=_read("02_shoes")["entries"],
         acc_rules=_read("02_acc_rules")["entries"],
         color_slots={s["slot"]: s for s in color_slots_raw["slots"]},

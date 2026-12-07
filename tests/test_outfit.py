@@ -294,6 +294,170 @@ def test_style_layer_keeps_grade_rule(t):
             assert (outside.item.name, inside.item.name) in allowed
 
 
+def test_top_layer_uses_table_grades(t):
+    """T-42: '상의 두 겹' 표의 등급 기본 · 가능만 쓴다 (빼기는 안 쓴다)."""
+    w, c = setup(t, 14, 18, sex="여성")
+    allowed = {(r["inner"], r["outer_item"]) for r in t.top_layer
+               if r["grade"] in config.TOP_LAYER_GRADES}
+    dropped = {(r["inner"], r["outer_item"]) for r in t.top_layer
+               if r["grade"] == "빼기"}
+    assert dropped, "'빼기' 줄이 표에 있어야 이 테스트가 의미가 있다"
+    found = 0
+    for pair in outfit_mod.build_pairs(t, w, c, sex="여성")[:40]:
+        for got in outfit_mod.add_top_layer(t, w, pair, c, sex="여성"):
+            tops = got.by_slot("top")
+            assert len(tops) == 2
+            inner, outer = tops[0].item.name, tops[1].item.name
+            assert tops[1].role == "top2"
+            assert (inner, outer) in allowed
+            assert (inner, outer) not in dropped
+            found += 1
+    assert found, "상의 두 겹이 하나도 안 만들어졌다"
+
+
+def test_top_layer_cardigan_is_a_top(t):
+    """T-42: '카디건 (잠가 입기)'는 상의 칸에 넣는다 (01에는 아우터 이름뿐).
+
+    01에 그 이름이 없어 변환이 카디건 + '상의로 입음'으로 풀어 둔다 (S48~S51).
+    상의 칸에 넣는 이유는 실내에서도 벗지 않는 옷으로 보기 때문이다.
+    """
+    row = next(r for r in t.top_layer if r["outer"] == "카디건 (잠가 입기)")
+    assert row["outer_item"] == "카디건" and row["worn_as"] == "상의로 입음"
+    w, c = setup(t, 15, 20, sex="여성")
+    made = []
+    for pair in outfit_mod.build_pairs(t, w, c, sex="여성")[:60]:
+        for got in outfit_mod.add_top_layer(t, w, pair, c, sex="여성"):
+            if any(p.item.name == "카디건" for p in got.by_slot("top")):
+                made.append(got)
+    assert made, "잠가 입는 카디건 코디가 안 만들어졌다"
+    one = made[0]
+    assert not one.by_slot("outer")            # 아우터 칸이 아니라 상의 칸이다
+    # 실내 판정에서 벗지 않는다 — 아우터만 벗은 합계에 카디건이 들어 있다
+    assert one.indoor_clo() == one.outdoor_clo()
+
+
+def test_top_layer_allows_only_one_outer(t):
+    """T-42: 상의 두 겹 위에는 아우터 한 겹까지 (상의 2 + 아우터 1 = 세 겹).
+
+    표의 속 상의는 셔츠 · 티셔츠류라 추운 날에는 1단계에서 빠진다 — 그래서 '상의 두 겹 +
+    두 겹 아우터'는 같은 날에 만들어지지 않는다. 규칙 자체는 조각을 손으로 붙여 확인한다.
+    """
+    # ① 상의 두 겹이 나오는 날: 붙는 아우터는 한 겹까지
+    w, c = setup(t, 10, 15, sex="여성")
+    checked = 0
+    for pair in outfit_mod.build_pairs(t, w, c, sex="여성")[:40]:
+        for topped in outfit_mod.add_top_layer(t, w, pair, c, sex="여성"):
+            for got in outfit_mod.add_outers(t, w, topped, c, sex="여성"):
+                assert len(got.by_slot("outer")) <= config.TOP_LAYER_MAX_OUTER_LAYERS
+                checked += 1
+    assert checked, "10~15℃에 상의 두 겹이 안 만들어졌다"
+
+    # ② 두 겹 아우터가 나오는 추운 날: 상의를 두 장으로 만들면 아우터가 한 겹으로 줄어든다
+    w_cold, c_cold = setup(t, -14, -8, sex="여성")
+    pair = next(p for p in outfit_mod.build_pairs(t, w_cold, c_cold, sex="여성")
+                if p.first("top"))
+    plain = outfit_mod.add_outers(t, w_cold, pair, c_cold, sex="여성")
+    assert any(len(o.by_slot("outer")) == 2 for o in plain), "한 장일 때는 두 겹이 나온다"
+
+    second = outfit_mod.Piece(slot="top", item=t.items["얇은 니트"], role="top2")
+    two_tops = pair.with_pieces(list(pair.pieces) + [second])
+    for got in outfit_mod.add_outers(t, w_cold, two_tops, c_cold, sex="여성"):
+        assert len(got.by_slot("outer")) <= config.TOP_LAYER_MAX_OUTER_LAYERS
+
+
+def test_top_layer_follows_outer_top_temperature(t):
+    """T-45: 기온은 겉 상의를 따른다 — 속 상의는 제 적정 기온을 안 본다.
+
+    셔츠(12~22℃)는 추운 날 1단계에서 빠지지만, 두꺼운 니트(−20~11℃) 아래 속 상의로는
+    쓸 수 있다 (아우터 두 겹에서 속 아우터가 겉 아우터 기온을 따르는 것과 같다).
+    따뜻함은 두 장을 더해 판정한다.
+    """
+    w, c = setup(t, -5, 2, sex="여성")
+    assert all(cand.item.name != "셔츠" for cand in c.get("top", [])), \
+        "이 기온에 셔츠는 1단계 후보가 아니어야 이 테스트가 의미가 있다"
+
+    made = []
+    for pair in outfit_mod.build_pairs(t, w, c, sex="여성")[:40]:
+        made += outfit_mod.add_top_layer(t, w, pair, c, sex="여성")
+    assert made, "추운 날 상의 두 겹이 안 만들어졌다"
+    shirt_under = [o for o in made
+                   if [p.item.name for p in o.by_slot("top")][0] == "셔츠"]
+    assert shirt_under, "셔츠를 속 상의로 쓴 코디가 없다"
+
+    one = shirt_under[0]
+    tops = one.by_slot("top")
+    assert tops[0].role == "" and tops[1].role == "top2"      # 속 · 겉 순서
+    assert tops[0].tier == tops[1].tier                       # 기온 순위도 겉을 따른다
+    # 따뜻함은 두 장 합 (+ 기본 0.08) — 한 장일 때보다 속 상의만큼 따뜻하다
+    without = one.with_pieces([p for p in one.pieces if p is not tops[0]])
+    assert round(one.outdoor_clo() - without.outdoor_clo(), 4) == tops[0].item.clo
+
+
+def test_top_layer_inner_keeps_upper_temp_limit(t):
+    """T-45 보완: 속 상의는 **최저 기온만** 무시한다 — 최고 기온 제한은 지킨다.
+
+    최저를 무시해야 셔츠 + 두꺼운 니트가 코트 아래로 나오고, 최고를 지켜야 긴팔
+    속 상의가 폭염에 나오지 않는다.
+    """
+    # 추운 날: 셔츠(12~22℃)가 속 상의로 들어온다
+    w_cold, c_cold = setup(t, -5, 2, sex="여성")
+    cold = [o for pair in outfit_mod.build_pairs(t, w_cold, c_cold, sex="여성")[:40]
+            for o in outfit_mod.add_top_layer(t, w_cold, pair, c_cold, sex="여성")]
+    assert any(o.by_slot("top")[0].item.name == "셔츠" for o in cold)
+
+    # 폭염: 긴팔 속 상의(셔츠 · 긴소매 티셔츠)는 안 들어온다
+    w_hot, c_hot = setup(t, 36, 40, sex="여성")
+    hot = [o for pair in outfit_mod.build_pairs(t, w_hot, c_hot, sex="여성")[:40]
+           for o in outfit_mod.add_top_layer(t, w_hot, pair, c_hot, sex="여성")]
+    for got in hot:
+        inner = got.by_slot("top")[0].item
+        assert w_hot.temp_max <= inner.temp_max + t.params["tier2_hotter"], inner.name
+
+
+def test_top_layer_skips_overshoot(t):
+    """T-47: 두 겹 합계가 목표 최고를 넘으면 만들지 않는다 (넘침만 막는다).
+
+    끄면 폭염에 셔츠 + 반소매 티셔츠(합계 0.48 · 목표 0.20~0.35)가 만들어진다.
+    추운 쪽 미달은 아우터가 채우므로 막지 않는다 — 추운 날 두 겹은 그대로 나온다.
+    """
+    w, c = setup(t, 36, 40, sex="여성")
+    pairs = outfit_mod.build_pairs(t, w, c, sex="여성")[:40]
+    made = [o for pair in pairs
+            for o in outfit_mod.add_top_layer(t, w, pair, c, sex="여성")]
+    for got in made:
+        assert got.outdoor_clo() <= w.target_clo_max
+
+    try:
+        config.TOP_LAYER_SKIP_OVERSHOOT = False
+        off = [o for pair in pairs
+               for o in outfit_mod.add_top_layer(t, w, pair, c, sex="여성")]
+    finally:
+        config.TOP_LAYER_SKIP_OVERSHOOT = True
+    assert len(off) > len(made), "끄면 넘치는 두 겹이 더 만들어진다"
+    assert any(o.outdoor_clo() > w.target_clo_max for o in off)
+
+    # 추운 날은 영향 없다 (미달은 아우터가 채운다)
+    w_cold, c_cold = setup(t, -5, 2, sex="여성")
+    cold = [o for pair in outfit_mod.build_pairs(t, w_cold, c_cold, sex="여성")[:40]
+            for o in outfit_mod.add_top_layer(t, w_cold, pair, c_cold, sex="여성")]
+    assert cold and all(o.outdoor_clo() < w_cold.target_clo_min for o in cold)
+
+
+def test_top_layer_keeps_single_top_shapes(t):
+    """T-46: 상의 두 겹을 켜도 한 장짜리 형태 목록은 그대로다 (가지 예산을 따로 쓴다)."""
+    w, c = setup(t, 14, 18, sex="여성")
+    try:
+        config.TOP_LAYER_ENABLED = False
+        off = outfit_mod.build(t, w, c, sex="여성")
+    finally:
+        config.TOP_LAYER_ENABLED = True
+    on = outfit_mod.build(t, w, c, sex="여성")
+    assert not [o for o in off if len(o.by_slot("top")) > 1]
+    assert [o for o in on if len(o.by_slot("top")) > 1]
+    assert [o.item_names for o in on if len(o.by_slot("top")) <= 1] == \
+        [o.item_names for o in off]
+
+
 # ---------------------------------------------------------------- 4단계
 
 def test_shoes_match_style(t):

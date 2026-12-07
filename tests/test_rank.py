@@ -278,13 +278,13 @@ def test_outer_key_falls_back_to_top(t):
 
 
 def test_relax_order_starts_with_first_slot_rules(t):
-    """1순위 자리만 막는 제약(T-33 멋 레이어드 · T-40 포인트)을 먼저 푼다.
+    """1순위 자리만 막는 제약(T-33 멋 레이어드 · T-40 포인트 · T-48 두 겹 등급)을 먼저 푼다.
 
     1순위 자리는 다른 제약이 아직 아무것도 안 걸려 있어(쓴 것이 없다) 이 둘만이
     그 자리를 막을 수 있다. 아우터가 그다음인 이유: 한파엔 쓸 수 있는 아우터가
     두셋뿐인 날이 있다.
     """
-    assert rank.RELAX_ORDER[:3] == ("style_layer", "point", "outer")
+    assert rank.RELAX_ORDER[:4] == ("style_layer", "point", "top_layer", "outer")
     assert "practical" not in rank.RELAX_ORDER
 
 
@@ -332,6 +332,31 @@ def test_point_never_first_in_tail_mode(t):
         config.POINT_WHERE = "always"
     assert got[0] is plain, "1순위가 포인트 코디가 됐다"
     assert got[1] is point, "2순위에는 포인트가 올라와야 한다"
+
+
+def test_top_layer_first_rank_needs_basic_grade(t):
+    """T-48: 상의 두 겹은 1순위에 '기본' 등급만 ('가능'은 2 · 3순위에서)."""
+    def two_tops(pair_id, grade, shoes):
+        base = fake(t, pair_id, pieces=[("top", "반소매 티셔츠"), ("bottom", "데님 팬츠"),
+                                        ("top", "얇은 니트")],
+                    colors=("흰색", "검정", "검정"), shoes=shoes)
+        return rank.score(t, outfit_mod.Outfit(
+            pair_id=pair_id, pieces=base.pieces, pair_grade="기본",
+            colors=base.colors, top_layer_grade=grade),
+            scored(t, base).warmth, wet=False)
+
+    possible = two_tops("C009", "가능", "가죽 스니커즈")
+    basic = two_tops("C033", "기본", "러닝화")
+    assert any("T-48" in r for r in possible.reasons)
+
+    got = rank.pick([possible, basic], count=2)
+    assert got[0] is basic, "1순위는 '기본' 등급 두 겹이어야 한다"
+    assert got[1] is possible
+
+    # 한 장짜리는 등급이 없어 이 제약을 안 받는다
+    single = scored(t, fake(t, "C001", shoes="로퍼"))
+    assert single.top_layer_grade is None
+    assert rank.pick([single], count=1)[0] is single
 
 
 def test_point_prefers_accent_color(t):
