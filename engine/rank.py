@@ -26,7 +26,7 @@ from . import color as color_mod
 from . import config
 from .load import Tables
 from .outfit import Outfit
-from .warmth import OK, Warmth, warmth_rank
+from .warmth import OK, Warmth, warmth_fit, warmth_rank
 from .weather import Weather
 
 
@@ -140,6 +140,8 @@ def score(tables: Tables, outfit: Outfit, warmth: Warmth, *,
         "point": _point_rank(tables, outfit),
         # T-30: 다른 기준이 다 같을 때만 보는 마지막 기준 (적당 > 조금 벗어남)
         "warmth": warmth_rank(warmth),
+        # T-50: 그래도 같으면 목표 한가운데에 더 가까운 쪽 (표 ID로 정해지지 않게)
+        "warmth_fit": warmth_fit(warmth),
         "id": outfit.pair_id,
     }
 
@@ -151,6 +153,8 @@ def score(tables: Tables, outfit: Outfit, warmth: Warmth, *,
                        f"({warmth.outdoor}) → 같은 조건이면 뒤로 (T-30)")
     if key["pair_grade"] == 0:
         reasons.append("상하의가 '기본' 조합")
+    reasons.append(f"따뜻함이 목표 한가운데에서 {key['warmth_fit']:.2f} 떨어짐 "
+                   f"→ 같은 조건이면 가까운 쪽이 앞 (T-50)")
     if key["tier2"]:
         reasons.append(f"적정 기온을 조금 벗어난 2순위 아이템 {key['tier2']}개 → 순위 낮춤 (T-01)")
     if key["color_challenge"] == 0:

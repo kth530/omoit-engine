@@ -56,15 +56,40 @@ def test_basic_beats_possible(t):
 
 
 def test_warmth_is_the_last_rank_key(t):
-    """T-28 · T-30: 따뜻함은 먼저 거르는 조건이고, 정렬에서는 맨 뒤(ID 바로 앞)."""
+    """T-28 · T-30 · T-50: 따뜻함은 먼저 거르는 조건이고, 정렬에서는 맨 뒤(ID 바로 앞)."""
     assert config.RANK_KEYS[0] == "pair_grade"
-    assert config.RANK_KEYS[-2:] == ("warmth", "id")
+    assert config.RANK_KEYS[-3:] == ("warmth", "warmth_fit", "id")
     w_cold = weather.read(t, temp_min=5, temp_max=5)
     cold = rank.score(t, fake(t, "C009", grade="기본"),
                       warmth_mod.judge(t, w_cold, fake(t, "C009")), wet=False)
     warm = scored(t, fake(t, "C999", grade="가능"), temp=18)
     # '기본'이 '가능'보다 앞 — 따뜻함이 순서를 뒤집지 않는다
     assert cold.sort_key < warm.sort_key
+
+
+def test_warmth_fit_breaks_ties_before_table_id(t):
+    """T-50: 다른 기준이 같으면 목표 한가운데에 가까운 쪽이 앞 (표 ID로 정해지지 않게).
+
+    같은 구간 안에서는 '적당'끼리 전부 동률이라 예전에는 조합 ID가 순서를 정했다 —
+    기온이 달라도 같은 코디가 1순위에 올라온 원인 (상황 30개 중 14개).
+    """
+    w = weather.read(t, temp_min=18, temp_max=18)
+    middle = (w.target_clo_min + w.target_clo_max) / 2
+
+    class Fake:
+        indoor = warmth_mod.OK
+        outdoor = warmth_mod.OK
+        heattech_counts = False
+        target = (w.target_clo_min, w.target_clo_max)
+
+        def __init__(self, clo):
+            self.outdoor_clo = clo
+
+    near, far = Fake(middle), Fake(w.target_clo_max)
+    assert warmth_mod.warmth_fit(near) == 0.0
+    assert warmth_mod.warmth_fit(near) < warmth_mod.warmth_fit(far)
+    # 구간을 벗어난 쪽은 어떤 '적당'보다도 멀다
+    assert warmth_mod.warmth_fit(Fake(w.target_clo_max + 0.1)) > warmth_mod.warmth_fit(far)
 
 
 def test_wearable_filters_not_ranks(t):

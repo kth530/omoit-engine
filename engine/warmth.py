@@ -165,6 +165,18 @@ def wearable(warmth: Warmth, weather: Weather) -> bool:
     return warmth.off_by <= config.WARMTH_ALLOWED_GAP
 
 
+def warmth_fit(warmth: Warmth) -> float:
+    """목표 따뜻함 한가운데에서 얼마나 떨어졌나 (작을수록 그 기온에 딱 맞는다).
+
+    T-50: `warmth_rank()`는 '적당 / 조금 벗어남' 두 단계뿐이라, 같은 구간 안에서는
+    24℃든 33℃든 전부 '적당'으로 동률이 됐다. 그 결과 1순위가 표 ID 순서로 정해져
+    기온이 달라도 같은 코디가 올라왔다 (30개 상황 중 14개). 한가운데와의 거리를
+    마지막 기준으로 두어 **더 딱 맞는 쪽**을 앞세운다.
+    """
+    low, high = warmth.target
+    return round(abs(warmth.outdoor_clo - (low + high) / 2), config.WARMTH_FIT_DIGITS)
+
+
 def warmth_rank(warmth: Warmth, *, heattech_gap: float = 0.0) -> int:
     """적당 0 < 조금 벗어남 1 < 많이 벗어남 2.
 
