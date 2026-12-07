@@ -27,6 +27,7 @@ sys.path.insert(0, str(ROOT))
 
 from engine import config, load                      # noqa: E402
 from engine.recommend import Request, recommend      # noqa: E402
+import review_notes                                  # noqa: E402
 
 OUT = ROOT / "review" / "engine_v0_review.xlsx"
 OUT_NO_PC = ROOT / "review" / "engine_v0_review_no_pc.xlsx"
@@ -118,6 +119,32 @@ def main(out: Path | None = None, *, no_pc: bool = False) -> int:
     where = out.relative_to(ROOT) if out.is_relative_to(ROOT) else out
     print(f"{where} — 상황 {len(SITUATIONS)}개 · 코디 {rows}개")
     return 0
+
+
+def _note_cells(notes: dict, number: int, rank: int, by_slot: dict) -> list[str]:
+    """노란 칸 다섯 개 — `review/case_notes.csv`에 적어 둔 케이스 메모를 넣는다.
+
+    메모를 적을 때의 코디가 지금과 다르면 '무엇이 이상한지' 뒤에 그 코디를 붙인다 —
+    그 메모가 지금 코디에 대한 것인지 사람이 판단할 수 있게.
+    """
+    note = notes.get((number, rank))
+    if not note:
+        return ["", "", "", "", ""]
+    what = str(note.get("무엇이 이상한지", "") or "")
+    before = str(note.get("메모를 적을 때의 코디", "") or "").strip()
+    now = " + ".join(" · ".join(by_slot.get(slot, []))
+                     for slot in ("outer", "top", "inner", "dress", "bottom")
+                     if by_slot.get(slot))
+    if before and _plain(before) != _plain(now):
+        what = (what + "\n(메모를 적을 때의 코디: " + before + ")").strip()
+    return [str(note.get("이상함", "") or ""), what,
+            str(note.get("고칠 곳 (엔진 / 표)", "") or ""),
+            str(note.get("태현", "") or ""), str(note.get("장원", "") or "")]
+
+
+def _plain(text: str) -> str:
+    """코디 글자를 느슨하게 비교하려고 띄어쓰기 · 줄바꿈 · 구분자를 지운다."""
+    return "".join(text.split()).replace("·", "").replace("+", "")
 
 
 def _request(situation) -> Request:
@@ -293,6 +320,10 @@ def _outfits(sheet, results) -> None:
 
     맨 오른쪽 노란 칸은 두 사람이 적는 곳이다. '고칠 곳'을 엔진 · 표로 나눠 적게 한
     이유는 섞이면 반영할 때 헷갈려서다 (engine-design 7장).
+
+    **그 노란 칸은 `review/case_notes.csv`에서 채운다** — 이 시트는 자동 생성이라 다시
+    뽑으면 손으로 적은 것이 날아가기 때문이다. 적은 뒤 `python scripts/review_notes.py
+    --from-sheet`로 CSV에 모으면 그다음부터는 다시 뽑아도 남는다.
     """
     slot_cols = [SLOT_LABEL[s] for s in SLOT_ORDER]
     headers = (["번호", "상황", "성별", "피부 · 퍼컬", "선호 스타일", "순위", "조합 ID"]
@@ -303,6 +334,7 @@ def _outfits(sheet, results) -> None:
     check_from = len(headers) - 4
     _write_header(sheet, headers, check_from=check_from)
 
+    notes = review_notes.load_notes(review_notes.NOTES)
     row = 2
     for number, situation, result in results:
         temp_min, temp_max, sex, skin, pc, styles, wet = situation
@@ -331,7 +363,7 @@ def _outfits(sheet, results) -> None:
                    " / ".join(outfit["message_texts"]),
                    "\n".join(outfit["reasons"]),
                    " · ".join(f"{k}={v}" for k, v in outfit["rank_key"].items())]
-                + ["", "", "", "", ""])
+                + _note_cells(notes, number, outfit["rank"], by_slot))
             for col, value in enumerate(values, start=1):
                 cell = sheet.cell(row=row, column=col, value=value)
                 cell.border = BORDER

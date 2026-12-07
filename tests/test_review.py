@@ -1,5 +1,6 @@
 """검수 시트 — 대표 상황이 실제로 전 구간을 덮나, 시트가 같게 나오나."""
 
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -124,6 +125,64 @@ def test_no_pc_sheet(tmp_path):
     assert _snapshot(load_workbook(OUT)) != _snapshot(fresh)
 
 
+def test_case_notes_round_trip(tmp_path):
+    """케이스 메모가 시트 → CSV → 시트로 돌아온다 (시트를 다시 뽑아도 남는다).
+
+    검수 시트는 자동 생성이라 다시 뽑으면 손으로 적은 것이 날아간다. 그래서 메모의
+    원본은 review/case_notes.csv에 두고 시트를 만들 때 거기서 채운다.
+    """
+    import review_notes
+    from openpyxl import load_workbook
+
+    sheet = tmp_path / "a.xlsx"
+    subprocess.run([sys.executable, "scripts/make_review_sheet.py", str(sheet)],
+                   cwd=ROOT, check=True, capture_output=True)
+    book = load_workbook(sheet)
+    ws = book["코디"]
+    head = [c.value for c in ws[1]]
+    columns = {name: head.index(name) + 1 for name in
+               ("번호", "순위", "이상함", "무엇이 이상한지", "고칠 곳 (엔진 / 표)")}
+    target = next(r for r in range(2, ws.max_row + 1)
+                  if (ws.cell(r, columns["번호"]).value,
+                      ws.cell(r, columns["순위"]).value) == (3, 2))
+    ws.cell(target, columns["이상함"], "O")
+    ws.cell(target, columns["무엇이 이상한지"], "시험용 메모")
+    ws.cell(target, columns["고칠 곳 (엔진 / 표)"], "엔진")
+    book.save(sheet)
+
+    notes_csv = tmp_path / "case_notes.csv"
+    saved = review_notes.NOTES
+    try:
+        review_notes.NOTES = notes_csv
+        assert review_notes.from_sheet(sheet) == 1
+        notes = review_notes.load_notes(notes_csv)
+        assert (3, 2) in notes and len(notes) == 1          # 적은 줄만 담는다
+        assert notes[(3, 2)]["무엇이 이상한지"] == "시험용 메모"
+        assert notes[(3, 2)]["메모를 적을 때의 코디"]        # 그때 코디도 같이
+        # 다시 뽑아도 그 줄에 메모가 붙는다
+        again = tmp_path / "b.xlsx"
+        subprocess.run([sys.executable, "scripts/make_review_sheet.py", str(again)],
+                       cwd=ROOT, check=True, capture_output=True,
+                       env={**os.environ, "OMOIT_CASE_NOTES": str(notes_csv)})
+        ws2 = load_workbook(again)["코디"]
+        row = next(r for r in ws2.iter_rows(min_row=2, values_only=True)
+                   if (r[columns["번호"] - 1], r[columns["순위"] - 1]) == (3, 2))
+        assert row[-5] == "O" and "시험용 메모" in str(row[-4])
+    finally:
+        review_notes.NOTES = saved
+
+
+# '코디' 시트 맨 오른쪽 노란 칸 — 사람이 적는 곳이라 대조에서 뺀다.
+# 메모의 원본은 review/case_notes.csv이고, 시트에 손으로 적어도 테스트가 깨지지 않게 한다
+# (적은 것은 `python scripts/review_notes.py --from-sheet`로 CSV에 모은다).
+NOTE_COLUMNS = 5
+
+
 def _snapshot(book):
-    return {name: [[c.value for c in row] for row in book[name].iter_rows()]
-            for name in book.sheetnames}
+    out = {}
+    for name in book.sheetnames:
+        rows = [[c.value for c in row] for row in book[name].iter_rows()]
+        if name == "코디":
+            rows = [row[:-NOTE_COLUMNS] for row in rows]
+        out[name] = rows
+    return out

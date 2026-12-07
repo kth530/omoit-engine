@@ -4,6 +4,7 @@
 - `make_review_sheet.py`: 상황 30개 → `review/engine_v0_review.xlsx` (`--no-pc`면 퍼컬을 '모름'으로 돌린 시트).
 - `compare_runs.py`: 기준 커밋 ↔ 지금 코드 (또는 `--pc-off`로 퍼컬 있음 ↔ 없음)를 표로 비교. **엔진을 고치면 먼저 이걸 돌려 몇 줄이 바뀌는지 본다.**
 - `make_direction_draft.py`: 03 '조건' 방향 → `docs/` 초안. 엑셀에 '상의 쪽 색' 열이 생기면 이 스크립트를 지운다 (T-14).
+- `review_notes.py`: 케이스별 검수 메모를 `review/case_notes.csv`에 모은다 (`--from-sheet` · `--from-viewer` · `--list`). 검수 시트는 자동 생성이라 노란 칸에 적은 것이 재생성 때 날아간다 — 이 CSV가 메모의 원본이다.
 - `edit_excel.py`: **사용자가 요청할 때만** 쓴다 (AGENTS 1번). openpyxl로 엑셀을 저장하는 것은 금지.
 - 엑셀은 읽기만 한다. `data/build/`는 이 폴더의 스크립트로만 만든다.
 - **같은 엑셀이면 같은 바이트가 나와야 한다** — 키 순서를 고정하고 시각 · 랜덤을 쓰지 않는다. 두 번 돌려 `git diff`가 비는지 확인한다.

@@ -9,16 +9,24 @@
 '이상함'과 메모는 review/notes.csv에 쌓인다.
 
 **클라우드(Streamlit Community Cloud)에서는 파일 저장이 남지 않는다** — 앱이 쉬거나
-다시 뜨면 사라진다. 그래서 클라우드에서는 메모 저장 대신 GitHub 이슈
-('검수 메모' 템플릿)로 안내한다. 판정은 `on_cloud()`가 한다.
+다시 뜨면 사라진다 (`on_cloud()`가 판정한다). 그래서 메모를 남기는 길이 셋이다.
+
+1. **토큰이 있으면** (앱 Secrets의 `github_token` 또는 환경변수 `GITHUB_TOKEN`) —
+   저장을 누르면 **GitHub '검수' 이슈가 바로 올라간다.** 사람이 GitHub에서 'Submit'을
+   다시 누르지 않아도 된다.
+2. 토큰이 없고 클라우드면 — 칸이 채워진 **이슈 작성 화면 링크**를 준다 (지금까지의 방식).
+3. 토큰이 없고 로컬이면 — `review/notes.csv`에 쌓고,
+   `python scripts/review_notes.py --from-viewer`로 `review/case_notes.csv`에 모은다.
 """
 
 from __future__ import annotations
 
 import csv
+import json
 import os
 import sys
 import urllib.parse
+import urllib.request
 from datetime import datetime
 from pathlib import Path
 
@@ -56,6 +64,80 @@ def on_cloud() -> bool:
     if os.environ.get("OMOIT_CLOUD") == "1":
         return True
     return str(ROOT).startswith("/mount/src")
+
+
+def github_token() -> str | None:
+    """이슈를 자동으로 올릴 때 쓰는 토큰. 없으면 None (그럼 수동 링크로 안내한다).
+
+    클라우드는 앱 Settings → Secrets에, 로컬은 `.streamlit/secrets.toml`이나
+    환경변수 `GITHUB_TOKEN`에 둔다. 저장소에는 넣지 않는다 (.gitignore).
+    """
+    token = os.environ.get("GITHUB_TOKEN")
+    if token:
+        return token
+    # secrets.toml이 없는데 st.secrets를 건드리면 화면에 빨간 안내가 뜬다 — 먼저 확인한다
+    places = [Path.home() / ".streamlit" / "secrets.toml",
+              ROOT / ".streamlit" / "secrets.toml"]
+    if not any(place.exists() for place in places):
+        return None
+    try:
+        value = st.secrets.get("github_token")
+    except Exception:                                    # noqa: BLE001
+        return None
+    return str(value) if value else None
+
+
+def post_issue(title: str, body: str, *, token: str) -> str:
+    """GitHub에 '검수' 이슈 하나를 만들고 주소를 돌려준다 (실패하면 예외).
+
+    뷰어에서 저장을 누르면 바로 올라가게 하려고 API를 직접 부른다 — 사람이 GitHub에서
+    'Submit'을 다시 누르지 않아도 된다.
+    """
+    payload = json.dumps({"title": title, "body": body,
+                          "labels": ["검수"]}).encode("utf-8")
+    request = urllib.request.Request(
+        f"https://api.github.com/repos/{REPO}/issues", data=payload,
+        headers={"Authorization": f"Bearer {token}",
+                 "Accept": "application/vnd.github+json",
+                 "Content-Type": "application/json",
+                 "User-Agent": "omoit-viewer"})
+    with urllib.request.urlopen(request, timeout=20) as response:
+        return json.loads(response.read())["html_url"]
+
+
+def issue_title(request, rows, *, situation: int | None) -> str:
+    """이슈 제목 — 어느 상황인지 + 첫 메모 앞머리."""
+    where = f"상황 {situation}" if situation else "직접 입력"
+    ranks = " · ".join(f"{outfit['rank']}" for outfit, _ in rows)
+    first = next((memo for _, memo in rows if memo), "이상함")
+    return f"[검수] {where} {ranks}순위 — {first[:40]}"
+
+
+def issue_body(request, rows, *, situation: int | None, note_mode: str) -> str:
+    """'검수 메모' 이슈 본문 — 템플릿(.github/ISSUE_TEMPLATE)의 칸 이름을 그대로 쓴다.
+
+    `rows`는 `[(코디, 메모)]`다. 코디마다 이슈를 따로 만들면 "이하 동문" 같은 메모가
+    혼자 읽히지 않아서, **상황 하나를 이슈 하나로 묶는다** (2026-12-07 검수에서 정함).
+    """
+    where = f"상황 {situation}" if situation else "직접 입력"
+    ranks = ("세 벌 모두" if len(rows) == 3
+             else " · ".join(f"{outfit['rank']}순위" for outfit, _ in rows))
+    blank = "(뷰어에서 '이상함'만 찍음)"
+    return "\n\n".join([
+        "### 상황",
+        f"{where} · 아침 {request.temp_min}℃ / 낮 {request.temp_max}℃ · "
+        f"{request.sex} · {request.skin} · 퍼컬 {request.personal_color}"
+        + (" · 비 · 눈" if request.wet else ""),
+        "### 순위", ranks,
+        "### 코디",
+        "\n".join(f"- **{outfit['rank']}순위** `{outfit['pair_id']}` — "
+                  f"{adapter.summary(outfit)}" for outfit, _ in rows),
+        "### 무엇이 어색한지",
+        "\n\n".join(f"**{outfit['rank']}순위** — {memo or blank}"
+                     for outfit, memo in rows),
+        "### 고칠 곳", "모르겠다 — 같이 봐 주세요",
+        "### 어디서 봤는지", f"뷰어 · {note_mode}",
+    ])
 
 
 def issue_url(request, outfit, *, situation: int | None, note_mode: str) -> str:
@@ -205,12 +287,14 @@ def main() -> None:
                       each.personal_color, tuple(each.styles),
                       f"{point_mode}-{config.POINT_ENABLED}")
             entries.append((index, each, one["result"]))
-        subtitle = ("검수 시트 상황 30개 × 코디 3개"
+        subtitle = (f"상황 {picked} / {len(sits)}"
                     + (" · 퍼스널컬러 있음" if use_pc else " · 퍼스널컬러 끔(모두 '모름')")
                     + f" · 포인트 {point_where}"
-                    + ". 왼쪽에서 상황을 고르거나 페이지 안 ← → 로 넘기고, "
-                      "이상한 코디는 왼쪽에서 메모하세요.")
-        show_nav = show_stats = True
+                    + ". 상황은 **왼쪽 ← 이전 / 다음 →** 으로 넘기세요.")
+        # 그림 안의 ← → 는 iframe 안에서만 돌아서 왼쪽 메모 칸이 따라오지 않는다
+        # (상황 5를 보면서 상황 1에 메모가 달린다) — 넘기는 길을 왼쪽 하나로 둔다.
+        show_nav = False
+        show_stats = True
     else:
         entries = [(1, request, result)]
         subtitle = ("왼쪽 조건으로 엔진이 방금 고른 코디 3개. "
@@ -230,7 +314,8 @@ def main() -> None:
         components.html(html, height=1500, scrolling=True)
 
     with notes:
-        st.markdown("### 검수 메모")
+        st.markdown(f"### 검수 메모 — 상황 {picked}"
+                    if mode == "검수 시트 상황 30개" else "### 검수 메모")
         weather = result["weather"]
         st.caption(f"{request.temp_min}~{request.temp_max}℃ · {weather['band']} · "
                    f"아우터 {weather['outer_need']} · 목표 "
@@ -239,19 +324,61 @@ def main() -> None:
             st.info(" / ".join(t.messages[code]["text"] for code in result["messages"]
                                if code in t.messages))
 
+        note_mode = mode + (("" if mode != "검수 시트 상황 30개"
+                             else (" · 퍼컬 켬" if use_pc else " · 퍼컬 끔")))
+        situation_no = picked if mode == "검수 시트 상황 30개" else None
+        token = github_token()
+
+        if token:
+            # 토큰이 있으면 저장을 누르는 것만으로 GitHub 이슈가 올라간다
+            st.caption("이 상황의 1 · 2 · 3순위를 이슈 **하나**로 올립니다 "
+                       "('검수' 라벨). 메모를 적었거나 '이상함'을 켠 코디만 들어갑니다.")
+            with st.form(f"issue-{mode}{pc_tag}-{picked}", clear_on_submit=True):
+                rows = []
+                for outfit in result["outfits"]:
+                    st.markdown(f"**{outfit['rank']}순위 · {outfit['pair_id']}**")
+                    st.caption(adapter.summary(outfit))
+                    flagged = st.checkbox("이상함",
+                                          key=f"gf{pc_tag}{picked}-{outfit['rank']}")
+                    memo = st.text_area(
+                        "메모", key=f"gm{pc_tag}{picked}-{outfit['rank']}", height=68,
+                        placeholder="무엇이 어색한지 (예: 신발이 늘 스니커즈)",
+                        label_visibility="collapsed")
+                    rows.append((outfit, flagged, memo))
+                    st.divider()
+                if st.form_submit_button("GitHub 이슈로 올리기", type="primary",
+                                         use_container_width=True):
+                    keep = [(o, m.strip()) for o, f, m in rows if f or m.strip()]
+                    if not keep:
+                        st.warning("'이상함'을 켜거나 메모를 적은 코디가 없다")
+                    else:
+                        try:
+                            link = post_issue(
+                                issue_title(request, keep, situation=situation_no),
+                                issue_body(request, keep, situation=situation_no,
+                                           note_mode=note_mode),
+                                token=token)
+                        except Exception as error:            # noqa: BLE001
+                            st.error(f"이슈를 못 올렸다: {error}")
+                            st.link_button(
+                                "대신 이슈 작성 화면 열기",
+                                issue_url(request, keep[0][0], situation=situation_no,
+                                          note_mode=note_mode))
+                        else:
+                            st.success(f"{len(keep)}개 코디를 이슈 하나로 올렸다 → {link}")
+            return
+
         if on_cloud():
-            # 클라우드에서는 파일이 남지 않는다 → 이슈로 남기게 안내한다
-            st.info("여기(클라우드)에서는 메모가 저장되지 않아요. 이상한 코디는 아래 "
-                    "**'검수 메모' 이슈 열기**로 남겨 주세요 — 칸이 채워진 채로 열립니다.")
-            note_mode = mode + (("" if mode != "검수 시트 상황 30개"
-                                 else (" · 퍼컬 켬" if pc_tag == "pc" else " · 퍼컬 끔")))
+            # 토큰이 없고 클라우드면 파일이 안 남는다 → 이슈 작성 화면으로 안내
+            st.info("여기(클라우드)에서는 메모가 저장되지 않아요. 아래 **'검수 메모 이슈 열기'**"
+                    "로 남겨 주세요 — 칸이 채워진 채로 열립니다. (앱 Secrets에 "
+                    "`github_token`을 넣으면 저장만 눌러도 바로 올라갑니다.)")
             for outfit in result["outfits"]:
                 st.markdown(f"**{outfit['rank']}순위 · {outfit['pair_id']}**")
                 st.code(adapter.summary(outfit), language=None)
                 st.link_button(
                     "검수 메모 이슈 열기",
-                    issue_url(request, outfit,
-                              situation=picked if mode == "검수 시트 상황 30개" else None,
+                    issue_url(request, outfit, situation=situation_no,
                               note_mode=note_mode),
                     use_container_width=True)
                 st.divider()
@@ -299,6 +426,8 @@ def main() -> None:
                     st.warning("'이상함'을 켜거나 메모를 적은 코디가 없다")
 
         if NOTES.exists():
+            st.caption("케이스별로 남기려면: `python scripts/review_notes.py --from-viewer` "
+                       "→ review/case_notes.csv (커밋하면 검수 시트를 다시 뽑아도 남는다)")
             with st.expander(f"지금까지 쌓인 메모 ({NOTES.name})"):
                 with NOTES.open(encoding="utf-8-sig") as handle:
                     saved = list(csv.DictReader(handle))

@@ -8,3 +8,6 @@ __pycache__/
 
 # 뷰어에서 찍는 검수 메모 (사람마다 다르고 커밋하지 않는다)
 review/notes.csv
+
+# 뷰어가 쓰는 토큰 (GitHub 이슈 자동 등록) — 저장소에 넣지 않는다
+.streamlit/secrets.toml

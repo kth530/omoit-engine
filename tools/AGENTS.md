@@ -6,4 +6,5 @@
 - **뷰어에서 안 쓰는 칸은 지우지 말고 `hidden`으로 숨긴다.** 지우면 템플릿의 `getElementById(...)`가 null에서 터져 스크립트가 통째로 멈춘다.
 - 엔진을 직접 부른다 (`recommend()`). 뷰어에서 추천 규칙을 손대지 않는다 — 규칙은 `engine/`에만 있다.
 - `viewer/requirements.txt`는 **클라우드 배포용**이다. Streamlit Community Cloud는 진입 파일 폴더 → 저장소 뿌리 순서로 의존성 파일을 찾고 처음 하나만 쓴다. 로컬은 `requirements-dev.txt`를 쓴다.
-- 클라우드에서는 파일이 남지 않는다 — `on_cloud()`가 참이면 메모 저장을 숨기고 GitHub 이슈로 안내한다. `review/notes.csv`는 커밋하지 않는다.
+- 클라우드에서는 파일이 남지 않는다. 메모를 남기는 길이 셋이다 — ① `github_token`이 있으면 저장을 누르면 **GitHub '검수' 이슈가 바로 올라간다**(API 직접 호출) ② 토큰 없이 클라우드면 칸이 채워진 이슈 작성 화면 링크 ③ 로컬이면 `review/notes.csv`. 토큰은 앱 Secrets · `.streamlit/secrets.toml` · 환경변수 `GITHUB_TOKEN` 중 하나에 두고 **저장소에 넣지 않는다**.
+- `review/notes.csv`는 커밋하지 않는다 (케이스별 메모는 `scripts/review_notes.py`로 `review/case_notes.csv`에 모은다).
