@@ -13,15 +13,17 @@
 
 from __future__ import annotations
 
+from engine.outfit import ACC_TEMP_FORMS, acc_temp_readable
+
 from . import sheet
 
 SRC = "data/source/02_outfit_combos.xlsx"
 
 
-def convert(warn=None) -> dict[str, dict]:   # noqa: ARG001 (다른 변환과 같은 모양)
-    """02는 경고를 내지 않는다 — 엑셀 v1.1에서 이름이 01과 맞아 임시 정규화가 없어졌다."""
+def convert(warn=None) -> dict[str, dict]:
+    """02를 읽어 JSON으로. 붙이는 기온 문구를 엔진이 읽을 수 있는지만 경고한다."""
     wb = sheet.load(SRC)
-    return {
+    out = {
         "02_style_fit": _style_fit(wb),
         "02_item_styles": _item_styles(wb),
         "02_pairs": _pairs(wb),
@@ -33,6 +35,24 @@ def convert(warn=None) -> dict[str, dict]:   # noqa: ARG001 (다른 변환과 �
         "02_acc_rules": _acc_rules(wb),
         "02_color_slots": _color_slots(wb),
     }
+    _check_acc_temp(out["02_acc_rules"]["entries"], warn)
+    return out
+
+
+def _check_acc_temp(entries: dict, warn=None) -> None:
+    """붙이는 기온 문구를 엔진이 못 읽으면 경고한다.
+
+    못 읽는 문구는 그 소품이 **아무 말 없이 안 붙는다** — 결과만 봐서는 이유를 알 수 없어
+    여기서 드러낸다 (12/7). 읽는 꼴은 engine/outfit.py의 ACC_TEMP_FORMS.
+    """
+    if warn is None:
+        return
+    odd = [f"{name}: {row['temp_rule']!r}" for name, row in entries.items()
+           if row.get("temp_rule") and not acc_temp_readable(row["temp_rule"])]
+    if odd:
+        warn("B4", "02 '신발 · 소품' 붙이는 기온을 엔진이 못 읽는다 "
+                   f"(그 소품은 안 붙는다) — {' / '.join(odd)}. "
+                   f"쓸 수 있는 꼴: {' · '.join(ACC_TEMP_FORMS)}")
 
 
 def _style_cols(idx: dict[str, int]) -> dict[str, int]:

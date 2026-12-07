@@ -509,6 +509,25 @@ def test_gloves_optional(t):
     assert gloves and gloves[0].optional is True        # D-11
 
 
+def test_acc_temp_rule_forms():
+    """02 '신발 · 소품' 붙이는 기온 문구를 네 가지 꼴로 읽는다.
+
+    '이상'은 12/7까지 못 읽어서 **그 소품이 아무 말 없이 안 붙었다** — 읽게 고치고,
+    못 읽는 문구는 변환이 경고(B4)로 드러낸다.
+    """
+    ok = outfit_mod.acc_temp_ok
+    assert ok("모든 기온", -20) and ok("모든 기온", 40)
+    assert ok("8℃ 이하", 8) and ok("8℃ 이하", -3) and not ok("8℃ 이하", 9)
+    assert ok("25℃ 이상", 25) and ok("25℃ 이상", 36) and not ok("25℃ 이상", 24)
+    assert ok("9~19℃", 9) and ok("9~19℃", 19) and not ok("9~19℃", 20)
+    # 읽을 수 없는 문구는 안 붙인다 (예전과 같다) — 대신 변환이 경고한다
+    assert not ok("봄 · 가을에만", 15) and not ok(None, 15)
+
+    readable = outfit_mod.acc_temp_readable
+    assert all(readable(r) for r in ("모든 기온", "8℃ 이하", "25℃ 이상", "9~19℃"))
+    assert not readable("봄 · 가을에만") and not readable(None) and not readable("℃ 이상")
+
+
 def test_cap_not_on_formal(t):
     w, c = setup(t, 14, 18)
     pairs = outfit_mod.build_pairs(t, w, c, sex="공용")

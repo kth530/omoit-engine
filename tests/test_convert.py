@@ -286,6 +286,20 @@ def test_checks_in_meta(build):
     assert set(codes) == {"C1", "C2", "C3", "C4", "C5"}
 
 
+def test_acc_temp_warning(build):
+    """엔진이 못 읽는 붙이는 기온 문구는 변환이 B4로 경고한다 (지금 표에는 없다)."""
+    from convert.c02 import _check_acc_temp
+
+    assert all(w["code"] != "B4" for w in build["_meta"]["warnings"])
+
+    got = []
+    _check_acc_temp({"볼캡": {"temp_rule": "20℃ 이상"},
+                     "비니": {"temp_rule": "봄 · 가을에만"}},
+                    lambda code, message: got.append((code, message)))
+    assert len(got) == 1 and got[0][0] == "B4"
+    assert "비니" in got[0][1] and "볼캡" not in got[0][1]   # '이상'은 이제 읽는다
+
+
 def test_data_versions_match_decisions(build):
     versions = build["_meta"]["data_versions"]
     assert set(versions) == {

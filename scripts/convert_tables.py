@@ -18,6 +18,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(ROOT))      # 변환이 엔진의 '붙이는 기온' 해석을 그대로 쓴다
 
 from convert import c01, c02, c03, c04, checks  # noqa: E402
 

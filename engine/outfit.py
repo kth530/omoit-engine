@@ -538,8 +538,17 @@ def add_shoes(tables: Tables, outfit: Outfit, cands, *, sex: str) -> list[Outfit
     return out or [outfit]
 
 
-def _acc_temp_ok(rule: str | None, temp: float) -> bool:
-    """'8℃ 이하' · '4℃ 이하' · '11℃ 이하' · '9~19℃' · '모든 기온' 같은 문구를 읽는다."""
+# 02 '신발 · 소품' 붙이는 기온으로 쓸 수 있는 꼴 (사람이 엑셀에 적는 말)
+ACC_TEMP_FORMS = ("모든 기온", "N℃ 이하", "N℃ 이상", "N~M℃")
+
+
+def acc_temp_ok(rule: str | None, temp: float) -> bool:
+    """02 '신발 · 소품'의 붙이는 기온 문구를 읽는다 (읽을 수 없으면 안 붙인다).
+
+    읽는 꼴은 `ACC_TEMP_FORMS`에 적어 둔 네 가지다. **못 읽는 문구는 조용히 안 붙던 것을
+    변환 단계에서 경고로 드러낸다** (`scripts/convert/c02.py`) — '20℃ 이상'처럼 적어 두면
+    그 소품이 통째로 사라지는데 결과만 봐서는 이유를 알 수 없었다 (12/7).
+    """
     if not rule:
         return False
     text = rule.replace(" ", "")
@@ -547,9 +556,31 @@ def _acc_temp_ok(rule: str | None, temp: float) -> bool:
         return True
     if "이하" in text:
         return temp <= float(text.split("℃")[0])
+    if "이상" in text:
+        return temp >= float(text.split("℃")[0])
     if "~" in text:
         lo, hi = text.split("℃")[0].split("~")
         return float(lo) <= temp <= float(hi)
+    return False
+
+
+def acc_temp_readable(rule: str | None) -> bool:
+    """이 문구를 `acc_temp_ok`가 읽을 수 있나 (변환 단계의 경고용)."""
+    if not rule:
+        return False
+    text = rule.replace(" ", "")
+    if "모든기온" in text:
+        return True
+    try:
+        if "이하" in text or "이상" in text:
+            float(text.split("℃")[0])
+            return True
+        if "~" in text:
+            lo, hi = text.split("℃")[0].split("~")
+            float(lo), float(hi)
+            return True
+    except ValueError:
+        return False
     return False
 
 
@@ -576,7 +607,7 @@ def add_accessories(tables: Tables, weather: Weather, outfit: Outfit, cands, *,
             continue                                   # D-11: 메시지로만
         item = by_name[name].item
         temp = weather.temp_min
-        if not _acc_temp_ok(rule["temp_rule"], temp):
+        if not acc_temp_ok(rule["temp_rule"], temp):
             continue
 
         if item.slot == "모자":
