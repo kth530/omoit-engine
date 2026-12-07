@@ -24,6 +24,25 @@ def build_one(t, temp_min, temp_max, sex="공용", pick=None):
     return built[0]
 
 
+def test_recolor_before_dropping_the_outfit(t):
+    """T-53: 같은 색이 겹치면 **색을 먼저 바꿔 본다** — 코디 자체가 밀려나지 않게.
+
+    색만 바꾼 변형이 하나라도 있으면 그것만 쓰고, 하나도 없을 때만 같은 색인 채로 둔다.
+    끄고 켜서 이 규칙이 실제로 거르는지 본다 (상황 4 · 11 검수에서 나온 요구).
+    """
+    one = build_one(t, 6, 10, pick=lambda o: o.has_outer)
+    got = color.apply(t, one, skin="중간 피부", personal_color="모름")
+    assert got, "색을 하나도 못 입히면 이 테스트가 뜻이 없다"
+    assert all(color.same_color_hits(o, o.colors) == 0 for o in got)
+
+    config.SAME_COLOR_PREFER_RECOLOR = False
+    try:
+        loose = color.apply(t, one, skin="중간 피부", personal_color="모름")
+    finally:
+        config.SAME_COLOR_PREFER_RECOLOR = True
+    assert len(loose) >= len(got)
+
+
 # ------------------------------------------------- 칸별 허용 색 (R9 · T-13)
 
 def test_palettes_follow_sheet(t, palettes):

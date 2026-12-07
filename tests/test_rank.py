@@ -121,6 +121,16 @@ def test_same_color_outer_and_top_goes_back(t):
     assert keys.index("tier2") < keys.index("same_color") < keys.index("color_challenge")
 
 
+def test_same_color_counts_top_layers(t):
+    """T-53: 상의를 두 겹 입었는데 속 · 겉이 같은 색이면 1점 더 (겹친 게 안 보인다)."""
+    two_tops = [("top", "셔츠"), ("top", "두꺼운 니트"), ("bottom", "데님 팬츠")]
+    same = fake(t, "C009", pieces=two_tops, colors=("검정", "검정", "진청"))
+    mixed = fake(t, "C009", pieces=two_tops, colors=("흰색", "검정", "진청"))
+    assert color_mod.same_color_hits(same, same.colors) == 1
+    assert color_mod.same_color_hits(mixed, mixed.colors) == 0
+    assert scored(t, mixed).sort_key < scored(t, same).sort_key
+
+
 def test_wearable_filters_not_ranks(t):
     """적당 · 조금 추움 · 조금 더움은 통과, 많이 벗어나면 제외 (T-28)."""
     w = weather.read(t, temp_min=18, temp_max=18)

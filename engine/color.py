@@ -313,9 +313,10 @@ def signature(outfit: Outfit, colors: tuple[str | None, ...]) -> tuple:
 
 
 def same_color_hits(outfit: Outfit, colors: tuple[str | None, ...]) -> int:
-    """아우터와 상의가 같은 색이면 몇 점인가 (T-52). 작을수록 앞이다.
+    """같은 색이 겹친 정도 (T-52 · T-53). 작을수록 앞이다.
 
     0 = 겹치지 않음 · 1 = 아우터와 상의가 같은 색 · 2 = 아우터 · 상의 · 하의가 다 같은 색.
+    상의를 두 겹 입었는데 **속 · 겉이 같은 색**이면 1점 더한다 (T-53).
     색 묶음(T-17)과 같은 자리를 같은 방식으로 본다 — 상의가 두 장이면 **겉 상의**이고
     (T-43), 원피스는 상의 자리로 본다.
 
@@ -327,9 +328,17 @@ def same_color_hits(outfit: Outfit, colors: tuple[str | None, ...]) -> int:
     outer = sig.get("outer")
     top = sig.get("top") or sig.get("dress")
     bottom = sig.get("bottom")
-    if not outer or not top or outer != top:
-        return 0
-    return 2 if bottom == outer else 1
+
+    hits = 0
+    if outer and top and outer == top:
+        hits = 2 if bottom == outer else 1
+    # T-53: 상의 두 겹은 속 · 겉이 같은 색이면 겹쳐 입은 것이 안 보인다 (상황 24 · 27)
+    if config.SAME_COLOR_COUNTS_TOP_LAYERS:
+        tops = [colors[i] for i, piece in enumerate(outfit.pieces)
+                if piece.slot == "top" and i < len(colors) and colors[i]]
+        if len(tops) >= 2 and len(set(tops)) == 1:
+            hits += 1
+    return hits
 
 
 # --------------------------------------------------------------- 색 입히기
@@ -516,6 +525,8 @@ def apply(tables: Tables, outfit: Outfit, *, skin: str, personal_color: str,
     seen_signatures: set[tuple] = set()
     nodes = [0]
 
+    avoid_same = [False]      # True면 같은 색이 겹친 변형을 버린다 (T-53 — 1차 시도)
+
     def walk(step: int) -> None:
         """칸을 하나씩 채워 가며 R1~R9를 다 지키는 색 조합을 모은다 (깊이 우선).
 
@@ -530,6 +541,8 @@ def apply(tables: Tables, outfit: Outfit, *, skin: str, personal_color: str,
             sig = signature(outfit, colors)
             if sig in seen_signatures:
                 return                      # 색 묶음이 같은 변형은 버린다 (T-17)
+            if avoid_same[0] and same_color_hits(outfit, colors):
+                return                      # T-53: 먼저 색을 바꿔 본다
             checked = check_outfit_colors(tables, outfit, colors)
             if checked is None:
                 return
@@ -559,7 +572,17 @@ def apply(tables: Tables, outfit: Outfit, *, skin: str, personal_color: str,
             if len(results) >= limit or nodes[0] >= config.MAX_COLOR_NODES_PER_SHAPE:
                 return
 
-    walk(0)
+    # T-53: 같은 색이 겹치지 않는 색 조합을 **먼저** 찾는다. 하나도 없으면
+    # (한파처럼 쓸 색이 적은 날) 그때만 같은 색인 채로 둔다 — 그래야 코디 자체가
+    # 밀려나지 않고 색만 바뀐다 (상황 4 · 11 검수).
+    for avoid in ((True, False) if config.SAME_COLOR_PREFER_RECOLOR else (False,)):
+        avoid_same[0] = avoid
+        results.clear()
+        seen_signatures.clear()
+        nodes[0] = 0
+        walk(0)
+        if results:
+            break
     return results
 
 
