@@ -12,6 +12,7 @@ docs/DECISIONS.md의 T-01을 같이 고친다. 따뜻함은 먼저 거르는 조
 - T-17 색 묶음(아우터 · 상의 · 하의)이 서로 같으면 안 됨
 - T-19 신발은 가능하면 서로 다르게 (못 채우면 겹쳐도 됨)
 - T-26 아우터는 서로 다르게 (아우터가 없는 구간은 상의 기준)
+- T-52 아우터와 상의가 같은 색이면 뒤로 (세 칸이 다 같으면 더 뒤로)
 - T-33 '멋 레이어드'(따뜻함이 아니라 멋으로 입는 두 겹)는 1순위에 올리지 않음
 - T-40 포인트 색이 든 코디는 1순위에 올리지 않음 (config.POINT_WHERE = "tail"일 때)
 - T-48 상의 두 겹은 1순위에 '기본' 등급만 ('가능'은 2 · 3순위에서)
@@ -131,6 +132,8 @@ def score(tables: Tables, outfit: Outfit, warmth: Warmth, *,
         "tier2": outfit.tier2_count,          # T-01: 2순위 아이템이 적은 쪽
         "style_caution": outfit.style_caution,
         "wet_light_bottom": _light_bottom(tables, outfit) if wet else 0,
+        # T-52: 아우터와 상의가 같은 색이면 뒤로 (빼지는 않는다 — 쓸 옷이 적은 날이 있다)
+        "same_color": color_mod.same_color_hits(outfit, outfit.colors),
         "color_challenge": color_mod.count_challenges(outfit),
         "pc_recommend": -color_mod.count_pc_recommend(outfit),
         "basic": -_basic_count(outfit),
@@ -159,6 +162,10 @@ def score(tables: Tables, outfit: Outfit, warmth: Warmth, *,
         reasons.append(f"적정 기온을 조금 벗어난 2순위 아이템 {key['tier2']}개 → 순위 낮춤 (T-01)")
     if key["color_challenge"] == 0:
         reasons.append("색 짝이 모두 '추천'")
+    if key["same_color"] == 1:
+        reasons.append("아우터와 상의가 같은 색 → 순위 낮춤 (T-52)")
+    elif key["same_color"] == 2:
+        reasons.append("아우터 · 상의 · 하의가 모두 같은 색 → 순위 더 낮춤 (T-52)")
     if key["pref_style"] < 0:
         reasons.append(f"선호 스타일이 {-key['pref_style']}칸에 붙음 (T-02)")
     if wet and key["wet_light_bottom"]:

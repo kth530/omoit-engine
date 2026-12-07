@@ -312,6 +312,26 @@ def signature(outfit: Outfit, colors: tuple[str | None, ...]) -> tuple:
     return tuple(by_slot.get(slot) for slot in config.COLOR_SIGNATURE_SLOTS)
 
 
+def same_color_hits(outfit: Outfit, colors: tuple[str | None, ...]) -> int:
+    """아우터와 상의가 같은 색이면 몇 점인가 (T-52). 작을수록 앞이다.
+
+    0 = 겹치지 않음 · 1 = 아우터와 상의가 같은 색 · 2 = 아우터 · 상의 · 하의가 다 같은 색.
+    색 묶음(T-17)과 같은 자리를 같은 방식으로 본다 — 상의가 두 장이면 **겉 상의**이고
+    (T-43), 원피스는 상의 자리로 본다.
+
+    1차 검수에서 가장 많이 나온 지적이다 ("전체적으로 검정" · "스님 느낌" — 이슈 #29 ·
+    #42 ~ #44 · #49 ~ #53). 빼는 것이 아니라 **순위를 낮춘다** — 한파처럼 쓸 수 있는 옷이
+    적은 날에는 같은 색이라도 입어야 한다.
+    """
+    sig = dict(zip(config.COLOR_SIGNATURE_SLOTS, signature(outfit, colors)))
+    outer = sig.get("outer")
+    top = sig.get("top") or sig.get("dress")
+    bottom = sig.get("bottom")
+    if not outer or not top or outer != top:
+        return 0
+    return 2 if bottom == outer else 1
+
+
 # --------------------------------------------------------------- 색 입히기
 
 def _can_add(tables: Tables, slot: str, chosen_color: str, item_name: str,

@@ -2,7 +2,8 @@
 
 import pytest
 
-from engine import config, load, outfit as outfit_mod, rank, warmth as warmth_mod, weather
+from engine import (color as color_mod, config, load, outfit as outfit_mod, rank,
+                    warmth as warmth_mod, weather)
 
 
 @pytest.fixture(scope="module")
@@ -90,6 +91,34 @@ def test_warmth_fit_breaks_ties_before_table_id(t):
     assert warmth_mod.warmth_fit(near) < warmth_mod.warmth_fit(far)
     # 구간을 벗어난 쪽은 어떤 '적당'보다도 멀다
     assert warmth_mod.warmth_fit(Fake(w.target_clo_max + 0.1)) > warmth_mod.warmth_fit(far)
+
+
+def test_same_color_outer_and_top_goes_back(t):
+    """T-52: 아우터와 상의가 같은 색이면 뒤로, 세 칸이 다 같으면 더 뒤로.
+
+    1차 검수에서 가장 많이 나온 지적("전체적으로 검정" · "스님 느낌")을 순위로 낮춘다.
+    빼지는 않는다 — 한파처럼 쓸 옷이 적은 날에는 같은 색이라도 입어야 한다.
+    """
+    pieces = [("top", "맨투맨"), ("bottom", "데님 팬츠")]
+    mixed = fake(t, "C009", pieces=pieces, colors=("아이보리", "검정"))
+    assert color_mod.same_color_hits(mixed, mixed.colors) == 0
+
+    # 아우터를 같은 색으로 붙인 코디 (색은 조각 순서와 같다 — T-22)
+    with_outer = [("top", "맨투맨"), ("bottom", "데님 팬츠"), ("outer", "카디건")]
+    same_top = fake(t, "C009", pieces=with_outer, colors=("검정", "아이보리", "검정"))
+    all_three = fake(t, "C009", pieces=with_outer, colors=("검정", "검정", "검정"))
+    assert color_mod.same_color_hits(same_top, same_top.colors) == 1
+    assert color_mod.same_color_hits(all_three, all_three.colors) == 2
+
+    a = scored(t, fake(t, "C009", pieces=with_outer,
+                       colors=("아이보리", "검정", "검정")))
+    b = scored(t, same_top)
+    c = scored(t, all_three)
+    assert a.sort_key < b.sort_key < c.sort_key
+    assert any("T-52" in r for r in b.reasons) and any("T-52" in r for r in c.reasons)
+    # 색 판정보다 앞, 조합 등급 · 2순위 아이템보다 뒤에 본다
+    keys = list(config.RANK_KEYS)
+    assert keys.index("tier2") < keys.index("same_color") < keys.index("color_challenge")
 
 
 def test_wearable_filters_not_ranks(t):
