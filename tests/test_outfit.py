@@ -529,18 +529,25 @@ def test_acc_temp_rule_forms():
 
 
 def test_cap_not_on_formal(t):
-    w, c = setup(t, 14, 18)
+    """D-11: 볼캡은 포멀 · 댄디에 안 붙인다. 기온은 02 '신발 · 소품'을 따른다 (T-54: 25~40℃)."""
+    w, c = setup(t, 25, 29)
     pairs = outfit_mod.build_pairs(t, w, c, sex="공용")
     formal = next(p for p in pairs
                   if p.first("bottom") and p.first("bottom").item.name == "슬랙스"
-                  and p.first("top") and p.first("top").item.name == "셔츠")
+                  and p.first("top") and p.first("top").item.name == "반소매 셔츠")
     done = outfit_mod.add_accessories(t, w, formal, c, sex="공용")
     assert "볼캡" not in done.item_names                # D-11: 포멀 · 댄디 제외
 
     casual = next(p for p in pairs
-                  if p.first("top") and p.first("top").item.name == "맨투맨"
-                  and p.first("bottom") and p.first("bottom").item.name == "데님 팬츠")
+                  if p.first("top") and p.first("top").item.name == "반소매 티셔츠"
+                  and p.first("bottom") and p.first("bottom").item.name == "반바지")
     assert "볼캡" in outfit_mod.add_accessories(t, w, casual, c, sex="공용").item_names
+
+    # T-54: 그 기온 밖에서는 붙지 않는다 (추울 때는 비니가 맡는다)
+    cold_w, cold_c = setup(t, 14, 18)
+    cold = outfit_mod.build_pairs(t, cold_w, cold_c, sex="공용")[0]
+    assert "볼캡" not in outfit_mod.add_accessories(
+        t, cold_w, cold, cold_c, sex="공용").item_names
 
 
 def test_heattech_never_in_outfit(t):
