@@ -70,10 +70,10 @@ def test_every_piece_has_color_and_search_everywhere(t):
 
 
 def test_sheet_is_reproducible(tmp_path):
-    """같은 엑셀 · 같은 코드면 같은 시트 (AGENTS 7번).
+    """같은 엑셀 · 같은 코드면 같은 시트 — 값도 바이트도 (AGENTS 7번 · scripts/AGENTS).
 
-    커밋된 review/engine_v0_review.xlsx는 건드리지 않는다. openpyxl이 쓰는 zip은
-    내용이 같아도 바이트가 달라서, 테스트가 그 파일을 덮으면 git이 매번 바뀐 것으로 본다.
+    커밋된 review/engine_v0_review.xlsx는 건드리지 않는다. 테스트가 그 파일을 덮으면
+    git이 바뀐 것으로 보기 때문이다.
     """
     from openpyxl import load_workbook
 
@@ -87,6 +87,8 @@ def test_sheet_is_reproducible(tmp_path):
     first = run(tmp_path / "a.xlsx")
     second = run(tmp_path / "b.xlsx")
     assert first == second
+    # 바이트까지 같아야 한다 — 만든 시각이 들어가면 다시 뽑을 때마다 git diff가 생긴다
+    assert (tmp_path / "a.xlsx").read_bytes() == (tmp_path / "b.xlsx").read_bytes()
 
     # 커밋된 시트도 같은 값이어야 한다 (엔진을 고치면 다시 뽑아 커밋한다)
     assert OUT.exists()

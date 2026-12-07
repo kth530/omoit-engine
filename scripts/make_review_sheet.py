@@ -16,14 +16,21 @@
 from __future__ import annotations
 
 import sys
+from datetime import datetime
 from pathlib import Path
+
+from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
+from openpyxl.writer.excel import ExcelWriter
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+
+# 엑셀에 적히는 '만든 시각'. 현재 시각을 쓰면 같은 내용도 매번 바이트가 달라진다.
+STAMP = datetime(2026, 1, 1)
 
 from engine import config, load                      # noqa: E402
 from engine.recommend import Request, recommend      # noqa: E402
@@ -96,6 +103,42 @@ def situations(*, no_pc: bool = False) -> list[tuple]:
     return [s[:4] + ("모름",) + s[5:] for s in SITUATIONS]
 
 
+class _FixedTimeZip(ZipFile):
+    """항목 시각을 STAMP로 고정한 zip (xlsx는 zip이다)."""
+
+    def _fix(self, name):
+        """이름이든 ZipInfo든 시각이 STAMP인 ZipInfo로 만든다."""
+        when = STAMP.timetuple()[:6]
+        if isinstance(name, str):
+            info = ZipInfo(name, date_time=when)
+            info.compress_type = self.compression
+            info.external_attr = 0o600 << 16
+            return info
+        name.date_time = when
+        return name
+
+    def writestr(self, zinfo_or_arcname, data, *args, **kwargs):
+        """openpyxl이 한 번에 쓰는 파일 (시트 말고 전부)."""
+        return super().writestr(self._fix(zinfo_or_arcname), data, *args, **kwargs)
+
+    def open(self, name, mode="r", *args, **kwargs):
+        """openpyxl이 흘려 쓰는 파일 (시트 xml)."""
+        return super().open(self._fix(name) if mode == "w" else name,
+                            mode, *args, **kwargs)
+
+
+def _save_stable(book: Workbook, out: Path) -> None:
+    """만든 시각을 고정값으로 박아 저장한다 — 같은 내용이면 같은 바이트가 나오게.
+
+    `book.save()`는 저장 직전에 '고친 시각'을 현재 시각으로 덮어쓰고, zip 항목마다
+    현재 시각도 넣는다. 그러면 내용이 같아도 다시 뽑을 때마다 git diff가 생긴다
+    (scripts/AGENTS '같은 엑셀이면 같은 바이트'). 둘 다 STAMP로 고정해 저장한다.
+    """
+    book.properties.created = book.properties.modified = STAMP
+    with _FixedTimeZip(out, "w", ZIP_DEFLATED, allowZip64=True) as archive:
+        ExcelWriter(book, archive).save()
+
+
 def main(out: Path | None = None, *, no_pc: bool = False) -> int:
     """상황 30개를 엔진에 돌려 검수용 엑셀 한 벌(시트 4장)을 쓴다.
 
@@ -114,7 +157,7 @@ def main(out: Path | None = None, *, no_pc: bool = False) -> int:
     _items(book.create_sheet("아이템 · 검색어"), results)
 
     out.parent.mkdir(parents=True, exist_ok=True)
-    book.save(out)
+    _save_stable(book, out)
     rows = sum(len(r["outfits"]) for _, _, r in results)
     where = out.relative_to(ROOT) if out.is_relative_to(ROOT) else out
     print(f"{where} — 상황 {len(SITUATIONS)}개 · 코디 {rows}개")
