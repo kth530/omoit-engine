@@ -81,9 +81,37 @@
 - 커밋 메시지: `feat(engine): 날씨 해석 단계 추가` 처럼 종류(feat · fix · docs · test)와 범위를 붙인다.
 - 푸시 · PR 생성 · 병합은 사용자가 요청할 때만 한다.
 - PR은 'Squash and merge'로 합친다. 합친 커밋 메시지는 PR 제목 + 핵심 변경 요약.
-- 커밋 메시지와 PR 본문에 AI 도구(Claude, Codex 등)를 공동 작업자로 넣지 않는다.
-  Claude Code는 `.claude/settings.json`의 `attribution`을 빈 값으로 두어 자동으로 막아 두었지만,
+
+### 머지 규칙 (두 사람에게 같이 적용된다)
+
+| PR 종류 | 머지 | 더 할 것 |
+|---|---|---|
+| **추천 결과가 바뀐다** (표 등급 · 엔진 규칙 · 정렬 기준 · 아이템 · 색) | **상대방 Approve 필수.** 받기 전에는 머지하지 않는다 | 설명 맨 위에 **세 줄 요약**, 상대방을 **리뷰어로 지정** |
+| **결과가 안 바뀐다** (버그 · 문서 · 도구 · 테스트) | PR은 올리되 **올린 사람이 바로 머지해도 된다** | `compare_runs`가 0/90인 것을 설명에 적는다 |
+
+- **세 줄 요약**: `바뀌는 것` / `이유` / `결과 변화` — 결과 변화는
+  `python scripts/compare_runs.py develop`의 **바뀐 줄 수와 1순위 변동**을 적는다.
+  `.github/pull_request_template.md`가 이 칸을 기본으로 띄운다.
+- **리뷰어**: 태현 `@kth530` · 장원 `@kimarthurs`. 상대방을 지정한다.
+- 결과가 바뀌는지 모르겠으면 `compare_runs`를 돌려 본다. **0/90이 아니면 Approve를 받는다.**
+- `develop`에 직접 push하는 것은 계속 금지다 (PR로만).
+
+### PR 묶기
+
+- **같은 주제의 후속 수정은 머지 전이면 같은 PR에 커밋을 더한다.** PR을 새로 만들지 않는다
+  (브랜치에 push하면 PR이 알아서 갱신된다).
+- **문서 · 정리만 바꾸는 작은 변경은 모아서 PR 하나로** 올린다.
+
+### 커밋 작성자
+
+- **커밋 작성자는 사용자 계정이다. AI 이름으로 작성하지 않는다.**
+  `Co-Authored-By`도 넣지 않는다 — GitHub Insights가 공동 작성자를 기여자로 세기 때문이다
+  (2026-12-03 커밋 8개에 `Co-Authored-By: Claude …`가 들어가 있었고, 그 뒤로 막았다.
+  이미 올라간 기록은 다시 쓰지 않는다).
+- Claude Code는 `.claude/settings.json`의 `attribution`을 빈 값으로 두어 자동으로 막아 두었지만,
   **다른 도구는 그 파일을 읽지 않으니 이 규칙을 직접 지킨다** (`Co-Authored-By` · 생성 꼬리말 금지).
+- 이 저장소의 작성자 설정은 `kth530 <134024911+kth530@users.noreply.github.com>`이다
+  (`git config user.name` · `user.email`). 새로 받은 사람은 자기 GitHub 계정으로 맞춘다.
 
 ## 완료 보고 형식
 ```text
