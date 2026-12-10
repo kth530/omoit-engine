@@ -83,6 +83,7 @@ class Tables:
     outer_fit: dict[str, dict]
     outer_layer: tuple[dict, ...]
     top_layer: tuple[dict, ...]            # 02 '상의 두 겹' (v1.3~)
+    outer_top: tuple[dict, ...]            # 02 '아우터 × 상의' · '아우터 × 하의' (v1.6~)
     shoes: dict[str, dict]
     acc_rules: dict[str, dict]
     color_slots: dict[str, dict]
@@ -101,6 +102,17 @@ class Tables:
     meta: dict = field(default_factory=dict)
 
     # -------------------------------------------------- 자주 쓰는 조회
+
+    def outer_top_grade(self, outer: str, partner: str) -> str | None:
+        """아우터와 같이 입는 상의 · 하의의 등급 (02 '아우터 × 상의' · '아우터 × 하의').
+
+        표에 없는 짝은 None — 그 짝은 지금까지처럼 따뜻함과 스타일 궁합만 보고 붙인다
+        (T-55). 두 시트를 한 묶음으로 본다.
+        """
+        for row in self.outer_top:
+            if row["outer"] == outer and row["partner"] == partner:
+                return row["grade"]
+        return None
 
     def pair_grade(self, color_a: str, color_b: str) -> str | None:
         """색 두 개의 짝 판정 (추천 · 도전 · 보류 · 금지). 판정이 없으면 None.
@@ -250,6 +262,7 @@ def load() -> Tables:
         outer_fit=_read("02_outer_fit")["entries"],
         outer_layer=tuple(_read("02_outer_layer")["rows"]),
         top_layer=tuple(_read("02_top_layer")["rows"]),
+        outer_top=tuple(_read("02_outer_top")["rows"]),
         shoes=_read("02_shoes")["entries"],
         acc_rules=_read("02_acc_rules")["entries"],
         color_slots={s["slot"]: s for s in color_slots_raw["slots"]},

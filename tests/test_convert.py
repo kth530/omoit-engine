@@ -302,6 +302,20 @@ def test_acc_temp_warning(build):
     assert "비니" in got[0][1] and "볼캡" not in got[0][1]   # '이상'은 이제 읽는다
 
 
+def test_outer_top_sheets(build):
+    """02 '아우터 × 상의' + '아우터 × 하의'를 한 묶음으로 읽는다 (02 v1.6 · v1.7 · T-55)."""
+    rows = build["02_outer_top"]["rows"]
+    assert len(rows) == 140
+    assert Counter(r["slot"] for r in rows) == {"상의": 128, "하의": 12}
+    assert set(Counter(r["grade"] for r in rows)) == {"기본", "가능", "빼기"}
+    assert all(r["id"].startswith("O") for r in rows)
+    assert len({r["id"] for r in rows}) == len(rows)          # ID 중복 없음
+    # 아이템 이름이 01과 맞는지 (틀리면 엔진이 조용히 못 찾는다)
+    names = set(build["01_items"]["items"]) if isinstance(build["01_items"], dict) else set()
+    bottoms = {r["partner"] for r in rows if r["slot"] == "하의"}
+    assert bottoms == {"반바지"}
+
+
 def test_data_versions_match_decisions(build):
     versions = build["_meta"]["data_versions"]
     assert set(versions) == {

@@ -31,6 +31,7 @@ def convert(warn=None) -> dict[str, dict]:
         "02_outer_fit": _outer_fit(wb),
         "02_outer_layer": _outer_layer(wb),
         "02_top_layer": _top_layer(wb),
+        "02_outer_top": _outer_top(wb, warn),
         "02_shoes": _shoes(wb),
         "02_acc_rules": _acc_rules(wb),
         "02_color_slots": _color_slots(wb),
@@ -297,6 +298,43 @@ def _top_layer(wb) -> dict:
         })
 
     return {"_sheet": "상의 두 겹", "rows": out}
+
+
+# -------------------------------------------------- 아우터 × 상의 · 하의
+
+def _outer_top(wb, warn=None) -> dict:
+    """'아우터 × 상의' + '아우터 × 하의' → 아우터와 같이 입는 짝의 등급 (02 v1.6 · v1.7).
+
+    두 시트를 한 묶음으로 읽는다 — 엔진은 아우터에 붙는 상대가 상의든 하의든 같은
+    방식으로 본다 (T-55). 시트가 다른 건 사람이 적을 때 헷갈리지 않기 위함이다.
+    """
+    out = []
+    for name, partner_col in (("아우터 × 상의", "상의"), ("아우터 × 하의", "하의")):
+        if name not in wb.sheetnames:
+            continue
+        table = sheet.rows(wb, name)
+        head, idx = sheet.find_header(table, "ID")
+        idx = sheet.drop_review(idx)
+        for row in table[head + 1:]:
+            row_id = sheet.pick_text(row, idx, "ID")
+            if not row_id.startswith("O"):
+                continue
+            out.append({
+                "id": row_id,
+                "sheet": name,
+                "outer": sheet.pick(row, idx, "아우터"),
+                "partner": sheet.pick(row, idx, partner_col),
+                "slot": "하의" if partner_col == "하의" else "상의",
+                "condition": sheet.pick(row, idx, "조건"),
+                "grade": sheet.pick(row, idx, "등급 (기본/가능/빼기)"),
+                "reason": sheet.pick(row, idx, "근거"),
+            })
+    if warn is not None:
+        odd = [r for r in out if r["condition"]]
+        if odd:
+            warn("B5", f"02 '아우터 × 상의 · 하의'의 '조건' 칸은 아직 엔진이 읽지 않는다 "
+                       f"({len(odd)}줄) — 비워 두거나 엔진에 넣을지 정한다")
+    return {"_sheet": "아우터 × 상의 · 아우터 × 하의", "rows": out}
 
 
 # ----------------------------------------------------------------- 신발

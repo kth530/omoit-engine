@@ -131,6 +131,65 @@ def test_same_color_counts_top_layers(t):
     assert scored(t, mixed).sort_key < scored(t, same).sort_key
 
 
+def test_outer_top_block_and_prefer(t):
+    """T-55: 02 '아우터 × 상의 · 하의' — '빼기'는 모든 순위에서 막고 '기본'은 앞세운다.
+
+    기대값은 표에서 읽는다 (코드에 짝을 적지 않는다). '빼기'라도 그 자리에 '적당'한
+    대안이 하나도 없으면 쓴다 — 한파에서 겹쳐 입을 길이 사라지기 때문이다.
+    """
+    blocked = next(r for r in t.outer_top if r["grade"] == "빼기")
+    basic = next(r for r in t.outer_top if r["grade"] == "기본")
+    assert t.outer_top_grade(blocked["outer"], blocked["partner"]) == "빼기"
+    assert t.outer_top_grade("없는 아우터", "없는 상의") is None     # 표에 없으면 판정 없음
+
+    def made(outer, partner, slot):
+        o = fake(t, "C009", pieces=[(slot, partner), ("outer", outer)],
+                 colors=("검정", "아이보리"))
+        return scored(t, o, temp=8)
+
+    bad = made(blocked["outer"], blocked["partner"],
+               "bottom" if blocked["slot"] == "하의" else "top")
+    good = made(basic["outer"], basic["partner"],
+                "bottom" if basic["slot"] == "하의" else "top")
+    assert bad.outer_top == "빼기" and bad.outer_top_blocked
+    assert good.key["outer_top"] == 0 and not good.outer_top_blocked
+    assert any("T-55" in r for r in bad.reasons)
+
+    # '빼기'는 고를 때 빠진다 — 다른 후보가 있으면
+    plain = scored(t, fake(t, "C009", colors=("네이비", "연청")), temp=8)
+    got = rank.pick([bad, plain], count=1)
+    assert got and got[0] is plain
+    # 혼자뿐이면 제약을 풀어 그것이라도 내보낸다 (빈칸으로 두지 않는다)
+    assert rank.pick([bad], count=1) == [bad]
+
+
+def test_outer_top_prefers_another_warm_outfit_over_the_blocked_one(t):
+    """T-55: '적당'을 다른 조합으로 낼 수 있으면 막아 둔 짝보다 그것을 먼저 쓴다.
+
+    막아 둔 짝은 **마지막 수단**이다 — 그 자리를 '적당'으로 채울 길이 정말 없을 때만.
+    """
+    from dataclasses import replace
+
+    warm_w = weather.read(t, temp_min=18, temp_max=18)
+    cold_w = weather.read(t, temp_min=5, temp_max=5)
+    def one(pair_id, bottom, w):
+        o = fake(t, pair_id, pieces=[("top", "맨투맨"), ("bottom", bottom)],
+                 colors=("네이비", "검정"))
+        return rank.score(t, o, warmth_mod.judge(t, w, o), wet=False)
+
+    clean_cold = one("C001", "데님 팬츠", cold_w)
+    clean_warm = one("C003", "슬랙스", warm_w)
+    blocked_warm = replace(one("C004", "코튼 팬츠 · 치노", warm_w), outer_top="빼기")
+    assert clean_cold.warmth.outdoor != warmth_mod.OK
+    assert clean_warm.warmth.outdoor == warmth_mod.OK and blocked_warm.outer_top_blocked
+
+    # 막지 않은 '적당'이 있으면 그것 (정렬로는 clean_cold가 앞이라도)
+    got = rank.pick([clean_cold, blocked_warm, clean_warm], count=1)
+    assert got == [clean_warm]
+    # 정말 없으면 그때 막아 둔 짝
+    assert rank.pick([clean_cold, blocked_warm], count=1) == [blocked_warm]
+
+
 def test_wearable_filters_not_ranks(t):
     """적당 · 조금 추움 · 조금 더움은 통과, 많이 벗어나면 제외 (T-28)."""
     w = weather.read(t, temp_min=18, temp_max=18)
@@ -206,6 +265,24 @@ def test_id_is_last_tiebreak(t):
     assert a.sort_key < b.sort_key
 
 
+def test_pick_unique_top(t):
+    """T-57: 세 벌의 겉 상의는 서로 다르게. 못 채우면 겹쳐도 된다 (T-26과 같은 방식)."""
+    pool = []
+    for pid, top, bottom in (("C001", "맨투맨", "데님 팬츠"),
+                             ("C003", "맨투맨", "슬랙스"),
+                             ("C004", "긴소매 티셔츠", "코튼 팬츠 · 치노")):
+        pool.append(scored(t, fake(t, pid, pieces=[("top", top), ("bottom", bottom)],
+                                   colors=("네이비", {"데님 팬츠": "연청",
+                                                      "슬랙스": "검정",
+                                                      "코튼 팬츠 · 치노": "베이지"}[bottom]))))
+    got = rank.pick(pool, count=2)
+    assert len({s.top_key for s in got}) == 2            # 상의가 서로 다르다
+
+    # 상의가 하나뿐이면 제약을 풀어서라도 채운다 (빈칸으로 내보내지 않는다)
+    only = [s for s in pool if s.top_key == "맨투맨"]
+    assert len(rank.pick(only, count=2)) == 2
+
+
 def test_pick_unique_pair(t):
     """T-04: 같은 상하의 조합 ID는 3개 중 한 번만."""
     shapes = {
@@ -247,8 +324,13 @@ def test_pick_falls_back_when_not_enough_pairs(t):
 
 
 def test_tier2_is_a_rank_key(t):
-    """T-01: 2순위 아이템이 적은 쪽이 앞. 상하의 등급 다음이다 (T-28로 따뜻함이 빠짐)."""
-    assert config.RANK_KEYS.index("tier2") == 1
+    """T-01: 2순위 아이템이 적은 쪽이 앞. 등급 다음이다 (T-28로 따뜻함이 빠짐).
+
+    T-55로 '아우터 × 상의 · 하의' 등급이 상하의 등급 바로 뒤에 들어와 자리가 한 칸 밀렸다.
+    """
+    keys = list(config.RANK_KEYS)
+    assert keys.index("pair_grade") < keys.index("outer_top") < keys.index("tier2")
+    assert keys.index("tier2") < keys.index("style_caution")
     main = scored(t, fake(t, "C009", tiers=[1, 1]))
     second = scored(t, fake(t, "C009", tiers=[1, 2]))
     assert main.key["tier2"] == 0 and second.key["tier2"] == 1

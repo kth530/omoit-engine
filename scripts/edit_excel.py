@@ -24,11 +24,15 @@ LibreOffice는 문서를 그대로 들고 있다가 `calculateAll()` 뒤 원래 
           {"op": "set",  "sheet": "기온별 후보", "cell": "F18",
            "kind": "f", "value": "=계산.CS77"},
           {"op": "insert_rows", "sheet": "아우터 두 겹", "at": 28, "count": 1},
+          {"op": "delete_rows", "sheet": "아우터 두 겹", "at": 28, "count": 1},
           {"op": "copy_row",    "sheet": "아우터 두 겹", "src": 27, "dst": 28,
            "last_col": 10}
         ]
       }
     ]
+
+`add_sheet`는 시트를 새로 만든다 (`{"op": "add_sheet", "name": "아우터 × 상의", "at": 9}` —
+`at`은 0부터 세는 자리). 이미 있으면 아무 일도 하지 않는다.
 
 `sheet`는 이름(권장) 또는 0부터 세는 번호. `kind`는 `s`(글자, 기본) · `f`(수식) ·
 `n`(숫자) · `clear`(비우기). 줄 번호 · 열 번호는 **엑셀처럼 1부터**, `insert_rows`의
@@ -104,8 +108,14 @@ Sub ApplyEdits
         Else
           oCell.setString(Join(Split(parts(3), "{{LF}}"), Chr(10)))
         End If
+      Case "ADDSHEET"
+        If Not oDoc.Sheets.hasByName(parts(1)) Then
+          oDoc.Sheets.insertNewByName(parts(1), CInt(parts(2)))
+        End If
       Case "INSROW"
         oSheet.Rows.insertByIndex(CInt(parts(1)) - 1, CInt(parts(2)))
+      Case "DELROW"
+        oSheet.Rows.removeByIndex(CInt(parts(1)) - 1, CInt(parts(2)))
       Case "COPYROW"
         srcAddr.Sheet = oSheet.RangeAddress.Sheet
         srcAddr.StartRow = CInt(parts(1)) - 1
@@ -170,8 +180,14 @@ def plan_lines(jobs: list[dict]) -> list[str]:
                 if "\t" in text:
                     raise SystemExit(f"값에 탭을 넣을 수 없다: {op['cell']}")
                 lines.append(f"SET\t{op['cell']}\t{how}\t{text}")
+            elif kind == "add_sheet":
+                # 새 시트는 이름만 만든다 (값은 뒤따르는 set들이 채운다)
+                lines.append(f"ADDSHEET\t{op['name']}\t{op.get('at', 0)}")
+                sheet = object()
             elif kind == "insert_rows":
                 lines.append(f"INSROW\t{op['at']}\t{op.get('count', 1)}")
+            elif kind == "delete_rows":
+                lines.append(f"DELROW\t{op['at']}\t{op.get('count', 1)}")
             elif kind == "copy_row":
                 lines.append(f"COPYROW\t{op['src']}\t{op['dst']}\t{op.get('last_col', 30)}")
             else:

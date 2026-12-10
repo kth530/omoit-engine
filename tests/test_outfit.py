@@ -509,6 +509,29 @@ def test_gloves_optional(t):
     assert gloves and gloves[0].optional is True        # D-11
 
 
+def test_fleece_stands_in_when_the_plain_item_is_too_cold(t):
+    """T-56: 원래 옷이 그 기온 후보가 아니면 기모 짝이 대신 선다.
+
+    02 '안내'의 "기모 아이템은 원래 옷 조합을 따라간다"를 한파까지 넓힌 것이다.
+    그전에는 조합의 상의(맨투맨 9~19℃)가 후보가 아니라 그 줄이 통째로 빠져서,
+    기모 맨투맨(-15~12℃)을 입을 수 있는 날에도 그 조합이 안 나왔다.
+    """
+    plain = next(i for i in t.items.values() if i.name == "맨투맨")
+    fleece = next(i for i in t.items.values() if i.name == "기모 맨투맨")
+    assert plain.temp_min > -15 >= fleece.temp_min          # 표가 그렇게 돼 있다
+
+    w, c = setup(t, -15, -10, sex="여성")
+    names = {x.item.name for x in c["top"]}
+    assert "맨투맨" not in names and "기모 맨투맨" in names
+
+    tops = {p.first("top").item.name for p in outfit_mod.build_pairs(t, w, c, sex="여성")
+            if p.first("top")}
+    assert "기모 맨투맨" in tops
+    # 같은 조합이 두 번 나오지 않는다 (기모 짝이 자리에 서 있으면 변형을 또 만들지 않는다)
+    built = outfit_mod.build_pairs(t, w, c, sex="여성")
+    assert len({o.item_names for o in built}) == len(built)
+
+
 def test_acc_temp_rule_forms():
     """02 '신발 · 소품' 붙이는 기온 문구를 네 가지 꼴로 읽는다.
 
