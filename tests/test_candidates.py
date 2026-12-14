@@ -2,7 +2,7 @@
 
 import pytest
 
-from engine import candidates, load, weather
+from engine import candidates, config, load, weather
 
 
 @pytest.fixture(scope="module")
@@ -140,3 +140,22 @@ def test_inner_layer_follows_the_outer_temperature(t):
                                   tier=1) is None      # 생존템 (T-27)
     assert candidates.inner_layer(t, "없는 아이템", sex="여성", wet=False,
                                   tier=1) is None
+
+
+def test_legwear_extension_is_off_in_cold_wave(t):
+    """T-62: 한파(-12℃ 이하)에는 스타킹 보정(T-05)을 쓰지 않는다.
+
+    보정값이 롱스커트 · 미디 -10℃인데 하의는 낮 최고로 거르므로(T-03),
+    아침 -15℃ · 낮 -10℃ 상황에 롱스커트가 후보로 들어왔다 (2차 검수 뒤 확인).
+    """
+    cold = weather.read(t, temp_min=-15, temp_max=-10)
+    got = candidates.collect_with_legwear(t, cold, sex="여성")
+    names = {c.item.name for group in got.values() for c in group}
+    assert not (names & set(config.LEGWEAR_EXTENDS_MIN_TEMP)), names
+
+    # 한파가 아니면 그대로 들어온다 (T-05는 살아 있다)
+    mild = weather.read(t, temp_min=-11, temp_max=-5)
+    names = {c.item.name for group in
+             candidates.collect_with_legwear(t, mild, sex="여성").values()
+             for c in group}
+    assert "롱스커트" in names

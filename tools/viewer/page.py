@@ -1,9 +1,10 @@
 """look_template.html을 뷰어용으로 고쳐 쓰는 곳.
 
-그림(SVG 착장) 코드는 look_template.html을 **그대로** 재사용한다. 여기서는 세 군데만 뗀다:
+그림(SVG 착장) 코드는 look_template.html을 **그대로** 재사용한다. 여기서는 네 군데만 뗀다:
 1. 결과 버전 선택 (뷰어는 결과 하나만 보여준다)
 2. data.json · data_v2.json · data_before.json fetch → 엔진 결과를 페이지에 직접 넣는다
 3. 페이지 안 localStorage 메모 · 복사 버튼 → app.py가 review/notes.csv에 저장한다
+4. 카드 이름 '1순위' → 그 자리가 맡은 스타일 (T-59)
 
 떼어낼 자리를 못 찾으면 바로 멈춘다 (템플릿이 바뀌었는데 조용히 엉뚱하게
 그려지는 것보다, 어디가 달라졌는지 알고 고치는 쪽이 낫다).
@@ -63,6 +64,17 @@ def build(data: dict, *, start_no: int, show_nav: bool, show_stats: bool,
         "let D;",
         what="localStorage 메모 저장")
     html = _cut(html, 'const key=ver+"-"+n+"-"+o["순위"];', what="메모 키")
+    # 자리 이름을 '1순위'에서 그 자리가 맡은 스타일로 (T-59). 템플릿은 안 고친다
+    html = _cut(html, '<span class="rank">${o["순위"]}순위 · ',
+                '<span class="rank">${esc(o["스타일"]||o["순위"]+"순위")} · ',
+                what="자리 이름")
+    # 겹쳐 입는 자리를 글자로 분명히 (2차 검수 #122 — "셔츠가 밖인건가?").
+    # 템플릿은 속 아우터만 적어 줬고 상의 두 겹 · 덧입기는 표시가 없었다.
+    html = _cut(html, '${i.layer==="outer2"?" · 속 아우터":""}',
+                '${LAYER[i.layer]||""}', what="겹쳐 입기 표시")
+    html = _cut(html, 'const ORDER=',
+                'const LAYER={outer2:" · 안에 입는 아우터",top2:" · 겉(밖)",'
+                'over:" · 덧입기(위에)"};\nconst ORDER=', what="겹쳐 입기 이름표")
     html = _cut(html, 'const nt=notes[key]||{};', what="메모 읽기")
     html = _cut(html, '<article class="look${nt.f?" flagged":""}" data-k="${key}">',
                 '<article class="look">', what="카드 여는 태그")

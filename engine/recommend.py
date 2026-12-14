@@ -1,4 +1,4 @@
-"""0~7단계를 잇는 함수. 입력(날씨 + 사용자) → 코디 3개.
+"""0~7단계를 잇는 함수. 입력(날씨 + 사용자) → 자리 3개 (스타일 하나씩).
 
 같은 입력이면 항상 같은 결과다 (AGENTS 7번) — 네트워크 · 랜덤 · 현재 시각을 쓰지 않는다.
 결과에는 추천 이유와 rank_key를 함께 담아, 왜 그 순서인지 검수에서 바로 볼 수 있게 한다.
@@ -17,7 +17,10 @@ class Request:
     """엔진 입력 한 번 — 날씨와 사용자 정보 (engine-design 2장).
 
     피부 밝기는 필수, 퍼스널컬러는 모르면 '모름'이다 (D-05 · P1 · P2).
-    선호 스타일은 필터가 아니라 정렬 가점이다 (T-02).
+    스타일은 **자리에 앉힐 스타일**이다 (T-59) — 비워 두면 엔진이 그날 후보가 많고
+    서로 먼 스타일 3개를 고른다. 필터가 아니라 정렬 가점이라 그 스타일 옷이 적은
+    날에도 코디는 나온다 (T-02).
+    모자 · 목도리는 사용자가 끌 수 있다 (T-59 · 12/08 회의).
     """
 
     temp_min: float
@@ -25,8 +28,10 @@ class Request:
     sex: str                      # 남성 · 여성
     skin: str                     # 밝은 피부 · 중간 피부 · 어두운 피부
     personal_color: str = "모름"   # 봄웜 · 여름쿨 · 가을웜 · 겨울쿨 · 모름
-    styles: tuple[str, ...] = ()  # 선호 스타일 (가점, T-02)
+    styles: tuple[str, ...] = ()  # 자리에 앉힐 스타일 (가점, T-02 · T-59)
     wet: bool = False
+    wear_hat: bool = config.WEAR_HAT_DEFAULT      # T-59: 모자를 쓸까
+    wear_scarf: bool = config.WEAR_SCARF_DEFAULT  # T-59: 목도리를 할까
 
     def snapshot(self) -> dict:
         """로그 · 검수에 그대로 담을 수 있는 입력 스냅샷 (PRODUCT 6장 '로그 설계')."""
@@ -38,11 +43,17 @@ class Request:
             "skin": self.skin,
             "personal_color": self.personal_color,
             "styles": list(self.styles),
+            "wear_hat": self.wear_hat,
+            "wear_scarf": self.wear_scarf,
         }
 
 
 def recommend(request: Request, tables: Tables | None = None) -> dict:
-    """추천 1회 = 코디 3개 묶음 (engine-design 2장의 출력 모양)."""
+    """추천 1회 = 자리 3개 묶음 (engine-design 2장의 출력 모양).
+
+    자리마다 스타일 하나를 맡는다 (T-59). 사용자가 고른 스타일이 앞자리에 앉고,
+    남은 자리는 그날 후보가 많고 서로 먼 스타일로 채운다.
+    """
     tables = tables or load()
     weather = weather_mod.read(
         tables, temp_min=request.temp_min, temp_max=request.temp_max, wet=request.wet)
@@ -50,7 +61,13 @@ def recommend(request: Request, tables: Tables | None = None) -> dict:
     base_messages = weather_mod.messages(tables, weather)
 
     cands = candidates.collect_with_legwear(tables, weather, sex=request.sex)
-    shapes = outfit_mod.build(tables, weather, cands, sex=request.sex)
+    shapes = outfit_mod.build(tables, weather, cands, sex=request.sex,
+                              wear_hat=request.wear_hat, wear_scarf=request.wear_scarf)
+
+    # T-59: 자리에 앉힐 스타일. 끄면 예전처럼 한 줄 정렬의 1 · 2 · 3위가 된다
+    slot_styles = (rank.choose_slot_styles(tables, cands, sex=request.sex,
+                                           picked=request.styles)
+                   if config.STYLE_SLOTS else ())
 
     palettes = color_mod.slot_palettes(tables)
     scored: list[rank.Scored] = []
@@ -70,7 +87,7 @@ def recommend(request: Request, tables: Tables | None = None) -> dict:
                 scored.append(rank.score(tables, fixed, warmth,
                                          wet=request.wet, pref_styles=request.styles))
 
-    chosen = rank.pick(scored, weather)
+    chosen = rank.pick(scored, weather, slot_styles=slot_styles or None)
     return {
         "algo_version": config.ALGO_VERSION,
         "input": request.snapshot(),
@@ -80,6 +97,7 @@ def recommend(request: Request, tables: Tables | None = None) -> dict:
             "indoor_clo_max": weather.indoor_clo_max,
             "outer_need": weather.outer_need,
         },
+        "slot_styles": list(slot_styles),
         "messages": base_messages,
         "message_texts": [tables.messages[code]["text"] for code in base_messages
                           if code in tables.messages],
@@ -115,6 +133,9 @@ def _as_dict(tables: Tables, scored: rank.Scored, index: int, base_messages) -> 
     messages = list(dict.fromkeys(list(base_messages) + list(scored.warmth.messages)))
     return {
         "rank": index,
+        # T-59: 이 자리가 맡은 스타일 ('1 · 2 · 3순위' 대신 화면에 쓰는 이름)
+        "style": scored.slot_style,
+        "style_hits": scored.style_hits,
         "pair_id": outfit.pair_id,
         "items": items,
         "warmth": {

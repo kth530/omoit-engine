@@ -553,3 +553,86 @@ def test_warmth_breaks_ties_only(t):
                                        pieces=[("top", "맨투맨"), ("bottom", "데님 팬츠")]),
                                warmth_mod.judge(t, w, warm_fit), wet=False)
     assert basic_cold.sort_key < possible_warm.sort_key
+
+
+# ------------------------------------------- T-59: 자리마다 스타일 하나
+
+def test_pref_style_is_third_rank_key():
+    """A-1b: 자리 스타일 가점은 등급 두 기준 바로 뒤다 (12/09 측정).
+
+    10번째였을 때는 스타일을 바꿔도 1위가 거의 그대로였고(상황 30곳 중 7곳은 아주 같음),
+    더 앞(1 · 2번째)으로 올리면 상하의 '가능' 조합이 1위에 6% → 37%로 올라왔다.
+    """
+    assert config.RANK_KEYS[:3] == ("pair_grade", "outer_top", "pref_style")
+
+
+def test_with_style_rekeys_only_the_bonus(t):
+    """with_style은 코디를 그대로 두고 가점만 갈아 끼운다 (T-59)."""
+    s = scored(t, fake(t, "C009"))
+    styles = t.items["맨투맨"].styles
+    assert styles, "맨투맨에 스타일이 붙어 있어야 이 시험이 뜻을 가진다"
+    hit = s.with_style(styles[0])
+    assert hit.outfit is s.outfit and hit.warmth == s.warmth
+    assert hit.slot_style == styles[0]
+    assert hit.key["pref_style"] < 0 and hit.style_hits >= 1
+    assert tuple(hit.key) == config.RANK_KEYS        # 순서가 흐트러지지 않는다
+    # 그 코디에 없는 스타일이면 가점이 0이고, 자리 이름은 그대로 남는다
+    miss = s.with_style(next(x for x in t.styles if x not in styles))
+    assert miss.key["pref_style"] == 0
+    assert any("이 자리는" in r for r in miss.reasons)
+    # 같은 코디를 두 번 다시 매겨도 가점이 쌓이지 않는다
+    assert hit.with_style(styles[0]).key == hit.key
+
+
+def _cands(t, sex, temp):
+    from engine import candidates
+    w = weather.read(t, temp_min=temp, temp_max=temp + 4)
+    return candidates.collect_with_legwear(t, w, sex=sex), w
+
+
+def test_choose_slot_styles_picks_far_apart_styles(t):
+    """자리 스타일은 '그날 후보가 많은' 것 중 '서로 먼' 것끼리 (12/09 결정)."""
+    cands, _w = _cands(t, "여성", 20)
+    got = rank.choose_slot_styles(t, cands, sex="여성")
+    assert len(got) == config.OUTFIT_COUNT and len(set(got)) == len(got)
+    allowed = t.styles_for_sex(t.styles, "여성")
+    assert set(got) <= set(allowed)
+    # 서로 '먼' 것 — 02 '스타일 궁합'이 셋 다 OK로 이어지지는 않는다
+    assert any(t.style_fit.get(a, {}).get(b) != "OK"
+               for a in got for b in got if a != b)
+    # 후보가 거의 없는 스타일은 올라오지 않는다 (상위 config.STYLE_SUPPLY_POOL개 안에서 고른다)
+    supply = rank._style_supply(t, cands)
+    pool = sorted(allowed, key=lambda s: -supply.get(s, 0))[:config.STYLE_SUPPLY_POOL]
+    assert set(got) <= set(pool)
+
+
+def test_choose_slot_styles_is_fixed_and_keeps_user_pick(t):
+    """같은 입력이면 같은 스타일 (AGENTS 7번). 사용자가 고른 스타일은 첫 자리에 앉는다."""
+    cands, _w = _cands(t, "남성", 20)
+    first = rank.choose_slot_styles(t, cands, sex="남성")
+    assert first == rank.choose_slot_styles(t, cands, sex="남성")
+    picked = rank.choose_slot_styles(t, cands, sex="남성", picked=("미니멀",))
+    assert picked[0] == "미니멀" and len(set(picked)) == config.OUTFIT_COUNT
+    # 성별 전용 스타일은 섞이지 않는다 (D-03)
+    assert "걸리시" not in rank.choose_slot_styles(t, cands, sex="남성")
+
+
+def test_slot_styles_change_what_each_slot_shows(t):
+    """자리마다 그 스타일로 다시 줄 세운다 — 자리가 서로 다른 코디를 보여준다 (T-59)."""
+    cands, w = _cands(t, "여성", 20)
+    shapes = outfit_mod.build(t, w, cands, sex="여성")
+    palettes = color_mod.slot_palettes(t)
+    scored_all = []
+    for shape in shapes[:120]:
+        for colored in color_mod.apply(t, shape, skin="중간 피부",
+                                       personal_color="모름", palettes=palettes,
+                                       limit=1):
+            fixed, warm = warmth_mod.adjust(t, w, colored)
+            if warmth_mod.wearable(warm, w):
+                scored_all.append(rank.score(t, fixed, warm, wet=False))
+    styles = rank.choose_slot_styles(t, cands, sex="여성")
+    picked = rank.pick(scored_all, w, slot_styles=styles)
+    assert [s.slot_style for s in picked] == list(styles)
+    # 자리마다 그 스타일 가점이 매겨져 있다
+    for s in picked:
+        assert s.key["pref_style"] == -rank._pref_style_count(s.outfit, (s.slot_style,))

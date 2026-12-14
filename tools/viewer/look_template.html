@@ -96,18 +96,18 @@ const st=h=>lum(h)<.35?"rgba(255,255,255,.32)":"rgba(0,0,0,.38)";
 const shade=(h,k)=>{const n=parseInt(h.slice(1),16);const f=v=>Math.max(0,Math.min(255,Math.round(v*k)));return`rgb(${f(n>>16)},${f((n>>8)&255)},${f(n&255)})`};
 function kind(slot,name){const n=name||"";
  if(slot==="아우터"){if(/롱패딩/.test(n))return"longpad";if(/숏패딩/.test(n))return"shortpad";if(/경량 패딩|패딩 베스트/.test(n))return"lightpad";if(/코트|트렌치/.test(n))return"coat";if(/블레이저|트위드|재킷|자켓/.test(n))return"blazer";if(/카디건|볼레로/.test(n))return"cardigan";if(/후드|집업|플리스/.test(n))return"hoodzip";return"bomber"}
- if(slot==="상의"||slot==="이너"){if(/카디건/.test(n))return"cardigan";if(/뷔스티에|베스트/.test(n))return"bustier";if(/민소매|나시/.test(n))return"sleeveless";if(/카라|피케/.test(n))return"polo";if(/반소매 셔츠/.test(n))return"shirtS";if(/셔츠|블라우스/.test(n)&&!/티셔츠/.test(n))return"shirt";if(/반소매/.test(n))return"teeS";if(/두꺼운 니트|터틀넥/.test(n))return"knit";if(/니트/.test(n))return"knitT";if(/맨투맨|후드 티/.test(n))return"sweat";return"tee"}
+ if(slot==="상의"||slot==="이너"){if(/카디건/.test(n))return"cardigan";if(/뷔스티에|베스트/.test(n))return"bustier";if(/민소매|나시/.test(n))return"sleeveless";if(/카라|피케/.test(n))return"polo";if(/반소매 셔츠/.test(n))return"shirtS";if(/셔츠|블라우스/.test(n)&&!/티셔츠/.test(n))return"shirt";if(/반소매/.test(n))return"teeS";if(/두꺼운 니트|터틀넥/.test(n))return"knit";if(/반팔 니트|반소매 니트/.test(n))return"knitS";if(/니트/.test(n))return"knitT";if(/맨투맨|후드 티/.test(n))return"sweat";return"tee"}
  if(slot==="하의"){if(/반바지|핫팬츠/.test(n))return"shorts";if(/스커트/.test(n))return/미니/.test(n)?"mini":"skirt";if(/트레이닝|조거|레깅스/.test(n))return"jogger";if(/데님|청바지/.test(n))return"jeans";if(/슬랙스/.test(n))return"slacks";return"chino"}
  if(slot==="원피스")return"dress";if(slot==="신발")return/러닝|운동화/.test(n)?"runner":/부츠/.test(n)?"boots":/로퍼|구두|더비/.test(n)?"loafer":"sneaker";
  if(slot==="모자")return/볼캡|캡/.test(n)?"cap":"beanie";if(slot==="소품")return/장갑/.test(n)?"gloves":"scarf";if(slot==="레그웨어")return"legwear";return"tee"}
 const P=(d,f,s,x="")=>`<path d="${d}" fill="${f}" stroke="${s}" stroke-width="1.4" stroke-linejoin="round" ${x}/>`;
 const L=(d,s,w=1.2,x="")=>`<path d="${d}" fill="none" stroke="${s}" stroke-width="${w}" stroke-linecap="round" ${x}/>`;
 const SHAPES={
- top(k,c){const s=st(c);let sl=k==="sleeveless"||k==="bustier"?"":(k==="teeS"||k==="shirtS"||k==="polo")?"M64 66 L44 84 L52 104 L64 96 Z M136 66 L156 84 L148 104 L136 96 Z":"M64 66 L46 86 L42 206 L56 208 L64 110 Z M136 66 L154 86 L158 206 L144 208 L136 110 Z";
+ top(k,c){const s=st(c);let sl=k==="sleeveless"||k==="bustier"?"":(k==="teeS"||k==="shirtS"||k==="polo"||k==="knitS")?"M64 66 L44 84 L52 104 L64 96 Z M136 66 L156 84 L148 104 L136 96 Z":"M64 66 L46 86 L42 206 L56 208 L64 110 Z M136 66 L154 86 L158 206 L144 208 L136 110 Z";
   let body=k==="bustier"?"M70 90 Q100 82 130 90 L134 205 L66 205 Z":k==="sleeveless"?"M74 62 Q100 76 126 62 L136 74 L138 206 L62 206 L64 74 Z":"M64 66 Q82 58 88 58 Q100 68 112 58 Q118 58 136 66 L138 206 L62 206 Z";
   let det="";if(k==="shirt"||k==="shirtS"||k==="polo")det+=P("M88 58 L100 74 L112 58 L104 56 L100 66 L96 56 Z",c,s)+L("M100 74 L100 "+(k==="polo"?92:206),s);
-  if(k==="knit")det+=L("M64 198 L138 198 M64 202 L138 202",s,1)+L("M88 58 Q100 72 112 58",s,2.4);
-  if(k==="knitT"||k==="sweat"||k==="tee"||k==="teeS")det+=L("M88 58 Q100 70 112 58",s,1.6);
+  if(k==="knit"||k==="knitS")det+=L("M64 198 L138 198 M64 202 L138 202",s,1)+L("M88 58 Q100 72 112 58",s,2.4);
+  if(k==="knitT"||k==="knitS"||k==="sweat"||k==="tee"||k==="teeS")det+=L("M88 58 Q100 70 112 58",s,1.6);
   if(k==="sweat")det+=L("M62 196 L138 196",s,1);
   return(sl?P(sl,shade(c,.94),s):"")+P(body,c,s)+det},
  outer(k,c,alpha=1){const s=st(c);const len={longpad:372,coat:340,lightpad:232,blazer:238,cardigan:236,hoodzip:232,shortpad:214,bomber:212}[k]||232;

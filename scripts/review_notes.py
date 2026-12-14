@@ -15,7 +15,10 @@
 **흐름**: 시트나 뷰어에 적는다 → 이 스크립트로 CSV에 모은다 → 커밋한다 →
 그다음부터는 시트를 다시 뽑아도 메모가 그 줄에 그대로 붙는다.
 
-케이스 하나 = (상황 번호, 순위). 메모를 적을 때의 코디도 함께 저장해서, 나중에 그 줄의
+케이스 하나 = (상황 번호, 자리). 자리는 1 · 2 · 3이고 자리마다 스타일 하나를 맡는다
+(T-59). 1차 검수 메모는 '순위'로 적혀 있어 `review/case_notes_round1.csv`에 보관만 하고
+이어 쓰지 않는다 — 자리의 뜻이 달라져 그대로 옮기면 틀린 메모가 된다 (12/09 결정).
+메모를 적을 때의 코디도 함께 저장해서, 나중에 그 줄의
 코디가 바뀌면 시트에 "메모를 적을 때의 코디"를 같이 보여 준다 — 메모가 지금 코디에 대한
 것인지 사람이 판단할 수 있게.
 """
@@ -37,13 +40,13 @@ VIEWER_NOTES = ROOT / "review" / "notes.csv"
 SHEET = ROOT / "review" / "engine_v0_review.xlsx"
 
 # CSV 열 — 앞 둘이 케이스 키, 그다음 다섯은 검수 시트의 노란 칸과 같은 이름이다.
-FIELDS = ["상황 번호", "순위", "이상함", "무엇이 이상한지", "고칠 곳 (엔진 / 표)",
-          "태현", "장원", "메모를 적을 때의 코디", "적은 때"]
+FIELDS = ["상황 번호", "자리", "스타일", "이상함", "무엇이 이상한지",
+          "고칠 곳 (엔진 / 표)", "태현", "장원", "메모를 적을 때의 코디", "적은 때"]
 SHEET_COLUMNS = ["이상함", "무엇이 이상한지", "고칠 곳 (엔진 / 표)", "태현", "장원"]
 
 
 def load_notes(path: Path | None = None) -> dict[tuple[int, int], dict]:
-    """CSV → {(상황 번호, 순위): 메모 한 줄}. 파일이 없으면 빈 dict."""
+    """CSV → {(상황 번호, 자리): 메모 한 줄}. 파일이 없으면 빈 dict."""
     path = path or NOTES
     if not path.exists():
         return {}
@@ -52,7 +55,7 @@ def load_notes(path: Path | None = None) -> dict[tuple[int, int], dict]:
     out = {}
     for row in rows:
         try:
-            key = (int(row["상황 번호"]), int(row["순위"]))
+            key = (int(row["상황 번호"]), int(row["자리"]))
         except (KeyError, TypeError, ValueError):
             continue
         out[key] = row
@@ -77,7 +80,7 @@ def _merge(notes: dict, key: tuple[int, int], values: dict) -> bool:
     if not filled:
         return False
     before = dict(notes.get(key, {}))
-    row = {"상황 번호": key[0], "순위": key[1], **before, **filled}
+    row = {"상황 번호": key[0], "자리": key[1], **before, **filled}
     if row == before:
         return False
     notes[key] = row
@@ -92,7 +95,8 @@ def from_sheet(path: Path) -> int:
     idx = {name: head.index(name) for name in SHEET_COLUMNS if name in head}
     if len(idx) != len(SHEET_COLUMNS):
         raise SystemExit(f"{path.name}의 '코디' 시트에서 노란 칸을 못 찾았다: {head[-6:]}")
-    no_col, rank_col = head.index("번호"), head.index("순위")
+    no_col, rank_col = head.index("번호"), head.index("자리")
+    style_col = head.index("스타일") if "스타일" in head else None
     slot_cols = [i for i, name in enumerate(head)
                  if name in ("아우터", "상의", "이너", "원피스", "하의")]
 
@@ -105,6 +109,8 @@ def from_sheet(path: Path) -> int:
         if not any(str(v or "").strip() for v in values.values()):
             continue                      # 아무것도 안 적힌 줄은 담지 않는다
         key = (int(row[no_col]), int(row[rank_col]))
+        if style_col is not None and row[style_col]:
+            values["스타일"] = row[style_col]
         values["메모를 적을 때의 코디"] = " + ".join(
             str(row[i]).replace("\n", " · ") for i in slot_cols if row[i])
         changed += _merge(notes, key, values)
@@ -130,8 +136,9 @@ def from_viewer(path: Path | None = None) -> int:
         if not (str(row.get("이상함") or "").strip()
                 or str(row.get("메모") or "").strip()):
             continue                      # 아무것도 안 적힌 줄은 담지 않는다
-        key = (int(row["상황 번호"]), int(row["순위"]))
+        key = (int(row["상황 번호"]), int(row["자리"]))
         changed += _merge(notes, key, {
+            "스타일": row.get("스타일", ""),
             "이상함": row.get("이상함", ""),
             "무엇이 이상한지": row.get("메모", ""),
             "메모를 적을 때의 코디": row.get("아이템 · 색", ""),
@@ -147,9 +154,10 @@ def main(argv: list[str]) -> int:
     if "--list" in argv:
         notes = load_notes()
         print(f"{NOTES.relative_to(ROOT)} — 케이스 {len(notes)}개")
-        for (number, rank), row in sorted(notes.items()):
+        for (number, slot), row in sorted(notes.items()):
             mark = "O" if str(row.get("이상함", "")).strip() else " "
-            print(f"  [{mark}] 상황 {number:>2} {rank}순위 · "
+            print(f"  [{mark}] 상황 {number:>2} {slot}번 자리"
+                  f"{(' · ' + row['스타일']) if row.get('스타일') else ''} · "
                   f"{row.get('무엇이 이상한지', '')[:60]}"
                   + (f" · 고칠 곳 {row['고칠 곳 (엔진 / 표)']}"
                      if row.get("고칠 곳 (엔진 / 표)") else ""))

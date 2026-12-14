@@ -43,6 +43,7 @@ class Item:
     cool_delta: float | None   # 린넨 · 쿨 버전이 있으면 그만큼 시원 (음수)
     thickness: str | None
     memo: str | None = None
+    use: bool = True       # 01 '추천에 쓰기'가 X면 후보에서 뺀다 (T-58 ⑫)
 
     @property
     def display_name(self) -> str:
@@ -55,8 +56,12 @@ class Item:
         return self.cool_delta is not None
 
     def search_text(self, color: str, *, cool: bool = False) -> str:
-        """무신사 검색어 = 색 + 검색어. 린넨 · 쿨이면 앞에 '린넨' (T-10)."""
-        parts = [color]
+        """무신사 검색어 = 색 + 검색어. 린넨 · 쿨이면 앞에 '린넨' (T-10).
+
+        색 이름은 검색할 때만 바꿔 쓴다 (`config.SEARCH_COLOR_NAME`, T-58 ⑬) —
+        표의 색 이름을 바꾸면 03 · 04 판정이 전부 따라 움직인다.
+        """
+        parts = [config.SEARCH_COLOR_NAME.get(color, color)]
         if cool:
             parts.append(config.COOL_SEARCH_PREFIX)
         parts.append(config.DISPLAY_NAME.get(self.name, self.search))
@@ -207,6 +212,7 @@ def load() -> Tables:
             main_colors=tuple(row["main_colors"]),
             sub_colors=tuple(row["sub_colors"]),
             search=row["search"] or row["name"],
+            use=row.get("use", True),
             cool_delta=row["cool_delta"],
             thickness=row["thickness"],
             memo=row["memo"],

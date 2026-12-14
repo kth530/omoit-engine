@@ -426,11 +426,39 @@ def _with_inner_top(outfit: Outfit, inner: Piece) -> list[Piece]:
     return pieces
 
 
+def _overlay_stand_in(tables: Tables, name: str, inner: Item, weather: Weather, *,
+                      sex: str):
+    """덧입는 겉 상의(뷔스티에 · 니트 베스트)를 **속 상의 기준 기온**으로 올린다 (T-58).
+
+    T-45는 "기온은 겉 상의를 따른다"였는데, 덧입는 옷은 혼자 입는 옷이 아니라 그 기준이
+    맞지 않았다 — 뷔스티에(12℃부터)가 추운 날 빠지면서 봄 · 겨울에 블라우스 위에 덧입는
+    코디가 아예 안 나왔다. 이 자리에서는 **최저는 속 상의를 따르고(속 상의가 이미 1단계를
+    통과했다), 최고는 둘 중 낮은 쪽**을 지킨다.
+
+    01 '겹쳐 입기'가 `위에`인 아이템에만 쓴다 — 혼자 입는 상의는 지금처럼 제 기온을 따른다.
+    """
+    if not config.OVERLAY_FOLLOWS_INNER_TEMP:
+        return None
+    item = next((i for i in tables.items.values() if i.name == name), None)
+    if item is None or item.layer != "위에":
+        return None
+    if item.sex != "공용" and item.sex != sex:
+        return None
+    if weather.wet and item.drop_when_wet:
+        return None
+    temp = candidates.reference_temp(item, weather)
+    if temp > min(item.temp_max, inner.temp_max) + tables.params["tier2_hotter"]:
+        return None
+    return candidates.Candidate(item=item, tier=candidates.TIER_MAIN,
+                                reason="덧입기: 기온은 속 상의를 따름 (T-58)")
+
+
 def add_top_layer(tables: Tables, weather: Weather, outfit: Outfit, cands, *,
                   sex: str) -> list[Outfit]:
     """02 '상의 두 겹'대로 상의 자리에 두 장을 넣은 벌들 (T-42 ~ T-45, 02 v1.3).
 
-    **기온은 겉 상의를 따른다** (T-45 · 아우터 두 겹과 같은 방식) — 속 상의는 성별 ·
+    **기온은 겉 상의를 따른다** (T-45 · 아우터 두 겹과 같은 방식). 다만 덧입는 겉 상의
+    (01 '겹쳐 입기'가 `위에` — 뷔스티에 · 니트 베스트)는 **속 상의 기준**으로 본다 (T-58) — 속 상의는 성별 ·
     비 · 눈만 따지고 제 적정 기온은 보지 않는다. 그래서 셔츠 + 니트처럼 속 상의가
     추운 날 후보에서 빠지는 쌍도 코트 아래 조합으로 나올 수 있다. 따뜻함은 두 장을
     더해서 판정한다 (`outdoor_clo`가 조각을 다 더한다).
@@ -506,10 +534,11 @@ def add_top_layer(tables: Tables, weather: Weather, outfit: Outfit, cands, *,
                 inner = Piece(slot="top", item=cand.item, tier=cand.tier)
                 keep(row, inner, top.item.name, _with_inner_top(outfit, inner))
 
-        # ② 이 조합의 상의가 속 상의 → 겉 상의를 위에 (겉 상의는 1단계 후보여야 한다)
+        # ② 이 조합의 상의가 속 상의 → 겉 상의를 위에
         if (row["inner"] == top.item.name and row["outer_item"] not in names
                 and row["outer_item"] not in pair_tops):
-            cand = pool.get(row["outer_item"])
+            cand = pool.get(row["outer_item"]) or _overlay_stand_in(
+                tables, row["outer_item"], top.item, weather, sex=sex)
             if cand is None:
                 continue
             if tables.excluded_together(list(names) + [row["outer_item"]]) == "X":
@@ -626,8 +655,12 @@ def outer_top_grade(tables: Tables, outfit: Outfit) -> str | None:
 
 
 def add_accessories(tables: Tables, weather: Weather, outfit: Outfit, cands, *,
-                    sex: str) -> Outfit:
-    """소품 · 모자 · 레그웨어를 규칙대로 붙인다 (D-10 · D-11 · T-05 · T-06)."""
+                    sex: str, wear_hat: bool = True, wear_scarf: bool = True) -> Outfit:
+    """소품 · 모자 · 레그웨어를 규칙대로 붙인다 (D-10 · D-11 · T-05 · T-06).
+
+    wear_hat · wear_scarf는 사용자가 끌 수 있는 칸이다 (T-59 · 뷰어 체크박스).
+    끄면 그 칸을 아예 붙이지 않는다 — 기온 조건(T-54)과는 별개다.
+    """
     pieces = list(outfit.pieces)
     reasons = []
     by_name = {c.item.name: c for c in
@@ -652,6 +685,8 @@ def add_accessories(tables: Tables, weather: Weather, outfit: Outfit, cands, *,
             continue
 
         if item.slot == "모자":
+            if not wear_hat:
+                continue                                   # T-59: 사용자가 모자를 껐다
             if hat_done and config.ONE_HAT_PER_OUTFIT:
                 continue
             if not _hat_allowed(tables, outfit, name, sex):
@@ -670,6 +705,8 @@ def add_accessories(tables: Tables, weather: Weather, outfit: Outfit, cands, *,
             optional = name not in config.ALWAYS_ON_ACC
             if name == "장갑" and not config.GLOVES_OPTIONAL:
                 optional = False
+            if name == config.SCARF_NAME and not wear_scarf:
+                continue                               # T-59: 사용자가 목도리를 껐다
             if not outfit.has_outer and name == "목도리":
                 continue                               # 02: 아우터를 붙인 한 벌에만
             pieces.append(Piece(slot="acc", item=item, optional=optional,
@@ -804,7 +841,7 @@ def _prefer(outfits: list[Outfit], limit: int) -> list[Outfit]:
 
 
 def build(tables: Tables, weather: Weather, cands: dict[str, list[Candidate]], *,
-          sex: str) -> list[Outfit]:
+          sex: str, wear_hat: bool = True, wear_scarf: bool = True) -> list[Outfit]:
     """2~4단계를 이어 붙인 한 벌 목록 (색은 아직 없다).
 
     상하의 조합마다 형태를 같은 수만큼 만든다 — 한 조합이 가지를 다 써 버리면
@@ -834,7 +871,8 @@ def build(tables: Tables, weather: Weather, cands: dict[str, list[Candidate]], *
                         add_shoes(tables, with_outer, cands, sex=sex),
                         config.MAX_SHOES_PER_PAIR):
                     topped_shapes.append(
-                        add_accessories(tables, weather, with_shoes, cands, sex=sex))
+                        add_accessories(tables, weather, with_shoes, cands, sex=sex,
+                                        wear_hat=wear_hat, wear_scarf=wear_scarf))
         for with_overlay in overlays:
             got = add_outers(tables, weather, with_overlay, cands, sex=sex)
             # 한 겹 · 따뜻함 때문에 필요한 두 겹: 지금 그대로 (상한 · 순서 안 바꿈)
@@ -851,7 +889,8 @@ def build(tables: Tables, weather: Weather, cands: dict[str, list[Candidate]], *
                             add_shoes(tables, with_outer, cands, sex=sex),
                             config.MAX_SHOES_PER_PAIR):
                         into.append(
-                            add_accessories(tables, weather, with_shoes, cands, sex=sex))
+                            add_accessories(tables, weather, with_shoes, cands, sex=sex,
+                                        wear_hat=wear_hat, wear_scarf=wear_scarf))
         plain.extend(_round_robin_by_outer(shapes, config.MAX_SHAPES_PER_PAIR))
         styled.extend(_round_robin_by_outer(
             styled_shapes, config.MAX_STYLE_LAYER_SHAPES_PER_PAIR,

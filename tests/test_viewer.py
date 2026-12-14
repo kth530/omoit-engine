@@ -137,7 +137,8 @@ def test_issue_body_uses_template_fields():
     """토큰이 있으면 올리는 이슈 본문이 '검수 메모' 템플릿의 칸 이름을 쓴다.
 
     템플릿(.github/ISSUE_TEMPLATE/review-note.yml)과 머리글이 어긋나면 사람이 읽을 때
-    칸이 섞인다 — 이름을 같이 맞춰 둔다. 상황 하나의 여러 순위가 한 본문에 들어간다.
+    칸이 섞인다 — 이름을 같이 맞춰 둔다. 상황 하나의 여러 자리가 한 본문에 들어간다.
+    자리 이름은 '2순위'가 아니라 그 자리가 맡은 스타일이다 (T-59).
     """
     import sys
     from pathlib import Path
@@ -150,25 +151,30 @@ def test_issue_body_uses_template_fields():
         temp_min, temp_max = 8, 17
         sex, skin, personal_color, wet = "여성", "중간 피부", "모름", False
 
-    def outfit(rank, pair):
-        return {"rank": rank, "pair_id": pair,
+    def outfit(rank, pair, style=None):
+        return {"rank": rank, "style": style, "pair_id": pair,
                 "items": [{"slot": "top", "item": "맨투맨", "display": "맨투맨",
                            "color": "네이비"}]}
 
-    rows = [(outfit(2, "C009"), "어색하다"), (outfit(3, "C012"), "이하 동문")]
+    rows = [(outfit(2, "C009", "미니멀"), "어색하다"),
+            (outfit(3, "C012", "스포티"), "이하 동문")]
     body = app.issue_body(FakeRequest(), rows, situation=7,
                           note_mode="검수 시트 상황 30개 · 퍼컬 끔")
-    for head in ("### 상황", "### 순위", "### 코디", "### 무엇이 어색한지",
+    for head in ("### 상황", "### 자리 (스타일)", "### 코디", "### 무엇이 어색한지",
                  "### 고칠 곳", "### 어디서 봤는지"):
         assert head in body, head
     assert "상황 7" in body
-    # 두 순위가 한 본문에 — "이하 동문"이 혼자 떨어지지 않는다
+    # 두 자리가 한 본문에 — "이하 동문"이 혼자 떨어지지 않는다
     assert "어색하다" in body and "이하 동문" in body
     assert "C009" in body and "C012" in body
-    assert "2순위" in body and "3순위" in body
+    assert "미니멀" in body and "스포티" in body
+    assert "2순위" not in body
     # '이상함'만 찍은 코디는 메모 자리가 비지 않는다
     only_flag = app.issue_body(FakeRequest(), [(outfit(1, "C001"), "")], situation=None,
                                note_mode="직접 입력")
     assert "직접 입력" in only_flag and "이상함" in only_flag
     assert app.issue_title(FakeRequest(), rows, situation=7).startswith(
-        "[검수] 상황 7 2 · 3순위 — 어색하다")
+        "[검수] 상황 7 미니멀 · 스포티 — 어색하다")
+    # 스타일 자리를 끈 판(style=None)은 예전처럼 'N순위'로 적는다
+    assert "1순위" in app.issue_body(FakeRequest(), [(outfit(1, "C001"), "")],
+                                     situation=1, note_mode="직접 입력")

@@ -11,12 +11,12 @@ def t():
 
 
 def test_items_merged(t):
-    assert len(t.items) == 76
-    assert len(t.items_by_id) == 76
+    assert len(t.items) == 77
+    assert len(t.items_by_id) == 77
     mm = t.items["맨투맨"]
     assert mm.id == "I27"
     assert mm.slot == "상의" and mm.slot_code == "top"
-    assert (mm.temp_min, mm.temp_max, mm.clo) == (9, 19, 0.3)
+    assert (mm.temp_min, mm.temp_max, mm.clo) == (-15, 19, 0.3)   # 01 v1.5
     assert mm.basic is True
     assert mm.styles == ("캐주얼", "미니멀", "스트릿", "스포티")  # 02에서 합쳐짐
     # 히트텍은 스타일이 없다 (코디에 안 넣는다)
@@ -29,14 +29,16 @@ def test_display_name_and_search(t):
     stocking = t.items["스타킹 · 타이츠"]
     assert stocking.name == "스타킹 · 타이츠"
     assert stocking.display_name == "스타킹"
-    assert stocking.search_text("검정") == "검정 스타킹"
+    # T-58 ⑬: 검색할 때만 색 이름을 바꾼다 (표의 이름은 그대로 '검정')
+    assert stocking.search_text("검정") == "블랙 스타킹"
+    assert stocking.search_text("네이비") == "네이비 스타킹"   # 사전에 없으면 그대로
     # T-10: 린넨 · 쿨은 앞에 '린넨'
     shirt = t.items["셔츠"]
     assert shirt.has_cool is True
     assert shirt.search_text("흰색") == "흰색 셔츠"
     assert shirt.search_text("흰색", cool=True) == "흰색 린넨 셔츠"
     # 기모는 별도 아이템이라 자기 검색어를 쓴다
-    assert t.items["기모 맨투맨"].search_text("검정") == "검정 기모 맨투맨"
+    assert t.items["기모 맨투맨"].search_text("검정") == "블랙 기모 맨투맨"
 
 
 def test_bands_and_params(t):

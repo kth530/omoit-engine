@@ -17,9 +17,9 @@ BUILD = ROOT / "data" / "build"
 
 def test_items_76(build):
     items = build["01_items"]["items"]
-    assert len(items) == 76
+    assert len(items) == 77        # 반팔 니트 추가 (12/09)
     assert build["01_items"]["order"][0] == "I01"
-    assert build["01_items"]["order"][-1] == "I76"
+    assert build["01_items"]["order"][-1] == "I77"
     # 이름은 엑셀 표기 그대로 ( ' · ' 까지)
     assert items["I47"]["name"] == "코튼 팬츠 · 치노"
     assert items["I76"]["slot"] == "내의"  # 히트텍은 코디에 안 넣는다
@@ -28,7 +28,7 @@ def test_items_76(build):
 def test_item_slots(build):
     counts = Counter(v["slot"] for v in build["01_items"]["items"].values())
     assert counts == {
-        "아우터": 20, "상의": 18, "하의": 15, "신발": 10, "원피스": 4,
+        "아우터": 20, "상의": 19, "하의": 15, "신발": 10, "원피스": 4,
         "레그웨어": 3, "모자": 2, "소품": 2, "이너": 1, "내의": 1,
     }
 
@@ -90,18 +90,18 @@ def test_style_fit_13x13(build):
 
 def test_item_styles_75(build):
     items = build["02_item_styles"]["items"]
-    assert len(items) == 75  # 히트텍(I76)은 코디에 안 넣어서 스타일이 없다
+    assert len(items) == 76  # 히트텍(I76)은 코디에 안 넣어서 스타일이 없다
     assert "I76" not in items
     assert items["I27"]["styles"] == ["캐주얼", "미니멀", "스트릿", "스포티"]
 
 
 def test_pairs_139(build):
     pairs = build["02_pairs"]["pairs"]
-    assert len(pairs) == 139
+    assert len(pairs) == 150       # 반팔 니트 8줄 · 남성 반바지 3줄 추가 (12/09)
     # 02 v1.4에서 C067 · C101을 '기본'으로 올렸다 (T-51) — 기본 25 → 27
-    assert Counter(p["grade"] for p in pairs.values()) == {"기본": 27, "가능": 100, "빼기": 12}
+    assert Counter(p["grade"] for p in pairs.values()) == {"기본": 36, "가능": 96, "빼기": 18}
     assert pairs["C067"]["grade"] == pairs["C101"]["grade"] == "기본"
-    assert Counter(p["kind"] for p in pairs.values()) == {"상하의": 135, "원피스": 4}
+    assert Counter(p["kind"] for p in pairs.values()) == {"상하의": 146, "원피스": 4}
     assert pairs["C009"]["top"] == "맨투맨"
     assert pairs["C009"]["bottom"] == "데님 팬츠"
     assert pairs["C009"]["grade"] == "기본"
@@ -118,11 +118,17 @@ def test_exclusions_only_judged(build):
     """
     excl = build["02_exclusions"]
     assert all(p["verdict"] in ("X", "주의") for p in excl["pairs"])
-    assert len(excl["pairs"]) == 14          # 확정 9 + T-36으로 들어온 5
+    assert len(excl["pairs"]) == 19          # 확정 9 + T-36의 5 + 기모 조거 1 + 조거 × 부츠류 4 (T-61)
     assert len(excl["_skipped"]) == 5        # 비우기로 정한 줄 (아이템이 없거나 해석이 과함)
     pairs = {frozenset({p["item_a"], p["item_b"]}): p["verdict"] for p in excl["pairs"]}
+    # 기모 아이템은 01에서 다른 아이템이라 원래 옷의 판정을 그대로 통과한다 (OQ-20) —
+    # 그래서 기모 조거 × 더비 · 구두를 한 줄 더 적었다 (12/10)
     for a, b in [("블레이저", "러닝화"), ("롱패딩", "반바지"), ("셔츠", "부츠"),
-                 ("셔츠", "더비 · 구두"), ("셔츠", "숏패딩")]:
+                 ("셔츠", "더비 · 구두"), ("셔츠", "숏패딩"),
+                 ("트레이닝 · 조거 팬츠", "부츠"), ("트레이닝 · 조거 팬츠", "롱부츠"),
+                 ("기모 트레이닝 · 조거 팬츠", "더비 · 구두"),
+                 ("기모 트레이닝 · 조거 팬츠", "부츠"),
+                 ("기모 트레이닝 · 조거 팬츠", "롱부츠")]:
         assert pairs.get(frozenset({a, b})) == "X", (a, b)
     skipped = {frozenset({p["item_a"], p["item_b"]}) for p in excl["_skipped"]}
     assert frozenset({"스키니진", "어글리슈즈"}) in skipped      # 해석이 과해서 비움
@@ -276,16 +282,18 @@ def test_personal_color_rules(build):
 def test_checks_in_meta(build):
     meta = build["_meta"]
     assert meta["checks"]["names"] == {
-        "items_01": 76, "items_02": 75, "colors": 14, "styles": 13,
+        "items_01": 77, "items_02": 76, "colors": 14, "styles": 13,
     }
     assert meta["checks"]["color_matrix"]["mismatches"] == 0
-    # 01 v1.3에서 23~27℃ 아우터 후보 수식을 고쳐 재계산 대조 차이가 0이 됐다 (B3이 사라짐)
-    assert meta["checks"]["temp_bands"]["diffs"] == 0
+    # 01 v1.5에서 '반팔 니트'(I77)를 맨 끝에 붙였는데 '계산' 시트는 아이템 76개 기준이라
+    # '기온별 후보'에 그 줄이 안 들어간다 → B3 4건. 엔진은 '아이템 속성'을 직접 읽어 영향 없다.
+    assert meta["checks"]["temp_bands"]["diffs"] == 3
     codes = Counter(w["code"] for w in meta["warnings"])
     # 02 v1.1에서 이름이 01과 맞아 임시 정규화 경고 B1 · B2도 사라졌다
-    assert codes["B1"] == 0 and codes["B2"] == 0 and codes["B3"] == 0
+    assert codes["B1"] == 0 and codes["B2"] == 0
+    assert codes["B3"] == 3
     # 남은 경고는 03 색조합표의 OPEN_QUESTIONS 항목뿐이다 (OQ-11 ~ OQ-13)
-    assert set(codes) == {"C1", "C2", "C3", "C4", "C5"}
+    assert set(codes) == {"B3", "C1", "C2", "C3", "C4", "C5"}
 
 
 def test_acc_temp_warning(build):
@@ -305,15 +313,31 @@ def test_acc_temp_warning(build):
 def test_outer_top_sheets(build):
     """02 '아우터 × 상의' + '아우터 × 하의'를 한 묶음으로 읽는다 (02 v1.6 · v1.7 · T-55)."""
     rows = build["02_outer_top"]["rows"]
-    assert len(rows) == 140
-    assert Counter(r["slot"] for r in rows) == {"상의": 128, "하의": 12}
+    assert len(rows) == 167        # T-62: 볼레로 × 반소매 티셔츠 (12/10)
+    assert Counter(r["slot"] for r in rows) == {"상의": 147, "하의": 20}
     assert set(Counter(r["grade"] for r in rows)) == {"기본", "가능", "빼기"}
     assert all(r["id"].startswith("O") for r in rows)
     assert len({r["id"] for r in rows}) == len(rows)          # ID 중복 없음
     # 아이템 이름이 01과 맞는지 (틀리면 엔진이 조용히 못 찾는다)
     names = set(build["01_items"]["items"]) if isinstance(build["01_items"], dict) else set()
     bottoms = {r["partner"] for r in rows if r["slot"] == "하의"}
-    assert bottoms == {"반바지"}
+    assert bottoms == {"반바지", "미디 · 플리츠 스커트", "롱스커트", "미니 스커트",
+                       "슬랙스", "기모 슬랙스"}
+    # T-61: 코트에는 코트에 맞는 하의를 앞세운다 (#116 — 치노는 막지 않는다)
+    by_pair = {(r["outer"], r["partner"]): r["grade"] for r in rows}
+    assert by_pair[("겨울 울 코트", "슬랙스")] == "기본"
+    assert ("겨울 울 코트", "코튼 팬츠 · 치노") not in by_pair
+    assert by_pair[("볼레로", "반팔 니트")] == "빼기"
+    # T-62: 볼레로는 살리고 안쪽 상의를 바꾼다 (#130)
+    assert by_pair[("볼레로", "반소매 티셔츠")] == "기본"
+    assert by_pair[("카디건", "반팔 니트")] == "가능"
+    assert by_pair[("데님 재킷", "셔츠")] == "기본"
+    # 기모 아이템은 01에서 다른 아이템이라 원래 옷의 '빼기'를 그대로 통과한다 (OQ-20).
+    # 지금은 표에 줄을 같이 적어 막는다 — 짝이 빠지면 같은 코디가 기모로 바뀌어 나온다.
+    blocked = {(r["outer"], r["partner"]) for r in rows if r["grade"] == "빼기"}
+    for outer in ("후드 집업", "기모 후드 집업"):
+        for bottom in ("슬랙스", "기모 슬랙스"):
+            assert (outer, bottom) in blocked, (outer, bottom)
 
 
 def test_data_versions_match_decisions(build):

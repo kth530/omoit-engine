@@ -18,15 +18,12 @@ body:
       placeholder: 상황 7 · 아침 6℃ / 낮 10℃ · 여성 · 밝은 피부 · 퍼컬 모름
     validations:
       required: true
-  - type: dropdown
+  - type: input
     id: rank
     attributes:
-      label: 순위
-      options:
-        - 1순위
-        - 2순위
-        - 3순위
-        - 세 벌 모두
+      label: 자리 (스타일)
+      description: 그 자리가 맡은 스타일 (T-59). 여러 자리면 가운뎃점으로 잇는다
+      placeholder: 캐주얼 · 미니멀 (또는 '세 자리 모두')
     validations:
       required: true
   - type: input

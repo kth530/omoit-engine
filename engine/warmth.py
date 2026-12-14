@@ -6,6 +6,7 @@
 - 실내: 아우터 · 소품을 벗은 합계가 그 구간의 '실내 최대 따뜻함' 이하
         (17℃ 이상 구간은 값이 없어 검사하지 않는다 — 표에서 읽는다, A2)
 - 모자라면 아이템 하나를 기모 버전으로, 넘치면 린넨 · 쿨 버전으로 바꿔 다시 검사
+  (린넨 · 쿨로 바꾸는 데는 1단계와 같은 기온 조건이 걸린다 — T-60)
 - 그래도 안 맞으면 코디는 그대로 두고 안내 메시지 M1~M4를 붙인다
 
 기모는 v1부터 별도 아이템이라 '기모 ' 이름으로 짝을 찾는다 (01 '안내').
@@ -15,7 +16,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 
-from . import config
+from . import candidates, config
 from .load import Tables
 from .outfit import Outfit, Piece
 from .weather import Weather
@@ -108,9 +109,18 @@ def _fleece_twin(tables: Tables, piece: Piece, color: str | None) -> Piece | Non
                  role=piece.role, tier=piece.tier)
 
 
-def _cool_twin(piece: Piece) -> Piece | None:
-    """같은 옷의 린넨 · 쿨 버전 (소재만 바뀐다)."""
+def _cool_twin(tables: Tables, weather: Weather, piece: Piece) -> Piece | None:
+    """같은 옷의 린넨 · 쿨 버전 (소재만 바뀐다).
+
+    T-60: **1단계와 같은 기온 조건을 건다** (01 '기온별 후보'의 '린넨 · 쿨 버전 후보').
+    조건 없이 바꾸던 동안에는 겨울 코디가 목표를 넘칠 때도 린넨으로 바뀌어,
+    -5℃에 '블랙 린넨 셔츠' 같은 검색어가 나왔다 (90줄 중 10조각, 2차 검수 #116).
+    clo도 린넨 기준으로 잡히므로 검색어만의 문제가 아니다.
+    """
     if piece.cool or piece.item.cool_delta is None:
+        return None
+    if config.COOL_SWAP_NEEDS_TEMP and not candidates.prefers_cool(
+            piece.item, weather.temp_max, tables.params, weather.temp_min):
         return None
     return replace(piece, cool=True)
 
@@ -131,7 +141,7 @@ def adjust(tables: Tables, weather: Weather, outfit: Outfit) -> tuple[Outfit, Wa
             if piece.slot != slot:
                 continue
             twin = (_fleece_twin(tables, piece, outfit.color_at(index))
-                    if want_warmer else _cool_twin(piece))
+                    if want_warmer else _cool_twin(tables, weather, piece))
             if twin is None:
                 continue
             # 색은 pieces와 같은 자리에 있어서 바꿔도 따라온다 (T-22)

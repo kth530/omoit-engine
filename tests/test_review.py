@@ -143,10 +143,10 @@ def test_case_notes_round_trip(tmp_path):
     ws = book["코디"]
     head = [c.value for c in ws[1]]
     columns = {name: head.index(name) + 1 for name in
-               ("번호", "순위", "이상함", "무엇이 이상한지", "고칠 곳 (엔진 / 표)")}
+               ("번호", "자리", "이상함", "무엇이 이상한지", "고칠 곳 (엔진 / 표)")}
     target = next(r for r in range(2, ws.max_row + 1)
                   if (ws.cell(r, columns["번호"]).value,
-                      ws.cell(r, columns["순위"]).value) == (3, 2))
+                      ws.cell(r, columns["자리"]).value) == (3, 2))
     ws.cell(target, columns["이상함"], "O")
     ws.cell(target, columns["무엇이 이상한지"], "시험용 메모")
     ws.cell(target, columns["고칠 곳 (엔진 / 표)"], "엔진")
@@ -168,7 +168,7 @@ def test_case_notes_round_trip(tmp_path):
                        env={**os.environ, "OMOIT_CASE_NOTES": str(notes_csv)})
         ws2 = load_workbook(again)["코디"]
         row = next(r for r in ws2.iter_rows(min_row=2, values_only=True)
-                   if (r[columns["번호"] - 1], r[columns["순위"] - 1]) == (3, 2))
+                   if (r[columns["번호"] - 1], r[columns["자리"] - 1]) == (3, 2))
         assert row[-5] == "O" and "시험용 메모" in str(row[-4])
     finally:
         review_notes.NOTES = saved

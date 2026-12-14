@@ -164,13 +164,13 @@ def main(out: Path | None = None, *, no_pc: bool = False) -> int:
     return 0
 
 
-def _note_cells(notes: dict, number: int, rank: int, by_slot: dict) -> list[str]:
+def _note_cells(notes: dict, number: int, slot: int, by_slot: dict) -> list[str]:
     """노란 칸 다섯 개 — `review/case_notes.csv`에 적어 둔 케이스 메모를 넣는다.
 
     메모를 적을 때의 코디가 지금과 다르면 '무엇이 이상한지' 뒤에 그 코디를 붙인다 —
     그 메모가 지금 코디에 대한 것인지 사람이 판단할 수 있게.
     """
-    note = notes.get((number, rank))
+    note = notes.get((number, slot))
     if not note:
         return ["", "", "", "", ""]
     what = str(note.get("무엇이 이상한지", "") or "")
@@ -247,6 +247,15 @@ def _guide(sheet, tables, *, no_pc: bool = False) -> None:
         ("\"옷을 잘 못 입는 사람이 이대로 입고 나가도 실패 없이 무난한가?\" "
          "화려함보다 실패 없음이 우선이다.", False),
         ("", False),
+        ("자리마다 스타일 하나 (T-59)", True),
+        ("'1 · 2 · 3순위'가 아니다. 한 상황에 자리가 세 개고, 자리마다 스타일 하나를 맡아 "
+         "그 스타일에서 가장 무난한 코디가 들어간다 ('스타일' 칸).", False),
+        ("자리에 넣을 스타일은 엔진이 고른다 — 그날 입을 수 있는 아이템이 많은 스타일 "
+         "중에서 02 '스타일 궁합'이 OK가 아닌(= 서로 먼) 것끼리 세 개. "
+         "'고정 스타일' 칸이 채워진 상황은 그 스타일이 1번 자리에 앉은다.", False),
+        ("그래서 자리 사이에는 순서(더 좋다 · 덜 좋다)가 없다. 세 자리를 서로 비교하지 말고 "
+         "\"이 스타일을 고른 사람이 이대로 입고 나가도 되나\"로 본다.", False),
+        ("", False),
         ("할 일", True),
         ("1. '코디' 시트를 위에서부터 본다. 한 줄 = 코디 하나.", False),
         ("2. 이상하면 노란 칸 '이상함'에 O를 찍고 '무엇이 이상한지'를 한 줄 적는다.", False),
@@ -259,8 +268,10 @@ def _guide(sheet, tables, *, no_pc: bool = False) -> None:
         ("따뜻함  = 야외 / 실내 판정 + 한 벌 clo 합계 (목표 범위와 비교)", False),
         ("(선택)  = '있으면 좋다'로만 보여주는 칸 (장갑 · 볼캡 · 비니 · 스타킹)", False),
         ("추천 이유 = 어떤 표 · 규칙 때문에 들어갔는지 (AGENTS 8번)", False),
-        ("정렬 값  = 작을수록 앞. 따뜻함 → 상하의 등급 → 스타일 주의 → 비·눈 → "
-         "색 도전 → 퍼스널컬러 → 기본템 → 선호 스타일 → ID (T-01)", False),
+        ("스타일   = 이 자리가 맡은 스타일 (T-59). '—'는 스타일 자리를 끈 판이다", False),
+        ("정렬 값  = 작을수록 앞. 상하의 등급 → 아우터×상의 → 자리 스타일 → 2순위 수 → "
+         "스타일 주의 → 비·눈 → 같은 색 → 색 도전 → 퍼스널컬러 → 기본템 → 포인트 → "
+         "따뜻함 → 따뜻함 거리 → ID (T-01 · 순서의 원본은 config.RANK_KEYS)", False),
         ("", False),
         ("v0 잠정 결정 (검수 후 재검토) — docs/DECISIONS.md 'v0 잠정' 표", True),
         ("T-01 정렬은 우선순위 비교 (따뜻함 → 등급 → 2순위 수 → 스타일 주의 → …) / "
@@ -369,7 +380,8 @@ def _outfits(sheet, results) -> None:
     --from-sheet`로 CSV에 모으면 그다음부터는 다시 뽑아도 남는다.
     """
     slot_cols = [SLOT_LABEL[s] for s in SLOT_ORDER]
-    headers = (["번호", "상황", "성별", "피부 · 퍼컬", "선호 스타일", "순위", "조합 ID"]
+    headers = (["번호", "상황", "성별", "피부 · 퍼컬", "고정 스타일", "자리", "스타일",
+                "조합 ID"]
                + slot_cols
                + ["따뜻함 (야외)", "따뜻함 (실내)", "합계 clo", "목표 clo",
                   "안내 메시지", "추천 이유", "정렬 값"]
@@ -399,7 +411,8 @@ def _outfits(sheet, results) -> None:
             warmth = outfit["warmth"]
             values = (
                 [number, situation_text, sex, f"{skin} · {pc}",
-                 " · ".join(styles) or "없음", outfit["rank"], outfit["pair_id"]]
+                 " · ".join(styles) or "없음", outfit["rank"],
+                 outfit.get("style") or "—", outfit["pair_id"]]
                 + ["\n".join(by_slot.get(slot, [])) for slot in SLOT_ORDER]
                 + [warmth["outdoor"], warmth["indoor"], warmth["outdoor_clo"],
                    f"{warmth['target'][0]:.2f} ~ {warmth['target'][1]:.2f}",
@@ -416,7 +429,7 @@ def _outfits(sheet, results) -> None:
             sheet.row_dimensions[row].height = 90
             row += 1
 
-    _autosize(sheet, [6, 20, 7, 18, 14, 6, 9]
+    _autosize(sheet, [6, 20, 7, 18, 14, 5, 11, 9]
               + [18] * len(SLOT_ORDER)
               + [12, 12, 9, 13, 30, 46, 40]
               + [8, 30, 18, 7, 7])
@@ -429,14 +442,15 @@ def _items(sheet, results) -> None:
 
     화면 이름이 엑셀 이름과 다른 경우(T-08 스타킹)를 같이 보여준다.
     """
-    headers = ["번호", "순위", "조합 ID", "칸", "아이템 (엑셀 이름)", "화면 이름",
+    headers = ["번호", "자리", "스타일", "조합 ID", "칸", "아이템 (엑셀 이름)", "화면 이름",
                "색", "무신사 검색어", "clo", "선택", "겹"]
     _write_header(sheet, headers)
     row = 2
     for number, _situation, result in results:
         for outfit in result["outfits"]:
             for item in outfit["items"]:
-                values = [number, outfit["rank"], outfit["pair_id"],
+                values = [number, outfit["rank"], outfit.get("style") or "—",
+                          outfit["pair_id"],
                           SLOT_LABEL[item["slot"]], item["item"], item["display"],
                           item["color"], item["search"], item["clo"],
                           "선택" if item.get("optional") else "",

@@ -1,4 +1,8 @@
-"""7단계 — 정렬하고 코디 3개 고르기.
+"""7단계 — 정렬하고 자리 3개 고르기.
+
+자리마다 **스타일 하나**를 맡긴다 (T-59 · 12/08 회의). 자리의 스타일을 가점으로 넣어
+다시 줄 세우고 맨 앞을 가져온다 — '1 · 2 · 3순위'가 아니라 '캐주얼 · 미니멀 · 걸리시'다.
+스타일을 안 받았으면 choose_slot_styles()가 그날 후보가 많고 서로 먼 스타일을 고른다.
 
 점수를 더하지 않고 **우선순위 순서대로 비교**한다 (engine-design 4장 · T-01).
 앞 기준이 같을 때만 다음 기준을 본다. 작을수록 앞이다.
@@ -14,16 +18,17 @@ docs/DECISIONS.md의 T-01을 같이 고친다. 따뜻함은 먼저 거르는 조
 - T-26 아우터는 서로 다르게 (아우터가 없는 구간은 상의 기준)
 - T-57 겉 상의도 서로 다르게 (못 채우면 겹쳐도 된다)
 - T-52 아우터와 상의가 같은 색이면 뒤로 (세 칸이 다 같으면 더 뒤로)
+- T-59 자리마다 스타일 하나 (그 스타일 가점으로 다시 줄 세운다)
 - T-55 02 '아우터 × 상의 · 하의'가 '빼기'인 짝은 모든 순위에서 빼고, '기본'은 앞세운다
 - T-33 '멋 레이어드'(따뜻함이 아니라 멋으로 입는 두 겹)는 1순위에 올리지 않음
-- T-40 포인트 색이 든 코디는 1순위에 올리지 않음 (config.POINT_WHERE = "tail"일 때)
-- T-48 상의 두 겹은 1순위에 '기본' 등급만 ('가능'은 2 · 3순위에서)
+- T-40 포인트 색이 든 코디는 첫 자리에 올리지 않음 (config.POINT_WHERE = "tail"일 때)
+- T-48 상의 두 겹은 첫 자리에 '기본' 등급만 ('가능'은 둘째 · 셋째 자리에서)
 세 벌을 못 채우면 제약을 풀어서라도 채운다 — 빈칸으로 내보내지 않는다.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from . import color as color_mod
 from . import config
@@ -44,6 +49,26 @@ class Scored:
     reasons: tuple[str, ...]
     # T-55: 02 '아우터 × 상의 · 하의' 등급 (없으면 None). 정렬 키가 아니라 pick이 보는 값이다
     outer_top: str | None = None
+    # T-59: 이 코디가 맡은 자리의 스타일 (스타일별 자리가 아니면 None)
+    slot_style: str | None = None
+
+    def with_style(self, style: str) -> "Scored":
+        """자리 스타일을 넣어 **가점만 다시 매긴** 같은 코디 (T-59).
+
+        코디 · 색 · 따뜻함은 그대로고 pref_style 값만 바뀐다 — 자리마다 전체를 다시
+        만들지 않고 정렬 키만 갈아 끼우려는 것이다 (한 상황에 코디가 수천 개다).
+        """
+        hits = _pref_style_count(self.outfit, (style,))
+        key = dict(self.key, pref_style=-hits)
+        reason = (f"이 자리는 '{style}' — 그 스타일이 {hits}칸에 붙음 (T-59)" if hits
+                  else f"이 자리는 '{style}' — 그 스타일이 붙은 칸은 없음 (T-59)")
+        reasons = tuple(r for r in self.reasons if "(T-02)" not in r) + (reason,)
+        return replace(self, key=key, reasons=reasons, slot_style=style)
+
+    @property
+    def style_hits(self) -> int:
+        """자리 스타일(또는 선호 스타일)이 붙은 칸 수 — 검수에서 보는 값."""
+        return -self.key["pref_style"]
 
     @property
     def sort_key(self) -> tuple:
@@ -154,6 +179,8 @@ def score(tables: Tables, outfit: Outfit, warmth: Warmth, *,
         "pair_grade": 0 if outfit.pair_grade == "기본" else 1,
         # T-55: 02 '아우터 × 상의' · '아우터 × 하의' — '기본'이 앞 ('빼기'는 pick이 막는다)
         "outer_top": 0 if outer_top == "기본" else 1,
+        # T-59(A-1b): 자리 스타일 가점은 등급 바로 뒤 (순서의 원본은 config.RANK_KEYS)
+        "pref_style": -_pref_style_count(outfit, pref_styles),
         "tier2": outfit.tier2_count,          # T-01: 2순위 아이템이 적은 쪽
         "style_caution": outfit.style_caution,
         "wet_light_bottom": _light_bottom(tables, outfit) if wet else 0,
@@ -162,7 +189,6 @@ def score(tables: Tables, outfit: Outfit, warmth: Warmth, *,
         "color_challenge": color_mod.count_challenges(outfit),
         "pc_recommend": -color_mod.count_pc_recommend(outfit),
         "basic": -_basic_count(outfit),
-        "pref_style": -_pref_style_count(outfit, pref_styles),
         # T-40: 같은 조건이면 포인트가 있는 쪽을 앞으로 (1순위 제외는 pick이 한다).
         # 강조색(03 '색 목록')을 기본색보다 앞세운다 — R4가 '포인트 색'이라 부르는 색이다.
         "point": _point_rank(tables, outfit),
@@ -219,14 +245,29 @@ RELAX_ORDER = ("style_layer", "point", "top_layer", "outer", "top", "shoes",
 
 
 def pick(scored: list[Scored], weather: Weather | None = None, *,
-         count: int | None = None) -> list[Scored]:
-    """줄 세우고 코디 N개. 자리마다 후보 전체를 다시 훑는다.
+         count: int | None = None,
+         slot_styles: tuple[str, ...] | None = None) -> list[Scored]:
+    """줄 세우고 자리 N개. 자리마다 후보 전체를 다시 훑는다.
 
     한 번만 훑으면 '막힌 후보'가 목록에서 어디 있었는지에 따라 결과가 달라진다.
     제약을 다 지켜 못 채우면 RELAX_ORDER 순서로 하나씩 풀어 채운다.
+
+    slot_styles를 받으면 **자리마다 그 스타일로 다시 줄 세운다** (T-59). 자리 수는
+    스타일 수가 된다. 다양성 규칙은 자리가 달라도 그대로 지킨다 (12/09 결정).
     """
-    count = config.OUTFIT_COUNT if count is None else count
+    count = (config.OUTFIT_COUNT if count is None else count) if not slot_styles \
+        else len(slot_styles)
     ordered = sorted(scored, key=lambda s: s.sort_key)
+    # T-59: 자리마다 가점만 갈아 끼운 목록. 코디를 다시 만들지는 않는다.
+    by_slot = ([sorted((x.with_style(style) for x in scored),
+                       key=lambda s: s.sort_key) for style in slot_styles]
+               if slot_styles else None)
+
+    def pool(slot: int) -> list[Scored]:
+        """이 자리에서 훑을 목록 (자리 스타일이 있으면 그 스타일로 줄 세운 것)."""
+        if by_slot is None:
+            return ordered
+        return by_slot[min(slot, len(by_slot) - 1)]
 
     chosen: list[Scored] = []
     used_pairs: set[str] = set()
@@ -296,12 +337,12 @@ def pick(scored: list[Scored], weather: Weather | None = None, *,
         """
         if not config.OUTER_TOP_ALLOW_WHEN_COLD:
             return None
-        if not any(s.outer_top_blocked and s.warmth.outdoor == OK for s in ordered):
+        if not any(s.outer_top_blocked and s.warmth.outdoor == OK for s in pool(slot)):
             return None            # 막아 둔 '적당'이 아예 없다 — 이 길은 쓸 일이 없다
-        strict = next((s for s in ordered if admissible(s, slot=slot)), None)
+        strict = next((s for s in pool(slot) if admissible(s, slot=slot)), None)
         if strict is not None and strict.warmth.outdoor == OK:
             return None                                     # 1
-        warm = next((s for s in ordered
+        warm = next((s for s in pool(slot)
                      if admissible(s, slot=slot) and s.warmth.outdoor == OK), None)
         if warm is not None:
             return warm                                     # 2
@@ -315,7 +356,7 @@ def pick(scored: list[Scored], weather: Weather | None = None, *,
                     continue
                 relaxed.append(name)
                 loosened.append(name)
-                warm = next((s for s in ordered
+                warm = next((s for s in pool(slot)
                              if admissible(s, slot=slot) and s.warmth.outdoor == OK), None)
                 if warm is not None:
                     return warm
@@ -324,7 +365,7 @@ def pick(scored: list[Scored], weather: Weather | None = None, *,
                 relaxed.remove(name)
         relaxed.append("outer_top")
         try:
-            return next((s for s in ordered                 # 3
+            return next((s for s in pool(slot)              # 3
                          if admissible(s, slot=slot) and s.warmth.outdoor == OK), None)
         finally:
             relaxed.remove("outer_top")
@@ -332,7 +373,7 @@ def pick(scored: list[Scored], weather: Weather | None = None, *,
     while len(chosen) < count:
         slot = len(chosen)
         best = warm_rescue(slot) or next(
-            (s for s in ordered if admissible(s, slot=slot)), None)
+            (s for s in pool(slot) if admissible(s, slot=slot)), None)
         if best is not None:
             take(best)
             continue
@@ -346,7 +387,7 @@ def pick(scored: list[Scored], weather: Weather | None = None, *,
                 continue
             relaxed.append(name)
             try:
-                if any(admissible(s, slot=slot) for s in ordered):
+                if any(admissible(s, slot=slot) for s in pool(slot)):
                     nxt = name
                     break
             finally:
@@ -357,3 +398,73 @@ def pick(scored: list[Scored], weather: Weather | None = None, *,
             break
         relaxed.append(nxt)
     return chosen
+
+
+# ------------------------------------------- T-59: 자리에 넣을 스타일 고르기
+
+def _style_distance(tables: Tables, a: str, b: str) -> int:
+    """두 스타일이 얼마나 먼가 (02 '스타일 궁합' 등급 → config.STYLE_DISTANCE).
+
+    표가 한쪽만 적혀 있을 수 있어 **가까운 쪽으로** 읽는다 — 비슷한 둘을
+    실수로 '먼 것'으로 뽑지 않게.
+    """
+    if a == b:
+        return 0
+    seen = []
+    for first, second in ((a, b), (b, a)):
+        grade = tables.style_fit.get(first, {}).get(second)
+        if grade is not None:
+            seen.append(config.STYLE_DISTANCE.get(grade, config.STYLE_DISTANCE_UNKNOWN))
+    return min(seen) if seen else config.STYLE_DISTANCE_UNKNOWN
+
+
+def _style_supply(tables: Tables, cands: dict) -> dict:
+    """스타일마다 그날 입을 수 있는 아이템이 몇 개인가 ('나' — 후보가 많은 순).
+
+    1단계를 통과한 후보만 센다. 아이템 하나는 한 번만 센다 (칸마다 또 세지 않는다).
+    """
+    names: set[str] = set()
+    items = {}
+    for group in cands.values():
+        for cand in group:
+            if cand.item.name in names:
+                continue
+            names.add(cand.item.name)
+            items[cand.item.name] = cand.item
+    supply = {style: 0 for style in tables.styles}
+    for item in items.values():
+        for style in item.styles:
+            if style in supply:
+                supply[style] += 1
+    return supply
+
+
+def choose_slot_styles(tables: Tables, cands: dict, *, sex: str,
+                       picked: tuple[str, ...] = (),
+                       count: int | None = None) -> tuple[str, ...]:
+    """자리에 넣을 스타일을 고른다 (T-59 · 12/09 결정: '나'+'다' 섞기).
+
+    ① 사용자가 고른 스타일을 먼저 앉힌다 ② 남은 자리는 **그날 후보가 많고**
+    ③ **이미 앉은 스타일과 먼** 스타일로 채운다. 같으면 표 순서 (결과 고정).
+    성별 전용 스타일은 빠진다 (남성 10개 · 여성 11개, D-03).
+    """
+    count = config.OUTFIT_COUNT if count is None else count
+    allowed = tables.styles_for_sex(tables.styles, sex)
+    order = {style: index for index, style in enumerate(allowed)}
+    supply = _style_supply(tables, cands)
+
+    chosen = [style for style in picked if style in order][:count]
+    # '나': 그날 후보가 많은 스타일만 본다 (상위 STYLE_SUPPLY_POOL개)
+    pool = sorted(allowed, key=lambda style: (-supply.get(style, 0), order[style]))
+    pool = pool[:max(config.STYLE_SUPPLY_POOL, count)]
+    while len(chosen) < count:
+        # '다': 그 안에서 이미 앉은 스타일과 가장 먼 것. 다 쓰면 나머지 스타일로 넓힌다
+        rest = ([s for s in pool if s not in chosen]
+                or [s for s in allowed if s not in chosen])
+        if not rest:
+            break
+        chosen.append(min(rest, key=lambda style: (
+            -min((_style_distance(tables, style, done) for done in chosen), default=0),
+            -supply.get(style, 0),
+            order[style])))
+    return tuple(chosen)

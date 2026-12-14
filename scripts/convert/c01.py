@@ -65,6 +65,8 @@ def _items(wb) -> dict:
             "search_variants": sheet.split_list(sheet.pick(row, idx, "검색어 변형")),
             "clo_source": sheet.pick(row, idx, "점수 출처"),
             "memo": sheet.pick(row, idx, "메모"),
+            # X면 추천 후보에서 뺀다 (표에는 남겨 둔다 — T-58 ⑫). 빈 칸은 O로 본다.
+            "use": (sheet.pick_text(row, idx, "추천에 쓰기") or "O").upper() != "X",
         }
         order.append(item_id)
 

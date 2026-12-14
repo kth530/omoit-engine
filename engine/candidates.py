@@ -82,6 +82,8 @@ def wearable(item: Item, *, sex: str, wet: bool) -> str | None:
     """성별 · 비 · 눈 · 생존템으로 빼야 하면 그 이유를, 쓸 수 있으면 None."""
     if item.slot in NOT_WORN:
         return "코디에 넣지 않는 칸 (D-11)"
+    if not item.use:
+        return "01 '추천에 쓰기'가 X — 표에는 두고 추천에서만 뺀다 (T-58 ⑫)"
     if item.name in config.SURVIVAL_OUTERS:
         return "생존템 — 코디 추천 대상이 아니다 (T-27)"
     if item.sex != "공용" and item.sex != sex:
@@ -146,6 +148,11 @@ def collect_with_legwear(tables: Tables, weather: Weather, *,
     """
     out = collect(tables, weather, sex=sex)
     if weather.temp_min > 16 or sex != "여성":
+        return out
+    # T-62: 한파에는 쓰지 않는다 — 보정값(-10℃)과 '하의는 낮 최고로 거른다'(T-03)가 겹쳐
+    # 아침 -15℃에 롱스커트가 들어왔다. 스타킹은 '선택' 칸이라 안 신으면 맨다리가 된다.
+    if (config.LEGWEAR_EXTENDS_SKIP_COLD_WAVE
+            and weather.temp_min <= config.COLD_WAVE_TEMP):
         return out
 
     present = {c.item.name for group in out.values() for c in group}

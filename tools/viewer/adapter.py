@@ -38,7 +38,8 @@ def out_rows(no: int, result: dict) -> list[dict]:
         warmth = outfit["warmth"]
         rows.append({
             "번호": no,
-            "순위": outfit["rank"],
+            "순위": outfit["rank"],          # 자리 번호 (템플릿이 이 이름으로 정렬한다)
+            "스타일": outfit.get("style") or "",   # T-59: 자리가 맡은 스타일
             "조합 ID": outfit["pair_id"],
             "따뜻함 (야외)": warmth["outdoor"],
             "따뜻함 (실내)": warmth["indoor"],

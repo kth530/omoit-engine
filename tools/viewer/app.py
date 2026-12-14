@@ -48,7 +48,7 @@ NOTES = ROOT / "review" / "notes.csv"
 REPO = "kth530/omoit"            # 이슈 링크를 만들 저장소
 ISSUE_TEMPLATE = "review-note.yml"   # .github/ISSUE_TEMPLATE/
 NOTE_FIELDS = ["시각", "모드", "상황 번호", "아침 최저℃", "낮 최고℃", "비 · 눈", "성별",
-               "피부 밝기", "퍼스널컬러", "선호 스타일", "순위", "조합 ID",
+               "피부 밝기", "퍼스널컬러", "고정 스타일", "자리", "스타일", "조합 ID",
                "아이템 · 색", "이상함", "메모"]
 
 SKINS = ("밝은 피부", "중간 피부", "어두운 피부")
@@ -105,12 +105,17 @@ def post_issue(title: str, body: str, *, token: str) -> str:
         return json.loads(response.read())["html_url"]
 
 
+def slot_name(outfit) -> str:
+    """자리 이름 — 그 자리가 맡은 스타일 (T-59). 스타일 자리를 끈 판이면 'N순위'."""
+    return outfit.get("style") or f"{outfit['rank']}순위"
+
+
 def issue_title(request, rows, *, situation: int | None) -> str:
     """이슈 제목 — 어느 상황인지 + 첫 메모 앞머리."""
     where = f"상황 {situation}" if situation else "직접 입력"
-    ranks = " · ".join(f"{outfit['rank']}" for outfit, _ in rows)
+    slots = " · ".join(slot_name(outfit) for outfit, _ in rows)
     first = next((memo for _, memo in rows if memo), "이상함")
-    return f"[검수] {where} {ranks}순위 — {first[:40]}"
+    return f"[검수] {where} {slots} — {first[:40]}"
 
 
 def issue_body(request, rows, *, situation: int | None, note_mode: str) -> str:
@@ -120,20 +125,20 @@ def issue_body(request, rows, *, situation: int | None, note_mode: str) -> str:
     혼자 읽히지 않아서, **상황 하나를 이슈 하나로 묶는다** (2026-12-07 검수에서 정함).
     """
     where = f"상황 {situation}" if situation else "직접 입력"
-    ranks = ("세 벌 모두" if len(rows) == 3
-             else " · ".join(f"{outfit['rank']}순위" for outfit, _ in rows))
+    slots = ("세 자리 모두" if len(rows) == 3
+             else " · ".join(slot_name(outfit) for outfit, _ in rows))
     blank = "(뷰어에서 '이상함'만 찍음)"
     return "\n\n".join([
         "### 상황",
         f"{where} · 아침 {request.temp_min}℃ / 낮 {request.temp_max}℃ · "
         f"{request.sex} · {request.skin} · 퍼컬 {request.personal_color}"
         + (" · 비 · 눈" if request.wet else ""),
-        "### 순위", ranks,
+        "### 자리 (스타일)", slots,
         "### 코디",
-        "\n".join(f"- **{outfit['rank']}순위** `{outfit['pair_id']}` — "
+        "\n".join(f"- **{slot_name(outfit)}** `{outfit['pair_id']}` — "
                   f"{adapter.summary(outfit)}" for outfit, _ in rows),
         "### 무엇이 어색한지",
-        "\n\n".join(f"**{outfit['rank']}순위** — {memo or blank}"
+        "\n\n".join(f"**{slot_name(outfit)}** — {memo or blank}"
                      for outfit, memo in rows),
         "### 고칠 곳", "모르겠다 — 같이 봐 주세요",
         "### 어디서 봤는지", f"뷰어 · {note_mode}",
@@ -145,13 +150,13 @@ def issue_url(request, outfit, *, situation: int | None, note_mode: str) -> str:
     fields = {
         "template": ISSUE_TEMPLATE,
         "title": f"[검수] {situation or request.temp_min}번 "
-                 f"{outfit['rank']}순위 — ",
+                 f"{slot_name(outfit)} — ",
         "situation": (f"상황 {situation}" if situation else "직접 입력")
                      + f" · 아침 {request.temp_min}℃ / 낮 {request.temp_max}℃"
                      + f" · {request.sex} · {request.skin}"
                      + f" · 퍼컬 {request.personal_color}"
                      + (" · 비 · 눈" if request.wet else ""),
-        "rank": f"{outfit['rank']}순위",
+        "rank": slot_name(outfit),
         "outfit": f"{outfit['pair_id']} — {adapter.summary(outfit)}",
         "mode": note_mode,
     }
@@ -168,7 +173,8 @@ def tables():
 @st.cache_data(show_spinner=False)
 def run(temp_min: int, temp_max: int, wet: bool, sex: str, skin: str,
         personal_color: str, styles: tuple[str, ...],
-        point_where: str = "tail") -> dict:
+        point_where: str = "tail", wear_hat: bool = True,
+        wear_scarf: bool = True) -> dict:
     """같은 입력이면 같은 결과다 (AGENTS 7번) — 캐시해도 안전하다.
 
     `point_where`는 포인트 색을 어디에 넣을지다 (T-40, `config.POINT_WHERE`).
@@ -178,7 +184,8 @@ def run(temp_min: int, temp_max: int, wet: bool, sex: str, skin: str,
     config.POINT_WHERE = point_where.split('-')[0]
     config.POINT_ENABLED = point_where.endswith('True')
     request = Request(temp_min=temp_min, temp_max=temp_max, wet=wet, sex=sex,
-                      skin=skin, personal_color=personal_color, styles=styles)
+                      skin=skin, personal_color=personal_color, styles=styles,
+                      wear_hat=wear_hat, wear_scarf=wear_scarf)
     return {"request": request, "result": recommend(request, tables())}
 
 
@@ -238,7 +245,8 @@ def main() -> None:
                                   format_func=lambda n: labels[n - 1])
             situation = sits[picked - 1]
             request = _request(situation)
-            st.caption(f"선호 스타일: {' · '.join(situation[5]) or '없음'}")
+            st.caption(f"고정 스타일: {' · '.join(situation[5]) or '없음'} "
+                       "(나머지 자리는 엔진이 고른다 — T-59)")
             if not use_pc:
                 st.caption("퍼스널컬러 끔 — 30개 모두 '모름' (피부 밝기 표만)")
         else:
@@ -252,31 +260,37 @@ def main() -> None:
             sex = st.radio("성별", ("여성", "남성"), horizontal=True)
             skin = st.selectbox("피부 밝기", SKINS, index=1)
             personal_color = st.selectbox("퍼스널컬러", SEASONS)
-            styles = tuple(st.multiselect("선호 스타일 (가점, T-02)", t.styles,
-                                          max_selections=2))
+            # T-59: 스타일 드롭다운은 없다 — 자리마다 스타일 하나를 엔진이 고른다
             request = Request(temp_min=int(temp_min), temp_max=int(temp_max), wet=wet,
-                              sex=sex, skin=skin, personal_color=personal_color,
-                              styles=styles)
+                              sex=sex, skin=skin, personal_color=personal_color)
+
+        st.divider()
+        st.markdown("##### 쓸까 말까 (T-59)")
+        wear_hat = st.checkbox("모자 쓰기", value=config.WEAR_HAT_DEFAULT,
+                               help="끄면 비니 · 볼캡을 붙이지 않는다 (12/08 회의).")
+        wear_scarf = st.checkbox("목도리 하기", value=config.WEAR_SCARF_DEFAULT,
+                                 help="끄면 목도리를 붙이지 않는다. 8℃ 이하에만 붙는 칸이다.")
 
         st.divider()
         st.markdown("##### 포인트 색 (T-38 ~ T-41)")
         point_where = st.radio(
-            "소품 한 칸에 색 주기", ("항상", "2 · 3순위만", "끔"), index=0,
-            help="기본은 항상 — 1순위에도 포인트를 넣는다 (T-40, 회의 합의). "
-                 "'2 · 3순위만'은 1순위를 무채색으로 두고, '끔'은 포인트 없이 본다.",
+            "소품 한 칸에 색 주기", ("항상", "첫 자리 빼고", "끔"), index=0,
+            help="기본은 항상 — 첫 자리에도 포인트를 넣는다 (T-40, 회의 합의). "
+                 "'첫 자리 빼고'는 첫 자리를 무채색으로 두고, '끔'은 포인트 없이 본다.",
             horizontal=True, key="point_where")
         config.POINT_ENABLED = point_where != "끔"
-        point_mode = {"2 · 3순위만": "tail", "항상": "always", "끔": "tail"}[point_where]
+        point_mode = {"첫 자리 빼고": "tail", "항상": "always", "끔": "tail"}[point_where]
 
         st.divider()
-        st.caption(f"엔진 {config.ALGO_VERSION} · 코디 {config.OUTFIT_COUNT}개 · "
+        st.caption(f"엔진 {config.ALGO_VERSION} · 자리 {config.OUTFIT_COUNT}개 · "
                    f"메모는 `review/notes.csv`")
         if mode == "검수 시트 상황 30개":
             st.caption("퍼컬 없는 검수 시트: `python scripts/make_review_sheet.py --no-pc`")
 
     got = run(request.temp_min, request.temp_max, request.wet, request.sex,
               request.skin, request.personal_color, tuple(request.styles),
-              f"{point_mode}-{config.POINT_ENABLED}")
+              f"{point_mode}-{config.POINT_ENABLED}", wear_hat, wear_scarf)
+    request = got["request"]
     result = got["result"]
 
     if mode == "검수 시트 상황 30개":
@@ -285,7 +299,7 @@ def main() -> None:
             each = _request(situation)
             one = run(each.temp_min, each.temp_max, each.wet, each.sex, each.skin,
                       each.personal_color, tuple(each.styles),
-                      f"{point_mode}-{config.POINT_ENABLED}")
+                      f"{point_mode}-{config.POINT_ENABLED}", wear_hat, wear_scarf)
             entries.append((index, each, one["result"]))
         subtitle = (f"상황 {picked} / {len(sits)}"
                     + (" · 퍼스널컬러 있음" if use_pc else " · 퍼스널컬러 끔(모두 '모름')")
@@ -297,7 +311,7 @@ def main() -> None:
         show_stats = True
     else:
         entries = [(1, request, result)]
-        subtitle = ("왼쪽 조건으로 엔진이 방금 고른 코디 3개. "
+        subtitle = ("왼쪽 조건으로 엔진이 방금 고른 자리 3개 (스타일 하나씩). "
                     "이상한 코디는 왼쪽에서 메모하세요.")
         show_nav = show_stats = False
 
@@ -309,8 +323,17 @@ def main() -> None:
         st.error(str(error))
         return
 
+    # 한파 안내는 자리 위쪽에 띄운다 (T-59 ⑦) — 롱패딩을 코디에 넣지 않는 대신
+    # "이 위에 걸쳐도 좋아요"를 알리는 줄이라, 오른쪽 메모 칸에 섞이면 안 읽힌다.
+    # 어느 메시지가 한파 안내인지는 01 '안내 메시지'의 '상황' 칸에서 읽는다 (코드를 박지 않는다).
+    cold = [code for code in result["messages"]
+            if str((t.messages.get(code) or {}).get("case", "")).startswith("한파")]
+    other = [code for code in result["messages"] if code not in cold]
+
     view, notes = st.columns([3, 1], gap="medium")
     with view:
+        if cold:
+            st.warning("**" + " ".join(t.messages[code]["text"] for code in cold) + "**")
         components.html(html, height=1500, scrolling=True)
 
     with notes:
@@ -320,9 +343,11 @@ def main() -> None:
         st.caption(f"{request.temp_min}~{request.temp_max}℃ · {weather['band']} · "
                    f"아우터 {weather['outer_need']} · 목표 "
                    f"{weather['target_clo'][0]:.2f}~{weather['target_clo'][1]:.2f}")
-        if result["messages"]:
-            st.info(" / ".join(t.messages[code]["text"] for code in result["messages"]
+        if other:
+            st.info(" / ".join(t.messages[code]["text"] for code in other
                                if code in t.messages))
+        if cold:
+            st.caption("한파 안내는 위쪽 노란 줄에 띄웠다 (M8 · M9)")
 
         note_mode = mode + (("" if mode != "검수 시트 상황 30개"
                              else (" · 퍼컬 켬" if use_pc else " · 퍼컬 끔")))
@@ -331,12 +356,13 @@ def main() -> None:
 
         if token:
             # 토큰이 있으면 저장을 누르는 것만으로 GitHub 이슈가 올라간다
-            st.caption("이 상황의 1 · 2 · 3순위를 이슈 **하나**로 올립니다 "
-                       "('검수' 라벨). 메모를 적었거나 '이상함'을 켠 코디만 들어갑니다.")
+            st.caption("이 상황의 자리 세 개를 이슈 **하나**로 올립니다 "
+                       "('검수' 라벨). 메모를 적었거나 '이상함'을 켠 자리만 들어갑니다. "
+                       "**세 칸을 다 적고 한 번에 올리세요** — 올린 뒤 칸이 비워집니다.")
             with st.form(f"issue-{mode}{pc_tag}-{picked}", clear_on_submit=True):
                 rows = []
                 for outfit in result["outfits"]:
-                    st.markdown(f"**{outfit['rank']}순위 · {outfit['pair_id']}**")
+                    st.markdown(f"**{slot_name(outfit)} · {outfit['pair_id']}**")
                     st.caption(adapter.summary(outfit))
                     flagged = st.checkbox("이상함",
                                           key=f"gf{pc_tag}{picked}-{outfit['rank']}")
@@ -365,7 +391,16 @@ def main() -> None:
                                 issue_url(request, keep[0][0], situation=situation_no,
                                           note_mode=note_mode))
                         else:
-                            st.success(f"{len(keep)}개 코디를 이슈 하나로 올렸다 → {link}")
+                            went = " · ".join(slot_name(o) for o, _m in keep)
+                            missed = [slot_name(o) for o, f, m in rows
+                                      if not (f or m.strip())]
+                            st.success(f"**{went}** {len(keep)}개 자리를 이슈 하나로 "
+                                       f"올렸다 → {link}")
+                            if missed:
+                                st.warning("이 자리는 **안 들어갔다** (칸이 비어 있었다): "
+                                           + " · ".join(missed)
+                                           + "  — 빠진 게 있으면 다시 적어 올리면 "
+                                             "같은 상황에 이슈가 하나 더 생긴다.")
             return
 
         if on_cloud():
@@ -374,7 +409,7 @@ def main() -> None:
                     "로 남겨 주세요 — 칸이 채워진 채로 열립니다. (앱 Secrets에 "
                     "`github_token`을 넣으면 저장만 눌러도 바로 올라갑니다.)")
             for outfit in result["outfits"]:
-                st.markdown(f"**{outfit['rank']}순위 · {outfit['pair_id']}**")
+                st.markdown(f"**{slot_name(outfit)} · {outfit['pair_id']}**")
                 st.code(adapter.summary(outfit), language=None)
                 st.link_button(
                     "검수 메모 이슈 열기",
@@ -389,7 +424,7 @@ def main() -> None:
         with st.form(f"notes-{mode}{pc_tag}-{picked}", clear_on_submit=True):
             rows = []
             for outfit in result["outfits"]:
-                st.markdown(f"**{outfit['rank']}순위 · {outfit['pair_id']}**")
+                st.markdown(f"**{slot_name(outfit)} · {outfit['pair_id']}**")
                 st.caption(adapter.summary(outfit))
                 flagged = st.checkbox("이상함",
                                       key=f"f{pc_tag}{picked}-{outfit['rank']}")
@@ -413,8 +448,9 @@ def main() -> None:
                     "성별": request.sex,
                     "피부 밝기": request.skin,
                     "퍼스널컬러": request.personal_color,
-                    "선호 스타일": " · ".join(request.styles) or "없음",
-                    "순위": outfit["rank"],
+                    "고정 스타일": " · ".join(request.styles) or "없음",
+                    "자리": outfit["rank"],
+                    "스타일": outfit.get("style") or "",
                     "조합 ID": outfit["pair_id"],
                     "아이템 · 색": adapter.summary(outfit),
                     "이상함": "O" if flagged else "",

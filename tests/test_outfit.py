@@ -366,31 +366,57 @@ def test_top_layer_allows_only_one_outer(t):
 
 
 def test_top_layer_follows_outer_top_temperature(t):
-    """T-45: 기온은 겉 상의를 따른다 — 속 상의는 제 적정 기온을 안 본다.
+    """T-45: 기온은 겉 상의를 따른다 — 속 상의는 **최고만** 지키고 최저는 안 본다.
 
-    셔츠(12~22℃)는 추운 날 1단계에서 빠지지만, 두꺼운 니트(−20~11℃) 아래 속 상의로는
-    쓸 수 있다 (아우터 두 겹에서 속 아우터가 겉 아우터 기온을 따르는 것과 같다).
+    반소매 티셔츠(20~40℃)는 선선한 날 1단계에서 빠지지만, 셔츠 · 얇은 니트 아래
+    속 상의로는 쓸 수 있다 (아우터 두 겹에서 속 아우터가 겉 아우터 기온을 따르는 것과 같다).
     따뜻함은 두 장을 더해 판정한다.
     """
+    w, c = setup(t, 12, 16, sex="여성")
+    assert all(cand.item.name != "반소매 티셔츠" for cand in c.get("top", [])), \
+        "이 기온에 반소매 티셔츠는 1단계 후보가 아니어야 이 테스트가 의미가 있다"
+
+    built = outfit_mod.build(t, w, c, sex="여성")
+    layered = [o for o in built
+               if any(p.item.name == "반소매 티셔츠" and p.slot == "top" for p in o.pieces)]
+    assert layered, "속 상의로는 들어와야 한다 (T-45)"
+    one = layered[0]
+    tops = [p.item.name for p in one.by_slot("top")]
+    assert len(tops) == 2 and "반소매 티셔츠" in tops
+    assert one.outdoor_clo() >= sum(
+        p.item.clo for p in one.by_slot("top"))          # 두 장을 다 더한다
+
+
+def test_overlay_top_follows_inner_temperature(t):
+    """T-58: 덧입는 겉 상의(01 '겹쳐 입기'가 '위에')는 기온을 **속 상의 기준**으로 본다.
+
+    뷔스티에(12~27℃)는 추운 날 1단계에서 빠지지만, 블라우스 위에 덧입는 자리에서는
+    속 상의를 따라 들어온다. 최고 기온은 둘 중 낮은 쪽을 지킨다.
+    """
+    vest = next(i for i in t.items.values() if i.name == "뷔스티에")
+    assert vest.layer == "위에"
+
     w, c = setup(t, -5, 2, sex="여성")
-    assert all(cand.item.name != "셔츠" for cand in c.get("top", [])), \
-        "이 기온에 셔츠는 1단계 후보가 아니어야 이 테스트가 의미가 있다"
+    assert all(cand.item.name != "뷔스티에" for cand in c.get("top", [])), \
+        "이 기온에 뷔스티에는 1단계 후보가 아니어야 이 테스트가 의미가 있다"
+    built = outfit_mod.build(t, w, c, sex="여성")
+    got = [o for o in built
+           if any(p.item.name == "뷔스티에" and p.slot == "top" for p in o.pieces)]
+    assert got, "덧입기는 속 상의 기준으로 들어와야 한다 (T-58)"
 
-    made = []
-    for pair in outfit_mod.build_pairs(t, w, c, sex="여성")[:40]:
-        made += outfit_mod.add_top_layer(t, w, pair, c, sex="여성")
-    assert made, "추운 날 상의 두 겹이 안 만들어졌다"
-    shirt_under = [o for o in made
-                   if [p.item.name for p in o.by_slot("top")][0] == "셔츠"]
-    assert shirt_under, "셔츠를 속 상의로 쓴 코디가 없다"
+    config.OVERLAY_FOLLOWS_INNER_TEMP = False
+    try:
+        off = outfit_mod.build(t, w, c, sex="여성")
+    finally:
+        config.OVERLAY_FOLLOWS_INNER_TEMP = True
+    assert not [o for o in off
+                if any(p.item.name == "뷔스티에" and p.slot == "top" for p in o.pieces)]
 
-    one = shirt_under[0]
-    tops = one.by_slot("top")
-    assert tops[0].role == "" and tops[1].role == "top2"      # 속 · 겉 순서
-    assert tops[0].tier == tops[1].tier                       # 기온 순위도 겉을 따른다
-    # 따뜻함은 두 장 합 (+ 기본 0.08) — 한 장일 때보다 속 상의만큼 따뜻하다
-    without = one.with_pieces([p for p in one.pieces if p is not tops[0]])
-    assert round(one.outdoor_clo() - without.outdoor_clo(), 4) == tops[0].item.clo
+    # 최고 기온은 둘 중 낮은 쪽 — 더운 날에는 들어오지 않는다
+    hot_w, hot_c = setup(t, 28, 34, sex="여성")
+    hot = outfit_mod.build(t, hot_w, hot_c, sex="여성")
+    assert not [o for o in hot
+                if any(p.item.name == "뷔스티에" and p.slot == "top" for p in o.pieces)]
 
 
 def test_top_layer_inner_keeps_upper_temp_limit(t):
@@ -513,20 +539,20 @@ def test_fleece_stands_in_when_the_plain_item_is_too_cold(t):
     """T-56: 원래 옷이 그 기온 후보가 아니면 기모 짝이 대신 선다.
 
     02 '안내'의 "기모 아이템은 원래 옷 조합을 따라간다"를 한파까지 넓힌 것이다.
-    그전에는 조합의 상의(맨투맨 9~19℃)가 후보가 아니라 그 줄이 통째로 빠져서,
-    기모 맨투맨(-15~12℃)을 입을 수 있는 날에도 그 조합이 안 나왔다.
+    조합의 하의(레깅스 5~22℃)가 후보가 아니면 그 줄이 통째로 빠져서,
+    기모 레깅스(-10~8℃)를 입을 수 있는 날에도 그 조합이 안 나왔다.
     """
-    plain = next(i for i in t.items.values() if i.name == "맨투맨")
-    fleece = next(i for i in t.items.values() if i.name == "기모 맨투맨")
-    assert plain.temp_min > -15 >= fleece.temp_min          # 표가 그렇게 돼 있다
+    plain = next(i for i in t.items.values() if i.name == "레깅스")
+    fleece = next(i for i in t.items.values() if i.name == "기모 레깅스")
+    assert fleece.temp_min < plain.temp_min                 # 표가 그렇게 돼 있다
 
-    w, c = setup(t, -15, -10, sex="여성")
-    names = {x.item.name for x in c["top"]}
-    assert "맨투맨" not in names and "기모 맨투맨" in names
+    w, c = setup(t, -5, 2, sex="여성")
+    names = {x.item.name for x in c["bottom"]}
+    assert "레깅스" not in names and "기모 레깅스" in names
 
-    tops = {p.first("top").item.name for p in outfit_mod.build_pairs(t, w, c, sex="여성")
-            if p.first("top")}
-    assert "기모 맨투맨" in tops
+    bottoms = {p.first("bottom").item.name
+               for p in outfit_mod.build_pairs(t, w, c, sex="여성") if p.first("bottom")}
+    assert "기모 레깅스" in bottoms
     # 같은 조합이 두 번 나오지 않는다 (기모 짝이 자리에 서 있으면 변형을 또 만들지 않는다)
     built = outfit_mod.build_pairs(t, w, c, sex="여성")
     assert len({o.item_names for o in built}) == len(built)
@@ -561,10 +587,12 @@ def test_cap_not_on_formal(t):
     done = outfit_mod.add_accessories(t, w, formal, c, sex="공용")
     assert "볼캡" not in done.item_names                # D-11: 포멀 · 댄디 제외
 
-    casual = next(p for p in pairs
+    # 반팔 × 반바지는 12/09에 성별로 나뉘었다 (남성 '가능' · 여성 '기본' — T-58 ⑥)
+    women = outfit_mod.build_pairs(t, w, c, sex="여성")
+    casual = next(p for p in women
                   if p.first("top") and p.first("top").item.name == "반소매 티셔츠"
                   and p.first("bottom") and p.first("bottom").item.name == "반바지")
-    assert "볼캡" in outfit_mod.add_accessories(t, w, casual, c, sex="공용").item_names
+    assert "볼캡" in outfit_mod.add_accessories(t, w, casual, c, sex="여성").item_names
 
     # T-54: 그 기온 밖에서는 붙지 않는다 (추울 때는 비니가 맡는다)
     cold_w, cold_c = setup(t, 14, 18)
@@ -608,3 +636,27 @@ def test_build_is_deterministic(t):
     w2, c2 = setup(t, 8, 14, sex="여성")
     b = [(o.pair_id, o.item_names) for o in outfit_mod.build(t, w2, c2, sex="여성")]
     assert a == b
+
+
+def test_hat_and_scarf_can_be_turned_off(t):
+    """T-59: 모자 · 목도리는 사용자가 끈다 (뷰어 체크박스 · 12/08 회의).
+
+    기온 조건(T-54)과는 별개다 — 기온이 맞아도 끄면 안 붙는다.
+    """
+    from engine import candidates
+    w = weather.read(t, temp_min=-5, temp_max=2)
+    cands = candidates.collect_with_legwear(t, w, sex="여성")
+
+    def slots(**flags):
+        got = outfit_mod.build(t, w, cands, sex="여성", **flags)
+        names = {p.item.name for o in got for p in o.pieces}
+        return names
+
+    both = slots()
+    assert "비니" in both and "목도리" in both, "이 기온에서는 둘 다 붙어야 한다"
+    assert "비니" not in slots(wear_hat=False)
+    assert "목도리" in slots(wear_hat=False)          # 목도리는 그대로
+    assert "목도리" not in slots(wear_scarf=False)
+    assert "비니" in slots(wear_scarf=False)
+    off = slots(wear_hat=False, wear_scarf=False)
+    assert "비니" not in off and "목도리" not in off
