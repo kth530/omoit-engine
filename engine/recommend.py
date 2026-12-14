@@ -66,7 +66,7 @@ def recommend(request: Request, tables: Tables | None = None) -> dict:
 
     # T-59: 자리에 앉힐 스타일. 끄면 예전처럼 한 줄 정렬의 1 · 2 · 3위가 된다
     slot_styles = (rank.choose_slot_styles(tables, cands, sex=request.sex,
-                                           picked=request.styles)
+                                           picked=request.styles, weather=weather)
                    if config.STYLE_SLOTS else ())
 
     palettes = color_mod.slot_palettes(tables)
@@ -84,10 +84,15 @@ def recommend(request: Request, tables: Tables | None = None) -> dict:
                 # T-28: 따뜻함은 정렬 기준이 아니라 거르는 조건이다
                 if not warmth_mod.wearable(warmth, weather):
                     continue
-                scored.append(rank.score(tables, fixed, warmth,
-                                         wet=request.wet, pref_styles=request.styles))
+                scored.append(rank.score(
+                    tables, fixed, warmth, wet=request.wet,
+                    pref_styles=request.styles, outer_need=weather.outer_need,
+                    sex=request.sex, day_high=weather.temp_max))
 
-    chosen = rank.pick(scored, weather, slot_styles=slot_styles or None)
+    # T-63: 쓸 아우터 · 신발이 적은 스타일 카드가 먼저 고른다 (화면 순서는 그대로)
+    order = (rank.claim_order(tables, cands, slot_styles) if slot_styles else None)
+    chosen = rank.pick(scored, weather, slot_styles=slot_styles or None,
+                       claim_order=order)
     return {
         "algo_version": config.ALGO_VERSION,
         "input": request.snapshot(),

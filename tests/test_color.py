@@ -498,3 +498,35 @@ def test_different_color_pairs_still_add_up(t):
                                     ("검정", "차콜"))
              if t.pair_grade(*x) == "도전"}
     assert challenges == len(pairs)
+
+
+def test_layered_inner_prefers_light_and_is_exempt_from_color_count(t):
+    """T-65: 상의 두 겹의 안쪽은 밝은 색을 먼저 고르고, 흰색이면 색 수에서 뺀다.
+
+    셔츠 · 니트를 겉에 걸치면 안쪽은 깃 · 소매만 보인다 — 어두우면 레이어드가 안 보인다.
+    검수에서 네 번 올라왔다 (#89 · #118 · #127 · #138). R6의 '이너 흰색은 색 수에서
+    뺀다'(T-15)를 안쪽 상의에도 쓴다.
+    """
+    two = outfit_mod.Outfit(
+        pair_id="C001",
+        pieces=(outfit_mod.Piece(slot="top", item=t.items["반소매 티셔츠"]),
+                outfit_mod.Piece(slot="top", item=t.items["셔츠"], role="top2"),
+                outfit_mod.Piece(slot="bottom", item=t.items["슬랙스"])),
+        pair_grade="기본", style_caution=0, reasons=(), colors=(),
+        challenge_count=0, pc_recommend_count=0)
+    assert color.inner_top_name(two) == "반소매 티셔츠"
+    one = outfit_mod.Outfit(
+        pair_id="C001", pieces=two.pieces[1:], pair_grade="기본", style_caution=0,
+        reasons=(), colors=(), challenge_count=0, pc_recommend_count=0)
+    assert color.inner_top_name(one) is None
+
+    # 흰색 안쪽은 3색 계산에서 빠진다 (네 색이 되어도 통과)
+    four = two.with_pieces(
+        list(two.pieces) + [outfit_mod.Piece(slot="outer",
+                                             item=t.items["겨울 울 코트"])])
+    got = color.check_outfit_colors(
+        t, four, ("흰색", "네이비", "검정", "베이지"))
+    assert got is not None, "안쪽 흰색은 색 수에서 빼야 한다"
+    # 안쪽이 흰색이 아니면 네 색은 막힌다
+    assert color.check_outfit_colors(
+        t, four, ("그레이", "네이비", "검정", "베이지")) is None

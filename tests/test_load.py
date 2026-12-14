@@ -11,14 +11,15 @@ def t():
 
 
 def test_items_merged(t):
-    assert len(t.items) == 77
-    assert len(t.items_by_id) == 77
+    # T-74: 큐롯 · 치마바지(I81) · 겨울 바람막이(I82)를 더해 82개 (12/12 회의)
+    assert len(t.items) == 82
+    assert len(t.items_by_id) == 82
     mm = t.items["맨투맨"]
     assert mm.id == "I27"
     assert mm.slot == "상의" and mm.slot_code == "top"
     assert (mm.temp_min, mm.temp_max, mm.clo) == (-15, 19, 0.3)   # 01 v1.5
     assert mm.basic is True
-    assert mm.styles == ("캐주얼", "미니멀", "스트릿", "스포티")  # 02에서 합쳐짐
+    assert mm.styles == ("캐주얼", "스트릿", "스포티")   # T-75: 스포티 카드 상의가 모자랐다
     # 히트텍은 스타일이 없다 (코디에 안 넣는다)
     assert t.items["히트텍 · 발열 내의"].styles == ()
     assert t.items["히트텍 · 발열 내의"].slot_code == "underwear"
@@ -48,7 +49,8 @@ def test_bands_and_params(t):
     assert t.band_for(40)["label"] == "35℃ 이상"
     assert t.params["tier2_colder"] == 2
     assert t.very_cold_gap_clo == 0.2
-    assert set(t.messages) == {f"M{i}" for i in range(1, 10)}   # M9 = 한파 롱패딩 안내
+    # M10 · M11 = 경계 기온 밖 · M12 = 일교차 (D-19 · T-67)
+    assert set(t.messages) == {f"M{i}" for i in range(1, 13)}
 
 
 def test_style_ok_uses_any_ok(t):
@@ -73,7 +75,7 @@ def test_exclusions_ignore_d09(t):
     assert t.excluded_together(["블레이저", "롱패딩"]) == "X"
     assert t.excluded_together(["슬랙스", "롱패딩"]) == "주의"
     # D-09: 반바지 + 부츠는 쓰지 않는다
-    assert t.excluded_together(["반바지", "부츠"]) is None
+    assert t.excluded_together(["트레이닝 반바지", "부츠"]) is None   # D-09 (묶음으로도)
     assert t.excluded_together(["맨투맨", "데님 팬츠"]) is None
 
 
@@ -116,3 +118,45 @@ def test_config_decision_ids_documented():
         assert f"| {ident} |" in text, ident
     assert "베이지" in text  # T-07
     assert len(config.SHOE_BASE_COLORS) == 8
+
+
+def test_style_groups_map_13_to_7(t):
+    """T-66: 02 '스타일 묶음'이 스타일 13개를 카드 7개로 묶는다.
+
+    아이템에 붙은 스타일은 13개 그대로다 — 아이템끼리의 궁합은 '스타일 궁합'
+    13 × 13으로 본다 (D-02 · D-03). 묶음은 **카드**에만 쓴다.
+    """
+    assert len(t.card_styles) == 6                      # 12/11: 아메카지를 캐주얼로
+    assert len(t.styles) == 13
+    assert set(t.group_of) == set(t.styles)             # 13개 모두 묶음이 있다
+    assert set(t.group_of.values()) == set(t.card_styles)
+    assert t.card_of("미니멀") == t.card_of("포멀") == "깔끔"
+    assert t.card_of("스포티") == t.card_of("고프코어")
+    assert t.card_of("아메카지") == t.card_of("캐주얼")   # 12/11: 아이템 15/15가 캐주얼이다
+    # 성별 전용 묶음 (D-03)
+    assert "러블리" not in t.cards_for_sex("남성")
+    assert set(t.cards_for_sex("여성")) <= set(t.card_styles)
+    # 7 × 7 궁합은 아이템 궁합과 같은 기준으로 채웠다 (멤버 중 가장 좋은 판정)
+    for a in t.card_styles:
+        for b in t.card_styles:
+            got = t.card_fit(a, b)
+            assert got in ("OK", "주의", "X", "—", None), (a, b, got)
+    # '묶음 궁합'은 **가장 나쁜 판정**으로 채웠다 — 서로 먼 카드를 찾는 표라서 (12/11)
+    assert t.card_fit("깔끔", "스트릿") == "X"      # 12/11: 카드 이름에서 레트로를 뺐다
+    # 캐주얼에 아메카지가 들어와 '깔끔 ↔ 캐주얼'도 X가 됐다 (아메카지 ↔ 포멀이 X)
+    assert t.card_fit("깔끔", t.card_of("캐주얼")) == "X"
+
+
+def test_bundle_blocks_similar_items(t):
+    """OQ-20 · T-66: 01 '묶음' 칸이 있으면 표를 **묶음 이름으로도** 찾는다.
+
+    기모 · 비슷한 아이템은 01에서 다른 아이템이라, 원래 옷에 걸어 둔 '빼기'를
+    그대로 통과했다 (후드 집업 → 기모 후드 집업 · 부츠 → 롱부츠).
+    """
+    assert t.items["후드 집업"].bundle == t.items["기모 후드 집업"].bundle == "후드 집업류"
+    assert t.items["부츠"].bundle == t.items["롱부츠"].bundle == "부츠류"
+    assert t.bundle_names("기모 슬랙스") == ("기모 슬랙스", "슬랙스류")
+    assert t.bundle_names("블레이저") == ("블레이저",)       # 묶음이 없으면 이름만
+    # 묶음으로 찾아도 '빼기' · X가 걸린다
+    assert t.outer_top_grade("기모 후드 집업", "슬랙스") == "빼기"
+    assert t.excluded_together(["기모 트레이닝 · 조거 팬츠", "롱부츠"]) == "X"

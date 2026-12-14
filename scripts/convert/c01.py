@@ -67,6 +67,8 @@ def _items(wb) -> dict:
             "memo": sheet.pick(row, idx, "메모"),
             # X면 추천 후보에서 뺀다 (표에는 남겨 둔다 — T-58 ⑫). 빈 칸은 O로 본다.
             "use": (sheet.pick_text(row, idx, "추천에 쓰기") or "O").upper() != "X",
+            # OQ-20 · T-66: 비슷해서 같이 막아야 하는 아이템 묶음 (빈칸 = 없음)
+            "bundle": sheet.pick(row, idx, "묶음"),
         }
         order.append(item_id)
 

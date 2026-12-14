@@ -25,6 +25,7 @@ def convert(warn=None) -> dict[str, dict]:
     wb = sheet.load(SRC)
     out = {
         "02_style_fit": _style_fit(wb),
+        "02_style_groups": _style_groups(wb),
         "02_item_styles": _item_styles(wb),
         "02_pairs": _pairs(wb),
         "02_exclusions": _exclusions(wb),
@@ -102,6 +103,41 @@ def _style_fit(wb) -> dict:
     }
 
 
+# ------------------------------------------------------- 스타일 묶음 (T-66)
+
+def _style_groups(wb) -> dict:
+    """'스타일 묶음'(13 → 7) + '묶음 궁합'(7 × 7).
+
+    카드에 쓰는 스타일은 묶음이고, 아이템에 붙은 스타일은 13개 그대로다 —
+    아이템끼리의 궁합은 '스타일 궁합' 13 × 13으로 본다 (D-02 · D-03).
+    """
+    table = sheet.rows(wb, "스타일 묶음")
+    head, idx = sheet.find_header(table, "묶음")
+    rows, order, sexes = {}, [], {}
+    for row in table[head + 1:]:
+        group = sheet.pick_text(row, idx, "묶음")
+        style = sheet.pick_text(row, idx, "스타일")
+        if not group or not style:
+            continue
+        rows[style] = group
+        if group not in order:
+            order.append(group)
+            sexes[group] = sheet.pick(row, idx, "묶음 성별")
+
+    fit_table = sheet.rows(wb, "묶음 궁합")
+    head2, idx2 = sheet.find_header(fit_table, order[0])
+    names = [s for s, _ in sorted(idx2.items(), key=lambda kv: kv[1])]
+    matrix: dict[str, dict[str, str]] = {}
+    for row in fit_table[head2 + 1:]:
+        name = sheet.text(row[0])
+        if name not in idx2:
+            break                      # 7 × 7 끝 (아래는 '가장 나쁜 판정' 참고 표)
+        matrix[name] = {s: sheet.pick(row, idx2, s) for s in names}
+
+    return {"_sheet": "스타일 묶음 · 묶음 궁합", "groups": order,
+            "group_of": rows, "group_sex": sexes, "matrix": matrix}
+
+
 # ------------------------------------------------------------ 아이템 스타일
 
 def _item_styles(wb) -> dict:
@@ -151,6 +187,7 @@ def _pairs(wb) -> dict:
             "clo_ref": sheet.pick(row, idx, "한 벌 따뜻함 (참고)"),
             "fleece_pairs": sheet.split_list(sheet.pick(row, idx, "기모 짝")),
             "grade": sheet.pick(row, idx, "등급 (기본/가능/빼기)"),
+            "tie_priority_cards": sheet.split_list(sheet.pick(row, idx, "동점 우선 카드")),
             "reason": sheet.pick(row, idx, "근거 · 예외"),
         }
         order.append(pair_id)

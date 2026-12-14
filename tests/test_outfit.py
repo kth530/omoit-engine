@@ -159,8 +159,9 @@ def test_cold_wave_can_use_inner_layer(t):
     그전에는 1단계가 속 아우터를 제 기온으로 걸러서 한파에 두 겹이 아예 안 나왔고,
     한 겹(숏패딩)으로는 목표 1.60을 못 채워 세 벌이 모두 '추움'이었다.
     """
+    # T-67: 경계 기온(-12℃)으로 잘려 아우터 후보가 세 개다 (-15℃ 때는 숏패딩뿐이었다)
     w, c = setup(t, -15, -10, sex="여성")
-    assert [x.item.name for x in c["outer"]] == ["숏패딩"]     # 한 겹 후보는 하나뿐
+    assert "숏패딩" in [x.item.name for x in c["outer"]]
     built = []
     for pair in outfit_mod.build_pairs(t, w, c, sex="여성")[:10]:
         for overlay in outfit_mod.add_overlays(t, pair, c, sex="여성"):
@@ -168,8 +169,14 @@ def test_cold_wave_can_use_inner_layer(t):
     two = [o for o in built if len(o.by_slot("outer")) == 2]
     assert two, "한파에 두 겹이 하나도 안 만들어졌다"
     inners = {p.item.name for o in two for p in o.by_slot("outer") if p.role == "outer2"}
-    assert inners <= {"후드 집업", "기모 후드 집업", "카디건"}
-    assert "경량 패딩" not in inners          # L04 = 빼기 (패딩 안 패딩)
+    # T-67로 -12℃ 후보를 쓰게 되면서 속 아우터 선택지가 늘었다 (경량 패딩 · 블레이저도)
+    assert {"후드 집업", "기모 후드 집업"} & inners
+    # L04(숏패딩 안에 경량 패딩) = 빼기 — 그 **짝**이 없어야 한다.
+    # T-67 뒤에는 겨울 울 코트 안의 경량 패딩(L01 '가능')이 따로 나온다
+    layered = {(next(p.item.name for p in o.by_slot("outer") if p.role != "outer2"),
+                next(p.item.name for p in o.by_slot("outer") if p.role == "outer2"))
+               for o in two}
+    assert ("숏패딩", "경량 패딩") not in layered
     assert max(o.outdoor_clo() for o in two) >= w.target_clo_min
 
 
@@ -503,8 +510,8 @@ def test_shoes_match_style(t):
 
 def test_shorts_boots_allowed_by_d09(t):
     """D-09: 반바지 + 부츠 줄은 쓰지 않는다 → 기온이 겹치면 막지 않는다."""
-    assert t.excluded_together(["반바지", "부츠"]) is None
-    assert frozenset({"반바지", "부츠"}) in config.IGNORED_EXCLUSION_PAIRS
+    assert t.excluded_together(["트레이닝 반바지", "부츠"]) is None
+    assert frozenset({"반바지류", "부츠"}) in config.IGNORED_EXCLUSION_PAIRS
 
 
 def test_scarf_only_with_outer_and_cold(t):
@@ -591,7 +598,7 @@ def test_cap_not_on_formal(t):
     women = outfit_mod.build_pairs(t, w, c, sex="여성")
     casual = next(p for p in women
                   if p.first("top") and p.first("top").item.name == "반소매 티셔츠"
-                  and p.first("bottom") and p.first("bottom").item.name == "반바지")
+                  and p.first("bottom") and p.first("bottom").item.name == "트레이닝 반바지")
     assert "볼캡" in outfit_mod.add_accessories(t, w, casual, c, sex="여성").item_names
 
     # T-54: 그 기온 밖에서는 붙지 않는다 (추울 때는 비니가 맡는다)
@@ -660,3 +667,22 @@ def test_hat_and_scarf_can_be_turned_off(t):
     assert "비니" in slots(wear_scarf=False)
     off = slots(wear_hat=False, wear_scarf=False)
     assert "비니" not in off and "목도리" not in off
+
+
+@pytest.mark.parametrize("name", ["코튼 팬츠 · 치노", "기모 코튼 팬츠 · 치노"])
+def test_chinos_do_not_receive_long_boots(t, name):
+    """T-81: 묶음 표의 X가 일반·기모 치노 신발 후보에 함께 적용된다."""
+    w, c = setup(t, 2, 6, sex="여성")
+    built = outfit_mod.Outfit(pair_id="TEST", pair_grade="기본", pieces=(
+        outfit_mod.Piece(slot="top", item=t.items["셔츠"]),
+        outfit_mod.Piece(slot="bottom", item=t.items[name])))
+    assert t.exclusions[frozenset((t.items[name].bundle, "롱부츠"))] == "X"
+    got = outfit_mod.add_shoes(t, built, c, sex="여성")
+    assert got
+    assert all("롱부츠" not in o.item_names for o in got)
+
+
+@pytest.mark.parametrize("name", ["롱스커트", "미디 · 플리츠 스커트", "미니 스커트", "레깅스", "기모 레깅스", "데님 팬츠", "기모 데님 팬츠"])
+def test_long_boot_exceptions_are_not_excluded(t, name):
+    """T-81: 스커트·레깅스를 보존하고, 핏을 구별 못 하는 데님은 보류한다."""
+    assert t.excluded_together([name, "롱부츠"]) != "X"

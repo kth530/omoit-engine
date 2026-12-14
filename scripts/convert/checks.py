@@ -58,6 +58,8 @@ def _check_names(data: dict, warn) -> dict:
                 warn("NAME", f"{item_id} {label}이 01 {a[field]!r} ≠ 02 {b[field]!r}")
 
     names = {v["name"] for v in items.values()}
+    # T-66: 02는 **묶음 이름**으로도 짝을 적을 수 있다 (01 '아이템 속성'의 '묶음' 칸)
+    names |= {v["bundle"] for v in items.values() if v.get("bundle")}
 
     # 02의 다른 시트가 쓰는 아이템 이름이 01에 다 있나
     used: dict[str, set[str]] = {}
@@ -108,6 +110,12 @@ def _check_names(data: dict, warn) -> dict:
     used_styles = {s for v in styled.values() for s in v["styles"]}
     if used_styles - style_set:
         warn("NAME", f"02 '아이템 스타일'에 궁합 표 밖 스타일: {sorted(used_styles - style_set)}")
+    # T-82: 동점 우선은 스타일 13개가 아니라 표의 카드 묶음 이름으로 적는다.
+    cards = set(data["02_style_groups"]["groups"])
+    for pair in data["02_pairs"]["pairs"].values():
+        unknown = set(pair["tie_priority_cards"]) - cards
+        if unknown:
+            warn("NAME", f"02 '상하의 조합' {pair['id']}의 동점 우선 카드가 목록에 없다: {sorted(unknown)}")
     for where, key in (("아우터 붙이기", "02_outer_fit"), ("신발", "02_shoes")):
         for name, entry in data[key]["entries"].items():
             unknown = set(entry["fit"]) - style_set

@@ -40,6 +40,11 @@ def build(data: dict, *, start_no: int, show_nav: bool, show_stats: bool,
     """엔진 결과(scen · outs · items)를 넣은 완성 페이지."""
     html = TEMPLATE.read_text(encoding="utf-8")
 
+    # 검수 #170: 큐롯은 치마처럼 보이는 하의다. 템플릿의 기본 치노 그림 대신 스커트를 쓴다.
+    html = _cut(html, 'if(slot==="하의"){',
+                'if(slot==="하의"){if(n==="큐롯 · 치마바지")return"skirt";',
+                what="큐롯 그림 분류")
+
     # 1. 결과 버전 선택
     html = _cut(
         html,

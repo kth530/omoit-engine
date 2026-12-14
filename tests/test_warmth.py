@@ -111,7 +111,7 @@ def test_warmth_rank(t):
     got = warmth_mod.judge(t, w2, o2)
     assert got.outdoor == warmth_mod.COLD and got.off_by <= 0.2
     assert warmth_mod.warmth_rank(got) == 1
-    w3, o3 = make(t, [("top", "반소매 티셔츠"), ("bottom", "반바지")], 2, 6)
+    w3, o3 = make(t, [("top", "반소매 티셔츠"), ("bottom", "트레이닝 반바지")], 2, 6)
     assert warmth_mod.warmth_rank(warmth_mod.judge(t, w3, o3)) == 2
 
 

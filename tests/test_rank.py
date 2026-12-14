@@ -1,5 +1,7 @@
 """7단계 정렬 · 3개 고르기."""
 
+from dataclasses import replace
+
 import pytest
 
 from engine import (color as color_mod, config, load, outfit as outfit_mod, rank,
@@ -59,7 +61,7 @@ def test_basic_beats_possible(t):
 def test_warmth_is_the_last_rank_key(t):
     """T-28 · T-30 · T-50: 따뜻함은 먼저 거르는 조건이고, 정렬에서는 맨 뒤(ID 바로 앞)."""
     assert config.RANK_KEYS[0] == "pair_grade"
-    assert config.RANK_KEYS[-3:] == ("warmth", "warmth_fit", "id")
+    assert config.RANK_KEYS[-4:] == ("warmth", "warmth_fit", "pair_priority", "id")
     w_cold = weather.read(t, temp_min=5, temp_max=5)
     cold = rank.score(t, fake(t, "C009", grade="기본"),
                       warmth_mod.judge(t, w_cold, fake(t, "C009")), wet=False)
@@ -233,8 +235,10 @@ def test_pref_style_is_a_bonus_not_a_filter(t):
     o = fake(t, "C009")
     w = weather.read(t, temp_min=18, temp_max=18)
     warmth = warmth_mod.judge(t, w, o)
-    hit = rank.score(t, o, warmth, wet=False, pref_styles=("캐주얼",))
-    miss = rank.score(t, o, warmth, wet=False, pref_styles=("포멀",))
+    hit = rank.score(t, o, warmth, wet=False, pref_styles=(t.card_of("캐주얼"),))
+    # T-66: 묶은 뒤에는 맨투맨이 '깔끔'에도 든다 (미니멀이 깔끔으로 들어가서) —
+    # 둘 다 안 붙은 카드로 비교한다
+    miss = rank.score(t, o, warmth, wet=False, pref_styles=(t.card_of("걸리시"),))
     assert hit.sort_key < miss.sort_key
     assert hit.key["pref_style"] == -2      # 맨투맨 · 데님 둘 다 캐주얼
     assert miss.key["pref_style"] == 0
@@ -415,7 +419,7 @@ def test_unique_outer(t):
 def test_outer_key_falls_back_to_top(t):
     """아우터가 없는 구간은 상의 기준으로 센다 (T-26)."""
     tee = scored(t, fake(t, "C014", pieces=[("top", "반소매 티셔츠"),
-                                            ("bottom", "반바지")]), temp=25)
+                                            ("bottom", "트레이닝 반바지")]), temp=25)
     assert tee.outer_key == ("top", "반소매 티셔츠")
     coat = scored(t, fake(t, "C005", pieces=[("top", "두꺼운 니트"),
                                              ("bottom", "기모 슬랙스"),
@@ -424,13 +428,19 @@ def test_outer_key_falls_back_to_top(t):
 
 
 def test_relax_order_starts_with_first_slot_rules(t):
-    """1순위 자리만 막는 제약(T-33 멋 레이어드 · T-40 포인트 · T-48 두 겹 등급)을 먼저 푼다.
+    """첫 카드만 막는 제약(T-33 멋 레이어드 · T-40 포인트 · T-48 두 겹 등급)을 먼저 푼다.
 
-    1순위 자리는 다른 제약이 아직 아무것도 안 걸려 있어(쓴 것이 없다) 이 둘만이
-    그 자리를 막을 수 있다. 아우터가 그다음인 이유: 한파엔 쓸 수 있는 아우터가
-    두셋뿐인 날이 있다.
+    첫 카드는 다른 제약이 아직 아무것도 안 걸려 있어(쓴 것이 없다) 이 셋만이
+    그 카드를 막을 수 있다. 그다음은 다양성(아우터 · 상의 · 신발) · 색 · 조합이다.
+
+    **스타일에 맞는 옷(아우터 · 신발 · 상의)은 거의 맨 뒤다** (T-71 · T-75) — 전에는 4 · 5번째라
+    색 · 상의 다양성보다 먼저 버려져, 맞는 아우터가 아홉 개 있는 날에도 카드에
+    안 맞는 것이 들어갔다. D-19(룩이 스타일다운 것이 먼저)와 같은 방향이다.
+    '빼기'(T-55)만 그보다 뒤에 있다.
     """
-    assert rank.RELAX_ORDER[:4] == ("style_layer", "point", "top_layer", "outer")
+    assert rank.RELAX_ORDER[:3] == ("style_layer", "point", "top_layer")
+    assert rank.RELAX_ORDER[-5:] == ("style_shoe", "style_bottom", "style_top",
+                                     "style_outer", "outer_top")
     assert "practical" not in rank.RELAX_ORDER
 
 
@@ -440,7 +450,8 @@ def test_style_layer_never_first(t):
     속 아우터(후드 집업 · 카디건)가 기본템이라 그냥 두면 정렬 7기준 '기본템 수'에서
     한 겹을 이겨 1순위를 10/30이나 차지했다.
     """
-    layered = scored(t, fake(t, "C009", style_layered=True, shoes="가죽 스니커즈"))
+    # T-69(태그 수 벌점)가 먼저 끼어들지 않게 신발을 같게 둔다 (가죽 스니커즈 7 vs 러닝화 4)
+    layered = scored(t, fake(t, "C009", style_layered=True, shoes="러닝화"))
     plain = scored(t, fake(t, "C033", shoes="러닝화",
                            pieces=[("top", "맨투맨"), ("bottom", "슬랙스")]))
     assert layered.sort_key < plain.sort_key, "멋 레이어드가 정렬에서는 더 앞이다"
@@ -458,7 +469,7 @@ def test_point_never_first_in_tail_mode(t):
     무채색으로 두고 2 · 3순위에만 올린다.
     """
     assert config.POINT_WHERE == "always"          # 기본값
-    point = scored(t, fake(t, "C009", shoes="가죽 스니커즈"))
+    point = scored(t, fake(t, "C009", shoes="러닝화"))     # T-69: 신발을 같게
     point = rank.score(t, outfit_mod.Outfit(
         pair_id="C009", pieces=point.outfit.pieces, pair_grade="기본",
         colors=point.outfit.colors, point_color="버건디"),
@@ -528,7 +539,7 @@ def test_style_layer_allowed_first_when_nothing_else(t):
 
 def test_warmth_driven_two_layer_can_be_first(t):
     """따뜻함 때문에 필요한 두 겹(T-31)은 1순위에 올 수 있다 (T-33과 다른 점)."""
-    warm_two = scored(t, fake(t, "C009", style_layered=False, shoes="가죽 스니커즈"))
+    warm_two = scored(t, fake(t, "C009", style_layered=False, shoes="러닝화"))
     plain = scored(t, fake(t, "C033", shoes="러닝화",
                            pieces=[("top", "맨투맨"), ("bottom", "슬랙스")]))
     got = rank.pick([warm_two, plain], count=1)
@@ -539,7 +550,7 @@ def test_warmth_breaks_ties_only(t):
     """T-30: 다른 기준이 다 같을 때만 따뜻함으로 가른다."""
     w = weather.read(t, temp_min=18, temp_max=18)
     warm_fit = fake(t, "C009", pieces=[("top", "맨투맨"), ("bottom", "데님 팬츠")])
-    chilly = fake(t, "C009", pieces=[("top", "반소매 티셔츠"), ("bottom", "반바지")])
+    chilly = fake(t, "C009", pieces=[("top", "반소매 티셔츠"), ("bottom", "트레이닝 반바지")])
     a = rank.score(t, warm_fit, warmth_mod.judge(t, w, warm_fit), wet=False)
     b = rank.score(t, chilly, warmth_mod.judge(t, w, chilly), wet=False)
     assert a.key["warmth"] < b.key["warmth"]
@@ -547,7 +558,7 @@ def test_warmth_breaks_ties_only(t):
 
     # 앞 기준이 다르면 따뜻함은 못 뒤집는다 ('기본'이 '가능'보다 앞)
     basic_cold = rank.score(t, fake(t, "C009", grade="기본",
-                                    pieces=[("top", "반소매 티셔츠"), ("bottom", "반바지")]),
+                                    pieces=[("top", "반소매 티셔츠"), ("bottom", "트레이닝 반바지")]),
                             warmth_mod.judge(t, w, chilly), wet=False)
     possible_warm = rank.score(t, fake(t, "C033", grade="가능",
                                        pieces=[("top", "맨투맨"), ("bottom", "데님 팬츠")]),
@@ -569,15 +580,15 @@ def test_pref_style_is_third_rank_key():
 def test_with_style_rekeys_only_the_bonus(t):
     """with_style은 코디를 그대로 두고 가점만 갈아 끼운다 (T-59)."""
     s = scored(t, fake(t, "C009"))
-    styles = t.items["맨투맨"].styles
-    assert styles, "맨투맨에 스타일이 붙어 있어야 이 시험이 뜻을 가진다"
+    styles = sorted(t.cards_of_item(t.items["맨투맨"]))
+    assert styles, "맨투맨에 카드가 붙어 있어야 이 시험이 뜻을 가진다"
     hit = s.with_style(styles[0])
     assert hit.outfit is s.outfit and hit.warmth == s.warmth
     assert hit.slot_style == styles[0]
     assert hit.key["pref_style"] < 0 and hit.style_hits >= 1
     assert tuple(hit.key) == config.RANK_KEYS        # 순서가 흐트러지지 않는다
     # 그 코디에 없는 스타일이면 가점이 0이고, 자리 이름은 그대로 남는다
-    miss = s.with_style(next(x for x in t.styles if x not in styles))
+    miss = s.with_style(next(x for x in t.card_styles if x not in styles))
     assert miss.key["pref_style"] == 0
     assert any("이 자리는" in r for r in miss.reasons)
     # 같은 코디를 두 번 다시 매겨도 가점이 쌓이지 않는다
@@ -591,16 +602,15 @@ def _cands(t, sex, temp):
 
 
 def test_choose_slot_styles_picks_far_apart_styles(t):
-    """자리 스타일은 '그날 후보가 많은' 것 중 '서로 먼' 것끼리 (12/09 결정)."""
+    """카드는 '그날 후보가 많은' 묶음 중 '서로 먼' 것끼리 (T-59 · T-66)."""
     cands, _w = _cands(t, "여성", 20)
     got = rank.choose_slot_styles(t, cands, sex="여성")
     assert len(got) == config.OUTFIT_COUNT and len(set(got)) == len(got)
-    allowed = t.styles_for_sex(t.styles, "여성")
-    assert set(got) <= set(allowed)
-    # 서로 '먼' 것 — 02 '스타일 궁합'이 셋 다 OK로 이어지지는 않는다
-    assert any(t.style_fit.get(a, {}).get(b) != "OK"
-               for a in got for b in got if a != b)
-    # 후보가 거의 없는 스타일은 올라오지 않는다 (상위 config.STYLE_SUPPLY_POOL개 안에서 고른다)
+    allowed = t.cards_for_sex("여성")
+    assert set(got) <= set(allowed), "카드는 02 '스타일 묶음'의 묶음 이름이다"
+    # 서로 '먼' 것 — '묶음 궁합'이 셋 다 OK로 이어지지는 않는다
+    assert any(t.card_fit(a, b) != "OK" for a in got for b in got if a != b)
+    # 후보가 거의 없는 묶음은 올라오지 않는다 (상위 config.STYLE_SUPPLY_POOL개 안에서)
     supply = rank._style_supply(t, cands)
     pool = sorted(allowed, key=lambda s: -supply.get(s, 0))[:config.STYLE_SUPPLY_POOL]
     assert set(got) <= set(pool)
@@ -611,10 +621,15 @@ def test_choose_slot_styles_is_fixed_and_keeps_user_pick(t):
     cands, _w = _cands(t, "남성", 20)
     first = rank.choose_slot_styles(t, cands, sex="남성")
     assert first == rank.choose_slot_styles(t, cands, sex="남성")
+    # 13개 스타일 이름을 줘도 묶음 이름으로 바꿔 앉힌다 (T-66)
     picked = rank.choose_slot_styles(t, cands, sex="남성", picked=("미니멀",))
-    assert picked[0] == "미니멀" and len(set(picked)) == config.OUTFIT_COUNT
-    # 성별 전용 스타일은 섞이지 않는다 (D-03)
-    assert "걸리시" not in rank.choose_slot_styles(t, cands, sex="남성")
+    assert picked[0] == t.card_of("미니멀") == "깔끔"
+    assert len(set(picked)) == config.OUTFIT_COUNT
+    # 같은 묶음으로 들어오는 둘은 하나로 합친다
+    both = rank.choose_slot_styles(t, cands, sex="남성", picked=("미니멀", "포멀"))
+    assert both[0] == "깔끔" and len(set(both)) == config.OUTFIT_COUNT
+    # 성별 전용 묶음은 섞이지 않는다 (D-03)
+    assert "러블리" not in rank.choose_slot_styles(t, cands, sex="남성")
 
 
 def test_slot_styles_change_what_each_slot_shows(t):
@@ -635,4 +650,134 @@ def test_slot_styles_change_what_each_slot_shows(t):
     assert [s.slot_style for s in picked] == list(styles)
     # 자리마다 그 스타일 가점이 매겨져 있다
     for s in picked:
-        assert s.key["pref_style"] == -rank._pref_style_count(s.outfit, (s.slot_style,))
+        assert s.key["pref_style"] == -s.card_hits(s.slot_style)
+
+
+def test_style_filter_keeps_only_matching_outer(t):
+    """T-63: 카드 스타일에 맞는 아우터가 있으면 안 맞는 것은 그 카드에서 안 쓴다.
+
+    02 '아이템 스타일'을 그대로 쓴다 — 표를 새로 만들지 않는다. 포멀 카드에 후드 집업이
+    오는 것은 스타일이 **정렬 가점으로만** 걸려서였다 (2차 검수 #121).
+    """
+    assert config.STYLE_SLOT_OUTER_FILTER and config.STYLE_SLOT_SHOE_FILTER
+    s = scored(t, fake(t, "C009", pieces=[("top", "맨투맨"), ("bottom", "슬랙스"),
+                                          ("outer", "후드 집업")]))
+    assert "깔끔" not in t.cards_of_item(t.items["후드 집업"])
+    assert not s.slot_fits("깔끔", "outer")
+    # 후드 집업은 T-70으로 '스트릿'만 남았다 (D-18: 무난한 옷은 맞는 카드에만)
+    assert s.slot_fits(t.card_of("스트릿"), "outer")
+    # 코트는 '깔끔'이라 통과한다
+    two = scored(t, fake(t, "C009", pieces=[("top", "맨투맨"), ("bottom", "슬랙스"),
+                                            ("outer", "겨울 울 코트")]))
+    assert two.slot_fits("깔끔", "outer")
+
+
+def test_claim_order_lets_scarce_styles_pick_first(t):
+    """T-63: 쓸 아우터가 적은 카드가 먼저 고른다 (화면 순서는 그대로)."""
+    from engine import candidates
+    w = weather.read(t, temp_min=14, temp_max=18)
+    cands = candidates.collect_with_legwear(t, w, sex="여성")
+    styles = (t.card_of("캐주얼"), "깔끔")
+    # 어느 쪽이 아우터가 적은지는 표에서 읽는다 (태그가 바뀌면 따라가게)
+    supply = [sum(1 for c in cands["outer"] if style in t.cards_of_item(c.item))
+              for style in styles]
+    assert supply[0] != supply[1]
+    scarce = 0 if supply[0] < supply[1] else 1
+    assert rank.claim_order(t, cands, styles) == (scarce, 1 - scarce)
+    # 끄면 화면 순서대로 고른다
+    config.STYLE_SCARCE_FIRST = False
+    try:
+        assert rank.claim_order(t, cands, styles) == (0, 1)
+    finally:
+        config.STYLE_SCARCE_FIRST = True
+
+
+def test_no_outer_goes_back_when_outer_is_wanted(t):
+    """T-63: 아우터가 '필수 · 권장'인 구간에서 아우터 없는 코디는 뒤로."""
+    o = fake(t, "C009", pieces=[("top", "맨투맨"), ("bottom", "슬랙스")])
+    w = weather.read(t, temp_min=14, temp_max=18)
+    warm = warmth_mod.judge(t, w, o)
+    assert rank.score(t, o, warm, wet=False, outer_need="권장").key["no_outer"] == 1
+    assert rank.score(t, o, warm, wet=False, outer_need="없음").key["no_outer"] == 0
+    assert rank.score(t, o, warm, wet=False).key["no_outer"] == 0     # 안 주면 안 본다
+
+
+def test_wide_style_items_go_back(t):
+    """D-18 B · T-69: 여러 스타일에 걸친 '무난한' 옷은 카드 1위에서 뒤로 — **지금은 꺼져 있다**.
+
+    02 '아이템 스타일'의 태그 수를 그대로 쓰는 수였다. T-70(태그 2~3개로 정리) ·
+    T-73(더비 · 구두를 넷으로)으로 **기준을 넘는 아이템이 하나도 안 남아** 켜도 꺼도
+    90줄 중 0줄이 바뀐다. 기능은 남겨 두고 깃발만 내렸다 (`STYLE_SPREAD_PENALTY`).
+    """
+    assert not config.STYLE_SPREAD_PENALTY           # T-70 · T-73: 기본은 꺼짐
+    # 표에서 읽는다 — 기준을 넘는 아이템이 없는 것이 '끈 이유'다
+    assert max(len(i.styles) for i in t.items.values()) <= config.STYLE_SPREAD_WIDE
+
+    base = dict(pieces=[("top", "맨투맨"), ("bottom", "데님 팬츠")])
+    assert scored(t, fake(t, "C009", shoes="더비 · 구두", **base)).key["style_spread"] == 0
+
+    # 켜면 기준을 넘는 조각만 센다 (더비 · 구두 태그가 다시 넓어지면 쓸 수 있게 남겨 둔다)
+    config.STYLE_SPREAD_PENALTY = True
+    try:
+        broad = replace(t.items["더비 · 구두"],
+                        styles=tuple(f"스타일{n}" for n in range(config.STYLE_SPREAD_WIDE + 1)))
+        wide = outfit_mod.Outfit(
+            pair_id="C009",
+            pieces=(outfit_mod.Piece(slot="top", item=t.items["맨투맨"]),
+                    outfit_mod.Piece(slot="bottom", item=t.items["데님 팬츠"]),
+                    outfit_mod.Piece(slot="shoes", item=broad)),
+            pair_grade="기본", style_caution=0, reasons=(), colors=("네이비", "연청", "검정"),
+            challenge_count=0, pc_recommend_count=0)
+        assert rank._style_spread(wide) == 1
+    finally:
+        config.STYLE_SPREAD_PENALTY = False
+
+    # '있으면 좋다' 칸(선택)은 세지 않는다
+    optional = outfit_mod.Outfit(
+        pair_id="C009",
+        pieces=(outfit_mod.Piece(slot="top", item=t.items["맨투맨"]),
+                outfit_mod.Piece(slot="bottom", item=t.items["데님 팬츠"]),
+                outfit_mod.Piece(slot="shoes", item=t.items["더비 · 구두"],
+                                 optional=True)),
+        pair_grade="기본", style_caution=0, reasons=(), colors=("네이비", "연청", "검정"),
+        challenge_count=0, pc_recommend_count=0)
+    assert rank._style_spread(optional) == 0
+
+
+@pytest.mark.parametrize("name", ["긴소매 원피스", "반소매 · 민소매 원피스", "니트 원피스", "뷔스티에 원피스"])
+def test_dress_uses_top_card_filter(t, name):
+    """T-80: 원피스의 상의 검사 결과는 표의 원피스 태그를 따른다."""
+    outfit = fake(t, "DRESS", pieces=[("dress", name)])
+    value = scored(t, outfit)
+    cards = t.cards_of_item(t.items[name])
+    for card in t.card_styles:
+        assert value.slot_fits(card, "top") == (card in cards)
+    # 원피스에는 하의가 없으므로 하의 검사가 중복 적용되지 않는다.
+    assert value.slot_fits(next(iter(t.card_styles)), "bottom")
+
+
+def test_dress_does_not_bypass_top_filter_when_matching_top_exists(t):
+    """T-80: 원피스가 있는 풀에서도 스타일에 맞는 상의를 먼저 고른다."""
+    dress = scored(t, fake(t, "DRESS", pieces=[("dress", "반소매 · 민소매 원피스")]))
+    top = scored(t, fake(t, "TOP", pieces=[("top", "반소매 티셔츠"), ("bottom", "데님 팬츠")]))
+    style = next(iter(t.cards_of_item(t.items["반소매 티셔츠"]) - t.cards_of_item(t.items["반소매 · 민소매 원피스"])))
+    picked = rank.pick([dress, top], slot_styles=(style,))
+    assert len(picked) == 1
+    assert picked[0].outfit.pair_id == "TOP"
+
+
+def test_table_card_priority_only_breaks_complete_ties(t):
+    """T-82: 표의 카드에서만 ID 전에 우선하며 다른 등급을 뒤집지 않는다."""
+    preferred = next(p for p in t.pairs.values() if p.get("tie_priority_cards"))
+    card = preferred["tie_priority_cards"][0]
+    other = next(p for p in t.pairs.values() if not p.get("tie_priority_cards") and p["id"] < preferred["id"])
+    wanted = scored(t, fake(t, preferred["id"])).with_style(card)
+    plain = scored(t, fake(t, other["id"])).with_style(card)
+    assert wanted.key["pair_priority"] < plain.key["pair_priority"]
+    assert wanted.sort_key < plain.sort_key
+    assert any("T-82" in reason for reason in wanted.reasons)
+    another = next(c for c in t.card_styles if c not in preferred["tie_priority_cards"])
+    assert wanted.with_style(another).key["pair_priority"] == 0
+    assert not any("T-82" in reason for reason in wanted.with_style(another).reasons)
+    worse = replace(wanted, key=dict(wanted.key, pair_grade=1))
+    assert plain.sort_key < worse.sort_key

@@ -17,9 +17,9 @@ BUILD = ROOT / "data" / "build"
 
 def test_items_76(build):
     items = build["01_items"]["items"]
-    assert len(items) == 77        # 반팔 니트 추가 (12/09)
+    assert len(items) == 82        # T-74: 큐롯 · 치마바지 · 겨울 바람막이 추가 (12/12)
     assert build["01_items"]["order"][0] == "I01"
-    assert build["01_items"]["order"][-1] == "I77"
+    assert build["01_items"]["order"][-1] == "I82"   # T-74: 겨울 바람막이
     # 이름은 엑셀 표기 그대로 ( ' · ' 까지)
     assert items["I47"]["name"] == "코튼 팬츠 · 치노"
     assert items["I76"]["slot"] == "내의"  # 히트텍은 코디에 안 넣는다
@@ -27,8 +27,9 @@ def test_items_76(build):
 
 def test_item_slots(build):
     counts = Counter(v["slot"] for v in build["01_items"]["items"].values())
+    # T-74: 아우터 + 겨울 바람막이 · 하의 + 큐롯 · 치마바지 (12/12)
     assert counts == {
-        "아우터": 20, "상의": 19, "하의": 15, "신발": 10, "원피스": 4,
+        "아우터": 21, "상의": 19, "하의": 19, "신발": 10, "원피스": 4,
         "레그웨어": 3, "모자": 2, "소품": 2, "이너": 1, "내의": 1,
     }
 
@@ -62,8 +63,8 @@ def test_params_from_sheet(build):
 
 def test_messages(build):
     messages = build["01_messages"]
-    # M9 = 한파 롱패딩 안내 (옷 · 날씨표 v1.3에서 표에 들어왔다 — T-27)
-    assert [m["code"] for m in messages["messages"]] == [f"M{i}" for i in range(1, 10)]
+    # M9 = 한파 롱패딩 안내 (T-27) · M10 ~ M12 = 경계 기온 · 일교차 (T-67)
+    assert [m["code"] for m in messages["messages"]] == [f"M{i}" for i in range(1, 13)]
     assert messages["very_cold_gap_clo"] == 0.2  # 히트텍 clo와 같은 값
     assert messages["very_cold_gap_clo"] == build["01_items"]["items"]["I76"]["clo"]
 
@@ -90,18 +91,29 @@ def test_style_fit_13x13(build):
 
 def test_item_styles_75(build):
     items = build["02_item_styles"]["items"]
-    assert len(items) == 76  # 히트텍(I76)은 코디에 안 넣어서 스타일이 없다
+    assert len(items) == 81  # 히트텍(I76)은 코디에 안 넣어서 스타일이 없다 (T-74로 둘 추가)
     assert "I76" not in items
-    assert items["I27"]["styles"] == ["캐주얼", "미니멀", "스트릿", "스포티"]
+    assert items["I27"]["styles"] == ["캐주얼", "스트릿", "스포티"]   # T-75: 스포티 더함
 
 
 def test_pairs_139(build):
     pairs = build["02_pairs"]["pairs"]
-    assert len(pairs) == 150       # 반팔 니트 8줄 · 남성 반바지 3줄 추가 (12/09)
+    assert len(pairs) == 184       # T-74: 큐롯 · 치마바지 14줄 추가 (12/12)
     # 02 v1.4에서 C067 · C101을 '기본'으로 올렸다 (T-51) — 기본 25 → 27
-    assert Counter(p["grade"] for p in pairs.values()) == {"기본": 36, "가능": 96, "빼기": 18}
+    # T-68: 반바지 넷 — 여성 기본 · 남성 가능 (T-58 ⑥을 따랐다)
+    # T-74: 큐롯 · 치마바지 14줄 (미디 · 플리츠 스커트와 같은 등급 — 기본 3 · 가능 11)
+    # T-76: C076 · C079 · C138을 가능 → 기본 (4차 검수 12/12)
+    # T-78: C045 · C062 · C102 · C128 · C148을 가능 → 기본 (4차 검수 12/12)
+    # T-83: 등급이 바뀌어도 변환 누락을 찾도록 원본 표의 분포와 대조한다.
+    from openpyxl import load_workbook
+
+    source = load_workbook(ROOT / "data/source/02_outfit_combos.xlsx", read_only=True, data_only=True)
+    expected = Counter(row[9] for row in source["상하의 조합"].iter_rows(min_row=5, values_only=True)
+                       if row[0] in pairs)
+    source.close()
+    assert Counter(p["grade"] for p in pairs.values()) == expected
     assert pairs["C067"]["grade"] == pairs["C101"]["grade"] == "기본"
-    assert Counter(p["kind"] for p in pairs.values()) == {"상하의": 146, "원피스": 4}
+    assert Counter(p["kind"] for p in pairs.values()) == {"상하의": 180, "원피스": 4}
     assert pairs["C009"]["top"] == "맨투맨"
     assert pairs["C009"]["bottom"] == "데님 팬츠"
     assert pairs["C009"]["grade"] == "기본"
@@ -118,12 +130,19 @@ def test_exclusions_only_judged(build):
     """
     excl = build["02_exclusions"]
     assert all(p["verdict"] in ("X", "주의") for p in excl["pairs"])
-    assert len(excl["pairs"]) == 19          # 확정 9 + T-36의 5 + 기모 조거 1 + 조거 × 부츠류 4 (T-61)
+    # T-81: 판정 줄이 늘어도 변환 누락을 잡도록 원본 표의 판정 수와 대조한다.
+    from openpyxl import load_workbook
+
+    source = load_workbook(ROOT / "data/source/02_outfit_combos.xlsx", read_only=True, data_only=True)
+    sheet = source["같이 못 입는 조합"]
+    judged = sum(row[2] in ("X", "주의") for row in sheet.iter_rows(values_only=True))
+    source.close()
+    assert len(excl["pairs"]) == judged
     assert len(excl["_skipped"]) == 5        # 비우기로 정한 줄 (아이템이 없거나 해석이 과함)
     pairs = {frozenset({p["item_a"], p["item_b"]}): p["verdict"] for p in excl["pairs"]}
     # 기모 아이템은 01에서 다른 아이템이라 원래 옷의 판정을 그대로 통과한다 (OQ-20) —
     # 그래서 기모 조거 × 더비 · 구두를 한 줄 더 적었다 (12/10)
-    for a, b in [("블레이저", "러닝화"), ("롱패딩", "반바지"), ("셔츠", "부츠"),
+    for a, b in [("블레이저", "러닝화"), ("롱패딩", "반바지류"), ("셔츠", "부츠"),
                  ("셔츠", "더비 · 구두"), ("셔츠", "숏패딩"),
                  ("트레이닝 · 조거 팬츠", "부츠"), ("트레이닝 · 조거 팬츠", "롱부츠"),
                  ("기모 트레이닝 · 조거 팬츠", "더비 · 구두"),
@@ -134,8 +153,9 @@ def test_exclusions_only_judged(build):
     assert frozenset({"스키니진", "어글리슈즈"}) in skipped      # 해석이 과해서 비움
     assert frozenset({"반팔", "목도리"}) in skipped              # 소품 칸은 이 표를 안 본다
     # D-09는 엔진에서 적용한다 — 변환은 이 줄을 지우지 않는다
-    assert {"item_a": "반바지", "item_b": "부츠", "verdict": "주의"}.items() <= next(
-        p for p in excl["pairs"] if p["item_a"] == "반바지").items()
+    # T-68: 02는 묶음 이름으로 적는다 (반바지류 = 트레이닝 · 데님 · 치노 · 버뮤다)
+    assert {"item_a": "반바지류", "item_b": "부츠", "verdict": "주의"}.items() <= next(
+        p for p in excl["pairs"] if p["item_a"] == "반바지류").items()
 
 
 def test_outer_fit(build):
@@ -145,10 +165,10 @@ def test_outer_fit(build):
     겉 상의로 옮겨졌다 (S39~S47). 이너(경량 패딩 베스트)는 여기 남아 있다.
     """
     entries = build["02_outer_fit"]["entries"]
-    assert len(entries) == 21  # 아우터 20 + 이너 1
+    assert len(entries) == 22  # 아우터 21 + 이너 1 (T-74: 겨울 바람막이)
     # '아우터 (속 가능)' 5개 = 01 '아이템 속성'에서 겹쳐 입기가 '안에'인 아우터 5개
     assert Counter(e["slot_kind"] for e in entries.values()) == {
-        "아우터": 15, "아우터 (속 가능)": 5, "이너 (안에)": 1,
+        "아우터": 16, "아우터 (속 가능)": 5, "이너 (안에)": 1,   # T-74: 겨울 바람막이
     }
     assert not any(e["slot_kind"].startswith("덧입기") for e in entries.values())
     inner_outers = {v["name"] for v in build["01_items"]["items"].values()
@@ -166,9 +186,9 @@ def test_outer_layer_rows(build):
     v1.1부터는 표에 L23~L33(후드 집업) · L23F~L33F(기모 후드 집업)로 들어 있다.
     """
     rows = build["02_outer_layer"]["rows"]
-    assert len(rows) == 66
-    assert len({r["id"] for r in rows}) == 66       # ID도 66개 (펼치기 없음)
-    assert len({r["outer"] for r in rows}) == 11
+    assert len(rows) == 72         # T-74: 겉 아우터 겨울 바람막이 6줄 추가 (12/12)
+    assert len({r["id"] for r in rows}) == 72       # ID도 72개 (펼치기 없음)
+    assert len({r["outer"] for r in rows}) == 12   # T-74: 겨울 바람막이
     inners = {r["inner"] for r in rows}
     assert "후드 집업 (+기모)" not in inners
     assert {"후드 집업", "기모 후드 집업"} <= inners
@@ -282,16 +302,19 @@ def test_personal_color_rules(build):
 def test_checks_in_meta(build):
     meta = build["_meta"]
     assert meta["checks"]["names"] == {
-        "items_01": 77, "items_02": 76, "colors": 14, "styles": 13,
+        "items_01": 82, "items_02": 81, "colors": 14, "styles": 13,
     }
     assert meta["checks"]["color_matrix"]["mismatches"] == 0
     # 01 v1.5에서 '반팔 니트'(I77)를 맨 끝에 붙였는데 '계산' 시트는 아이템 76개 기준이라
     # '기온별 후보'에 그 줄이 안 들어간다 → B3 4건. 엔진은 '아이템 속성'을 직접 읽어 영향 없다.
-    assert meta["checks"]["temp_bands"]["diffs"] == 3
+    # T-68: 새 아이템(반바지 셋)은 01 "기온별 후보" 시트 수식에 아직 없다 → B3 경고
+    # T-74: 새 아이템(I77 ~ I82)은 01 '기온별 후보'의 계산 시트에 아직 안 들어 있다
+    # (그 시트는 아이템 줄 4~79만 본다) — 사람이 보는 대조표라 엔진에는 영향이 없다
+    assert meta["checks"]["temp_bands"]["diffs"] == 27
     codes = Counter(w["code"] for w in meta["warnings"])
     # 02 v1.1에서 이름이 01과 맞아 임시 정규화 경고 B1 · B2도 사라졌다
     assert codes["B1"] == 0 and codes["B2"] == 0
-    assert codes["B3"] == 3
+    assert codes["B3"] == 27
     # 남은 경고는 03 색조합표의 OPEN_QUESTIONS 항목뿐이다 (OQ-11 ~ OQ-13)
     assert set(codes) == {"B3", "C1", "C2", "C3", "C4", "C5"}
 
@@ -313,15 +336,17 @@ def test_acc_temp_warning(build):
 def test_outer_top_sheets(build):
     """02 '아우터 × 상의' + '아우터 × 하의'를 한 묶음으로 읽는다 (02 v1.6 · v1.7 · T-55)."""
     rows = build["02_outer_top"]["rows"]
-    assert len(rows) == 167        # T-62: 볼레로 × 반소매 티셔츠 (12/10)
-    assert Counter(r["slot"] for r in rows) == {"상의": 147, "하의": 20}
+    assert len(rows) == 179        # T-74: 겨울 바람막이 11줄 · 오버셔츠 × 큐롯 1줄 (12/12)
+    # T-74: 겨울 바람막이 × 상의 11줄 · 오버셔츠 × 큐롯 1줄 (12/12)
+    assert Counter(r["slot"] for r in rows) == {"상의": 158, "하의": 21}
     assert set(Counter(r["grade"] for r in rows)) == {"기본", "가능", "빼기"}
     assert all(r["id"].startswith("O") for r in rows)
     assert len({r["id"] for r in rows}) == len(rows)          # ID 중복 없음
     # 아이템 이름이 01과 맞는지 (틀리면 엔진이 조용히 못 찾는다)
     names = set(build["01_items"]["items"]) if isinstance(build["01_items"], dict) else set()
     bottoms = {r["partner"] for r in rows if r["slot"] == "하의"}
-    assert bottoms == {"반바지", "미디 · 플리츠 스커트", "롱스커트", "미니 스커트",
+    assert bottoms == {"반바지류", "미디 · 플리츠 스커트", "롱스커트", "미니 스커트",
+                       "큐롯 · 치마바지",
                        "슬랙스", "기모 슬랙스"}
     # T-61: 코트에는 코트에 맞는 하의를 앞세운다 (#116 — 치노는 막지 않는다)
     by_pair = {(r["outer"], r["partner"]): r["grade"] for r in rows}
@@ -361,3 +386,18 @@ def test_source_excel_untouched():
     out = subprocess.run(["git", "status", "--short", "data/source/"],
                          cwd=ROOT, check=True, capture_output=True, text=True)
     assert out.stdout.strip() == "", f"엑셀이 바뀌었다:\n{out.stdout}"
+
+
+def test_pair_priority_cards_match_source(build):
+    """T-82: 카드 동점 우선순위를 원본 새 열에서 빠짐없이 읽는다."""
+    from openpyxl import load_workbook
+
+    source = load_workbook(ROOT / "data/source/02_outfit_combos.xlsx", read_only=True, data_only=True)
+    ws = source["상하의 조합"]
+    headers = {cell.value: cell.column - 1 for cell in ws[4] if cell.value}
+    for row in ws.iter_rows(min_row=5, values_only=True):
+        if row[0] not in build["02_pairs"]["pairs"]:
+            continue
+        expected = [x.strip() for x in str(row[headers["동점 우선 카드"]] or "").split(",") if x.strip()]
+        assert build["02_pairs"]["pairs"][row[0]]["tie_priority_cards"] == expected
+    source.close()

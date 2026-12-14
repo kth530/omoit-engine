@@ -78,6 +78,7 @@
 - `develop`: 작업을 합치는 곳. 직접 커밋 금지 (feature PR로만)
 - `feature/<작업>` (문서만 바꾸면 `docs/<작업>`): `develop`에서 만들고 `develop`으로 PR. 작업 하나에 브랜치 하나 (예: `feature/convert-tables`)
 - 작업을 시작하면 develop을 최신으로 받고 feature 브랜치를 만든 뒤 진행한다.
+- **상대방 브랜치는 건드리지 않는다** (지금은 장원의 `feature/hex_to_OKLCH` · PR #67). rebase · 커밋 · push 모두 하지 않고, 충돌이 보이면 보고만 한다.
 - 커밋 메시지: `feat(engine): 날씨 해석 단계 추가` 처럼 종류(feat · fix · docs · test)와 범위를 붙인다.
 - 푸시 · PR 생성 · 병합은 사용자가 요청할 때만 한다.
 - PR은 'Squash and merge'로 합친다. 합친 커밋 메시지는 PR 제목 + 핵심 변경 요약.

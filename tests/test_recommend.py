@@ -59,8 +59,20 @@ def test_reasons_are_recorded(result):
 
 
 def test_unique_pairs_in_result(result):
-    ids = [o["pair_id"] for o in result["outfits"]]
-    assert len(set(ids)) == len(ids)          # T-04
+    """T-04(조합 ID는 한 번씩) — 다만 **T-71로 양보 순서가 바뀌었다**.
+
+    카드를 채울 수 없을 때 엔진은 `RELAX_ORDER`대로 제약을 푼다. T-71부터
+    '조합 ID 한 번씩'을 **카드 스타일보다 먼저** 양보한다 (D-19: 룩이 스타일다운 것이 먼저).
+    그래서 쓸 옷이 적은 날에는 같은 조합 ID가 두 카드에 나올 수 있다 — 이 입력
+    (8~17℃ 여성)이 그 경우로, 깔끔 · 스포티 자리가 C020(셔츠 × 치노)을 기모 짝으로 나눠 쓴다.
+    **상황 30개에서는 겹치는 곳이 0이다** (12/12 측정).
+
+    절대 풀지 않는 것은 **같은 아이템 묶음**(`used_shapes`)이다 — 같은 코디를 두 번
+    보여주지는 않는다. 그래서 여기서는 그것을 확인한다.
+    """
+    shapes = [tuple(sorted((i["slot"], i["item"]) for i in o["items"]))
+              for o in result["outfits"]]
+    assert len(set(shapes)) == len(shapes)
 
 
 def test_all_bands_produce_outfits(t):
@@ -135,7 +147,7 @@ def test_heattech_message_not_item(t):
     assert got["outfits"]
     for outfit in got["outfits"]:
         assert all(not i["item"].startswith("히트텍") for i in outfit["items"])
-    assert "M8" in got["messages"]            # 한파
+    assert "M10" in got["messages"]           # 경계 밖 한파 (M8 대신 — T-67)
 
 
 def test_message_texts_resolve(t):

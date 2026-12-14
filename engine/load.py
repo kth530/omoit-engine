@@ -44,6 +44,7 @@ class Item:
     thickness: str | None
     memo: str | None = None
     use: bool = True       # 01 '추천에 쓰기'가 X면 후보에서 뺀다 (T-58 ⑫)
+    bundle: str | None = None  # OQ-20 · T-66: 같이 막아야 하는 비슷한 아이템 묶음
 
     @property
     def display_name(self) -> str:
@@ -104,6 +105,12 @@ class Tables:
     pc_skin: dict[str, dict[str, str]]
     pc_rules: dict[str, str]
 
+    # T-66: 카드에 쓰는 스타일 묶음 (02 '스타일 묶음' · '묶음 궁합')
+    card_styles: tuple[str, ...] = ()          # 묶음 7개 (표 순서)
+    group_of: dict[str, str] = field(default_factory=dict)      # 스타일 13 → 묶음
+    group_sex: dict[str, str] = field(default_factory=dict)     # 묶음 → 공용 · 남 · 여
+    group_fit: dict[str, dict[str, str | None]] = field(default_factory=dict)
+
     meta: dict = field(default_factory=dict)
 
     # -------------------------------------------------- 자주 쓰는 조회
@@ -114,10 +121,44 @@ class Tables:
         표에 없는 짝은 None — 그 짝은 지금까지처럼 따뜻함과 스타일 궁합만 보고 붙인다
         (T-55). 두 시트를 한 묶음으로 본다.
         """
+        # OQ-20 · T-66: 아이템 이름으로 못 찾으면 묶음 이름으로도 찾는다
+        outers = self.bundle_names(outer)
+        partners = self.bundle_names(partner)
+        worst = None
         for row in self.outer_top:
-            if row["outer"] == outer and row["partner"] == partner:
-                return row["grade"]
-        return None
+            if row["outer"] in outers and row["partner"] in partners:
+                if row["grade"] == "빼기":
+                    return "빼기"
+                worst = worst or row["grade"]
+        return worst
+
+    def bundle_names(self, name: str) -> tuple[str, ...]:
+        """그 아이템 이름 + 묶음 이름 (OQ-20 · T-66).
+
+        표는 아이템 이름으로 짝을 적는데, 기모 · 비슷한 아이템은 01에서 다른 아이템이라
+        원래 옷에 걸어 둔 '빼기'를 그대로 통과했다 (후드 집업 → 기모 후드 집업,
+        부츠 → 롱부츠). 01 '묶음' 칸이 있으면 그 이름으로도 표를 찾는다.
+        """
+        item = self.items.get(name)
+        bundle = getattr(item, "bundle", None) if item else None
+        return (name, bundle) if bundle else (name,)
+
+    def cards_for_sex(self, sex: str) -> tuple[str, ...]:
+        """그 성별이 쓸 수 있는 카드 묶음 (T-66)."""
+        return tuple(g for g in self.card_styles
+                     if self.group_sex.get(g, "공용") in ("공용", sex))
+
+    def card_of(self, style: str) -> str:
+        """스타일 13개 중 하나 → 카드 묶음 이름 (지도에 없으면 그대로)."""
+        return self.group_of.get(style, style)
+
+    def cards_of_item(self, item: "Item") -> set[str]:
+        """그 아이템이 속한 카드 묶음들 (T-66)."""
+        return {self.card_of(s) for s in item.styles}
+
+    def card_fit(self, a: str, b: str) -> str | None:
+        """카드 묶음끼리의 궁합 ('묶음 궁합' 7 × 7). 표에 없으면 None."""
+        return (self.group_fit.get(a, {}) or {}).get(b)
 
     def pair_grade(self, color_a: str, color_b: str) -> str | None:
         """색 두 개의 짝 판정 (추천 · 도전 · 보류 · 금지). 판정이 없으면 None.
@@ -160,14 +201,17 @@ class Tables:
         worst = None
         for i, a in enumerate(names):
             for b in names[i + 1:]:
-                key = frozenset({a, b})
-                if key in config.IGNORED_EXCLUSION_PAIRS:
-                    continue
-                verdict = self.exclusions.get(key)
-                if verdict == "X":
-                    return "X"
-                if verdict == "주의":
-                    worst = "주의"
+                # OQ-20 · T-66: 아이템 이름 + 묶음 이름으로 찾는다
+                for x in self.bundle_names(a):
+                    for y in self.bundle_names(b):
+                        key = frozenset({x, y})
+                        if key in config.IGNORED_EXCLUSION_PAIRS:
+                            continue
+                        verdict = self.exclusions.get(key)
+                        if verdict == "X":
+                            return "X"
+                        if verdict == "주의":
+                            worst = "주의"
         return worst
 
     def band_for(self, temp: float) -> dict:
@@ -216,10 +260,12 @@ def load() -> Tables:
             cool_delta=row["cool_delta"],
             thickness=row["thickness"],
             memo=row["memo"],
+            bundle=row.get("bundle") or None,
         )
         items[item.name] = item
 
     style_fit_raw = _read("02_style_fit")
+    groups_raw = _read("02_style_groups")            # T-66: 스타일 묶음 7개
     style_group = {s["name"]: s["group"] for s in style_fit_raw["style_list"]}
 
     exclusions = {}
@@ -263,6 +309,10 @@ def load() -> Tables:
         style_fit=style_fit_raw["matrix"],
         styles=tuple(style_fit_raw["styles"]),
         style_group=style_group,
+        card_styles=tuple(groups_raw["groups"]),
+        group_of=groups_raw["group_of"],
+        group_sex=groups_raw["group_sex"],
+        group_fit=groups_raw["matrix"],
         pairs=_read("02_pairs")["pairs"],
         exclusions=exclusions,
         outer_fit=_read("02_outer_fit")["entries"],

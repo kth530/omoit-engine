@@ -274,8 +274,10 @@ def check_outfit_colors(tables: Tables, outfit: Outfit,
 
     # R6: 신발 전부 + 이너 흰색을 빼고 3색 이하 (T-15).
     # 포인트 색도 뺀다 (T-41) — 안 빼면 이미 3색인 코디에 포인트를 넣을 수 없다.
-    counted = {c for slot, c, _ in worn
-               if slot not in COLOR_COUNT_EXEMPT and not (slot == "inner" and c == "흰색")}
+    inner_name = inner_top_name(outfit)
+    counted = {c for slot, c, name in worn
+               if slot not in COLOR_COUNT_EXEMPT
+               and _color_counts(slot, name, c, inner_name)}
     if config.POINT_EXEMPT_FROM_COLOR_COUNT and point_color is not None:
         counted -= {point_color}
     if len(counted) > 3:
@@ -343,8 +345,30 @@ def same_color_hits(outfit: Outfit, colors: tuple[str | None, ...]) -> int:
 
 # --------------------------------------------------------------- 색 입히기
 
+def inner_top_name(outfit: Outfit) -> str | None:
+    """상의 두 겹의 **안쪽** 상의 이름 (두 겹이 아니면 None).
+
+    T-65: R6(3색 이하)의 '이너 흰색은 색 수에서 뺀다'(T-15)를 안쪽 상의에도 쓴다 —
+    깃 · 소매만 보이는 흰 티는 색 인상에 들어가지 않는다.
+    """
+    tops = [p for p in outfit.pieces if p.slot == "top"]
+    if len(tops) < 2 or not any(p.role == "top2" for p in tops):
+        return None
+    inner = [p for p in tops if p.role != "top2"]
+    return inner[0].item.name if inner else None
+
+
+def _color_counts(slot: str, item_name: str, color: str,
+                  inner_name: str | None) -> bool:
+    """이 조각 색을 R6의 '3색 이하'에 세나 (T-15 · T-65)."""
+    if color != "흰색":
+        return True
+    return not (slot == "inner" or (inner_name is not None and item_name == inner_name))
+
+
 def _can_add(tables: Tables, slot: str, chosen_color: str, item_name: str,
-             placed: list[tuple[str, str, str]]) -> bool:
+             placed: list[tuple[str, str, str]],
+             inner_name: str | None = None) -> bool:
     """색 하나를 더 놓아도 R1~R7이 아직 살아 있나 (가지치기용).
 
     잎에서만 검사하면 경우의 수가 너무 커진다 — 놓을 때마다 확인한다.
@@ -362,9 +386,9 @@ def _can_add(tables: Tables, slot: str, chosen_color: str, item_name: str,
         if any(_is_point(tables, c) for _, c, _ in main):
             return False
 
-    # R6: 신발 전부 + 이너 흰색을 뺀 색 수가 3색 이하 (T-15)
-    counted = {c for s, c, _ in main if not (s == "inner" and c == "흰색")}
-    if not (slot == "inner" and chosen_color == "흰색"):
+    # R6: 신발 전부 + 이너 · 안쪽 상의 흰색을 뺀 색 수가 3색 이하 (T-15 · T-65)
+    counted = {c for s, c, n in main if _color_counts(s, n, c, inner_name)}
+    if _color_counts(slot, item_name, chosen_color, inner_name):
         counted.add(chosen_color)
     if len(counted) > 3:
         return False
@@ -506,9 +530,21 @@ def apply(tables: Tables, outfit: Outfit, *, skin: str, personal_color: str,
                        ("outer", "top", "dress", "acc", "inner", "bottom",
                         "hat", "legwear", "shoes").index(outfit.pieces[i].slot)))
 
-    def options(piece: Piece) -> list[str]:
+    # T-65: 상의 두 겹의 **안쪽** 상의 (겉 상의가 따로 있는 경우)
+    inner_name = inner_top_name(outfit)
+    inner_tops = set()
+    if config.TOP_LAYER_INNER_PREFERS_LIGHT:
+        tops = [i for i, p in enumerate(outfit.pieces) if p.slot == "top"]
+        if any(outfit.pieces[i].role == "top2" for i in tops):
+            inner_tops = {i for i in tops if outfit.pieces[i].role != "top2"}
+
+    def options(piece: Piece, index: int = -1) -> list[str]:
         """그 자리에 쓸 수 있는 색을 고를 순서대로 (얼굴 가까운 칸은 퍼컬 먼저)."""
         colors = list(allowed_colors(tables, palettes, piece))
+        if index in inner_tops:
+            # T-65: 밝은 색을 앞으로 (같은 진하기 안에서는 주력 색 순서 그대로)
+            colors.sort(key=lambda c: 0 if tables.colors.get(c, {}).get(
+                "lightness") == "밝음" else 1)
         if piece.slot in strong:
             # P3: '피하기'는 빼고 '추천'을 먼저 (같은 판정 안에서는 주력 색 순서 그대로)
             colors = [c for c in colors
@@ -518,7 +554,7 @@ def apply(tables: Tables, outfit: Outfit, *, skin: str, personal_color: str,
                                                 personal_color=personal_color))
         return colors
 
-    choices = [options(outfit.pieces[i]) for i in order]
+    choices = [options(outfit.pieces[i], i) for i in order]
     chosen: list[str | None] = [None] * len(outfit.pieces)
     placed: list[tuple[str, str, str]] = []
     results: list[Outfit] = []
@@ -562,7 +598,8 @@ def apply(tables: Tables, outfit: Outfit, *, skin: str, personal_color: str,
         index = order[step]
         piece = outfit.pieces[index]
         for color in choices[step]:
-            if not _can_add(tables, piece.slot, color, piece.item.name, placed):
+            if not _can_add(tables, piece.slot, color, piece.item.name, placed,
+                            inner_name):
                 continue
             chosen[index] = color
             placed.append((piece.slot, color, piece.item.name))
