@@ -26,9 +26,64 @@ def run(data: dict[str, dict], warn) -> dict:
     """경고는 warn(code, message)로. 반환값은 _meta.json에 담을 요약."""
     summary = {}
     summary["names"] = _check_names(data, warn)
+    _check_base_tees(data)
+    _check_hood_types(data)
+    _check_shoe_refinements(data)
+    _check_shoe_choices(data)
+    _check_alternative_cards(data)
+    _check_pair_outers(data)
     summary["temp_bands"] = _check_temp_bands(data, warn)
     summary["color_matrix"] = _check_color_matrix(data, warn)
     return summary
+
+
+def _check_pair_outers(data: dict) -> None:
+    """T-106/107: 짝별 제외/우선 아우터와 연결 카드의 참조를 확인한다."""
+    items = {i['name']: i for i in data['01_items']['items'].values()}
+    for pair in data['02_pairs']['pairs'].values():
+        for name in pair.get('avoid_outers', ()):
+            if name not in items or items[name]['slot'] != '아우터':
+                raise ValueError(f"피할 아우터 {pair['id']}: 01 아우터 이름을 확인하세요 ({name})")
+        outers = pair.get('priority_outers', ())
+        cards = pair.get('outer_priority_cards', ())
+        if bool(outers) != bool(cards):
+            raise ValueError(f"동점 우선 아우터 {pair['id']}: 아우터와 카드를 함께 지정하세요")
+        for name in outers:
+            if name not in items or items[name]['slot'] != '아우터':
+                raise ValueError(f"동점 우선 아우터 {pair['id']}: 아우터 이름을 확인하세요 ({name})")
+        if any(card not in data['02_style_groups']['groups'] for card in cards):
+            raise ValueError(f"아우터 우선 카드 {pair['id']}: 카드 이름을 확인하세요")
+
+
+def _check_alternative_cards(data: dict) -> None:
+    """T-105: 대안 전용 아이템의 카드/일반 공급 차단/태그를 원본끼리 대조한다."""
+    groups = data['02_style_groups']
+    styled = data['02_item_styles']['items']
+    for item_id, item in data['01_items']['items'].items():
+        card = item.get('alternative_card')
+        main_card = item.get('main_outer_card')
+        top_card = item.get('main_top_card')
+        minimum = item.get('main_top_min_temp')
+        diversity = item.get('alternative_diversity_slots', [])
+        if (bool(top_card) != (minimum is not None)
+                or (top_card and (top_card != card or item['slot'] != '상의'
+                                 or isinstance(minimum, bool)
+                                 or not isinstance(minimum, (int, float))))):
+            raise ValueError(f"대표 상의 보강 {item_id}: 같은 대안 카드·상의·숫자 기온 하한이 필요합니다")
+        if diversity and (not card or len(set(diversity)) != len(diversity)
+                          or any(s not in ('상의', '하의') for s in diversity)):
+            raise ValueError(f"대안 다양성 칸 {item_id}: 연결 카드와 중복 없는 상의/하의 칸이 필요합니다")
+        if main_card and (main_card != card or item['slot'] != '아우터'):
+            raise ValueError(f"대표 보강 카드 {item_id}: 같은 대안 카드가 있는 전용 아우터여야 합니다")
+        if not card:
+            continue
+        styles = styled.get(item_id, {}).get('styles', [])
+        cards = {groups['group_of'].get(style, style) for style in styles}
+        if (card not in groups['groups'] or card not in cards
+                or not item['recipe_only']
+                or (item['slot'] in ('상의', '하의') and not item['separate_budget'])
+                or item['slot'] not in ('상의', '하의', '아우터')):
+            raise ValueError(f"대안 전용 카드 {item_id}: 카드·태그·전용/별도 예산·상의/하의를 확인하세요")
 
 
 # -------------------------------------------------------------- 이름 검사
@@ -74,6 +129,24 @@ def _check_names(data: dict, warn) -> dict:
     used["소품 · 레그웨어"] = set(data["02_acc_rules"]["entries"])
     used["같이 못 입는 조합"] = {n for p in data["02_exclusions"]["pairs"]
                                  for n in (p["item_a"], p["item_b"])}
+    used["하의 × 신발"] = {n for p in data.get("02_bottom_shoes", {}).get("rows", [])
+                            for n in (p['bottom'], p['shoes']) if n}
+    recipes = data.get("02_additional_outfits", {}).get("rows", [])
+    used["추가 코디"] = {n for p in recipes for n in (p['outer'], p['shoes']) if n}
+    seen_recipes = set()
+    cards = set(data['02_style_groups']['groups'])
+    for recipe in recipes:
+        if (recipe['pair_id'] not in data['02_pairs']['pairs']
+                or recipe['card'] not in cards or recipe['id'] in seen_recipes):
+            raise ValueError(f"추가 코디 {recipe['id']}: 조합·카드·고유 ID를 확인하세요")
+        pair = data['02_pairs']['pairs'][recipe['pair_id']]
+        styled_names = {v['name']: v for v in styled.values()}
+        group_of = data['02_style_groups']['group_of']
+        for name in (pair['top'], pair['bottom'], recipe['outer'], recipe['shoes']):
+            item_cards = {group_of.get(s, s) for s in styled_names.get(name, {}).get('styles', [])}
+            if recipe['card'] not in item_cards:
+                raise ValueError(f"추가 코디 {recipe['id']}: {name}에 {recipe['card']} 태그가 없다")
+        seen_recipes.add(recipe['id'])
     for where, used_names in used.items():
         unknown = sorted(used_names - names)
         if unknown:
@@ -153,6 +226,9 @@ def _recompute(items: dict, params: dict, band: dict) -> dict[str, set[str]]:
 
     tier1, tier2 = set(), set()
     for v in items.values():
+        # T-99: 선택 후에만 쓰는 신발은 기온별 일반 후보표의 대조 대상이 아니다.
+        if v.get('post_shoe_only'):
+            continue
         overlaps = v["temp_min"] <= hi and v["temp_max"] >= lo
         if overlaps:
             if v["slot"] in TIER1_SLOTS:
@@ -224,3 +300,92 @@ def _check_color_matrix(data: dict, warn) -> dict:
             bad += 1
 
     return {"pairs": len(data["03_color_pairs"]["pairs"]), "mismatches": bad}
+
+def _check_shoe_refinements(data: dict) -> None:
+    """T-99: 세분화 전용 신발의 원형·묶음·선택표 참조와 카드 태그를 확인한다."""
+    items = {i['name']: i for i in data['01_items']['items'].values()}
+    styled = data['02_item_styles']['items']
+    shoes = data['02_shoes']['entries']
+    group_of = data['02_style_groups']['group_of']
+    for item in items.values():
+        if not item.get('post_shoe_only'):
+            continue
+        parent = items.get(item.get('shoe_parent'))
+        if (item['slot'] != '신발' or not parent or parent['slot'] != '신발'
+                or parent.get('post_shoe_only') or item.get('bundle') != parent['name']):
+            raise ValueError(f"신발 세분화 원형·묶음 참조 오류: {item['name']}")
+        if item['name'] not in shoes:
+            raise ValueError(f"신발 세분화 궁합 행 누락: {item['name']}")
+    seen = set()
+    for row in data.get('02_shoe_refinements', {}).get('rows', []):
+        target = items.get(row['target'])
+        if row['id'] in seen or not target or not target.get('post_shoe_only'):
+            raise ValueError('신발 세분화 선택표 ID 중복·대상 참조 오류')
+        seen.add(row['id'])
+        if target.get('shoe_parent') != row['parent']:
+            raise ValueError('신발 세분화 선택표의 원형이 아이템과 다르다')
+        cards = {group_of[s] for s in styled[target['id']]['styles']}
+        if row['card'] not in cards:
+            raise ValueError('신발 세분화 선택표의 카드 태그가 없다')
+
+
+def _check_shoe_choices(data: dict) -> None:
+    """T-108: 최종 후보/선호의 신발·카드·조건 묶음 참조와 중복을 검사한다."""
+    items = {i['name']: i for i in data['01_items']['items'].values()}
+    styled = data['02_item_styles']['items']
+    groups = data['02_style_groups']['group_of']
+    known = set(items) | {i['bundle'] for i in items.values() if i.get('bundle')}
+    rows = data.get('02_shoe_choices', {})
+    seen, choices = set(), set()
+    for row in rows.get('candidates', []) + rows.get('preferences', []):
+        target = items.get(row['target'])
+        if row['id'] in seen or not target or target['slot'] != '신발':
+            raise ValueError('신발 세부 선택 ID 중복·신발 참조 오류')
+        seen.add(row['id'])
+        cards = {groups[s] for s in styled[target['id']]['styles']}
+        if row['card'] not in cards or row['target'] not in data['02_shoes']['entries']:
+            raise ValueError('신발 세부 선택 카드 태그·궁합 오류')
+    for row in rows.get('candidates', []):
+        parent = items.get(row['parent'])
+        key = (row['parent'], row['card'], row['target'])
+        if (not parent or parent['slot'] != '신발' or parent.get('post_shoe_only')
+                or (row['target'] != row['parent'] and not items[row['target']].get('post_shoe_only'))
+                or key in choices):
+            raise ValueError('신발 세부 선택 기준 신발·전용 후보·중복 오류')
+        choices.add(key)
+    for row in rows.get('preferences', []):
+        if (row['parent'] or not row['items'] or set(row['items']) - known
+                or not any(card == row['card'] and target == row['target']
+                           for _, card, target in choices)):
+            raise ValueError('신발 세부 선호 조건·후보 연결 오류')
+
+
+def _check_hood_types(data: dict) -> None:
+    """T-98: 후드 속성의 오기를 잡고 이전 자료의 빈 속성은 허용한다."""
+    from engine import config
+
+    for item in data['01_items']['items'].values():
+        if item.get('hood_type') not in (None, '', config.HOOD_FIXED, config.HOOD_VARIABLE):
+            raise ValueError(f"01 후드 형태를 해석할 수 없다: {item['name']}")
+        if item.get('hood_type') and item['slot'] not in ('상의', '아우터'):
+            raise ValueError(f"01 후드 형태는 상의·아우터만 지정한다: {item['name']}")
+
+
+def _check_base_tees(data: dict) -> None:
+    """T-97: 기본 속티 참조·조건·색의 오기를 변환할 때 잡는다."""
+    from engine import config
+    items = data['01_items']['items']
+    by_name = {i['name']: i for i in items.values()}
+    for item in items.values():
+        name = item.get('base_tee')
+        if not name:
+            if item.get('base_tee_when') or item.get('base_tee_color'):
+                raise ValueError('기본 속티 조건·색에 아이템 참조가 없다')
+            continue
+        if name not in by_name or by_name[name]['slot'] != '상의':
+            raise ValueError('기본 속티가 01 상의 아이템을 참조하지 않는다')
+        if item.get('base_tee_when') not in (config.BASE_TEE_ALWAYS, config.BASE_TEE_LAYERED,
+                                             config.BASE_TEE_SINGLE):
+            raise ValueError('기본 속티 적용 조건을 해석할 수 없다')
+        if not item.get('base_tee_color') or item['base_tee_color'] not in by_name[name]['main_colors']:
+            raise ValueError('기본 속티 색이 속티의 주력 색에 없다')

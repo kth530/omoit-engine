@@ -635,3 +635,14 @@ def count_pc_recommend(outfit: Outfit) -> int:
     조용히 0이 된다 (T-24에서 실제로 겪었다).
     """
     return outfit.pc_recommend_count
+
+
+def check_base_tee_colors(tables: Tables, outfit: Outfit) -> tuple[list[str], int] | None:
+    """T-97: 명시한 기본 속티만 제외하고 나머지 기존 색 규칙을 그대로 검사한다."""
+    indices = [i for i, p in enumerate(outfit.pieces) if p.role != config.BASE_TEE_ROLE]
+    remaining = replace(outfit, pieces=tuple(outfit.pieces[i] for i in indices),
+                        colors=tuple(outfit.color_at(i) for i in indices))
+    point_index = next((i for i, p in enumerate(remaining.pieces)
+                        if p.slot in config.POINT_SLOTS
+                        and remaining.color_at(i) == outfit.point_color), None) if outfit.point_color else None
+    return check_outfit_colors(tables, remaining, remaining.colors, point_index=point_index)

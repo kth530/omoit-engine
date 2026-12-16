@@ -530,3 +530,23 @@ def test_layered_inner_prefers_light_and_is_exempt_from_color_count(t):
     # 안쪽이 흰색이 아니면 네 색은 막힌다
     assert color.check_outfit_colors(
         t, four, ("그레이", "네이비", "검정", "베이지")) is None
+
+
+def test_only_marked_base_tee_has_color_exception(t):
+    """T-97: 기본 속티만 색 검사에서 빼고 일반 흰 상의의 기존 판정은 유지한다."""
+    from dataclasses import replace
+    from engine import config, outfit
+    white = t.items['하프집업 맨투맨'].base_tee_color
+    tee = t.items[t.items['하프집업 맨투맨'].base_tee]
+    # 현 표의 보류 쌍을 사용해 예외가 역할에만 묶이는지 확인한다.
+    bottom = t.items['트레이닝 · 조거 팬츠']
+    partner = next(c for c in bottom.main_colors
+                   if t.pair_grade(white, c) in ('보류', '금지'))
+    ordinary = outfit.Outfit('TEST', (
+        outfit.Piece('top', tee), outfit.Piece('bottom', bottom)),
+        '기본', colors=(white, partner))
+    assert color.check_base_tee_colors(t, ordinary) is None
+    marked = replace(ordinary, pieces=(
+        replace(ordinary.pieces[0], slot='inner', role=config.BASE_TEE_ROLE),
+        ordinary.pieces[1]))
+    assert color.check_base_tee_colors(t, marked) is not None

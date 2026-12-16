@@ -1,8 +1,32 @@
 """2~4단계 한 벌 만들기."""
 
 import pytest
+from dataclasses import replace
 
 from engine import candidates, config, load, outfit as outfit_mod, weather
+
+
+def test_hood_policy_uses_source_attributes_and_keeps_variable_clothes(t):
+    """T-98: 확정 후드 둘만 막고 상품별 후드는 안내 대상으로 남긴다."""
+    fixed = [i for i in t.items.values() if i.hood_type == config.HOOD_FIXED]
+    variable = [i for i in t.items.values() if i.hood_type == config.HOOD_VARIABLE]
+    plain = next(i for i in t.items.values() if i.slot == '상의' and i.hood_type is None)
+
+    def shape(items):
+        """후드 판정용 최소 형태를 만든다."""
+        return outfit_mod.Outfit('검수', tuple(outfit_mod.Piece(i.slot_code, i) for i in items), '기본')
+
+    assert outfit_mod.fixed_hoods_conflict(shape(fixed[:2]))
+    mixed = shape([fixed[0], variable[0]])
+    assert not outfit_mod.fixed_hoods_conflict(mixed)
+    assert outfit_mod.hood_overlap_targets(mixed) == (variable[0].name,)
+    assert not outfit_mod.fixed_hoods_conflict(shape(variable[:2]))
+    assert outfit_mod.hood_overlap_targets(shape(variable[:2])) == tuple(i.name for i in variable[:2])
+    for items in ([fixed[0]], [variable[0]], [fixed[0], plain], [plain]):
+        assert not outfit_mod.fixed_hoods_conflict(shape(items))
+        assert not outfit_mod.hood_overlap_targets(shape(items))
+    optional = replace(mixed, pieces=(mixed.pieces[0], replace(mixed.pieces[1], optional=True)))
+    assert not outfit_mod.hood_overlap_targets(optional)
 
 
 @pytest.fixture(scope="module")
@@ -16,7 +40,142 @@ def setup(t, temp_min, temp_max, sex="공용", wet=False):
     return w, c
 
 
+def test_overlay_alternatives_preserve_body_and_table_limits(t, monkeypatch):
+    """T-94: 같은 속 상의·하의에 표의 기본 덧입기와 카드 신발만 별도 보존한다."""
+    w, c = setup(t, 21, 26, sex="여성", wet=True)
+    main = next(o for o in outfit_mod.build_pairs(t, w, c, sex="여성") if o.pair_id == "C079")
+    card = t.card_of("페미닌")
+
+    def build(tables=t, pool=c):
+        """선택한 대표와 날씨를 고정하여 표·후보 변화만 검사한다."""
+        return outfit_mod.build_overlay_alternatives(
+            tables, w, pool, sex="여성", selected={card: main})
+
+    shapes = build()
+    assert shapes
+    for o in shapes:
+        assert o.pair_id == main.pair_id
+        assert o.first("top").item == main.first("top").item
+        assert o.first("bottom").item == main.first("bottom").item
+        assert outfit_mod.is_basic_overlay_without_outer(o)
+        assert all(card in t.cards_of_item(p.item) for p in o.pieces
+                   if p.role == "top2" or p.slot == "shoes")
+        assert t.excluded_together(o.item_names) != "X"
+        assert any("T-94" in r for r in o.reasons)
+    assert not build(pool=dict(c, shoes=[]))
+    blocked = replace(t, exclusions={**t.exclusions,
+                      frozenset({main.first("top").item.name, "뷔스티에"}): "X"})
+    assert not build(tables=blocked)
+    monkeypatch.setattr(config, "MAX_OVERLAY_ALTERNATIVE_OUTFITS", 1)
+    assert len(build()) == 1
+
+
+def test_overlay_alternatives_skip_required_outer_and_winter_recipe(t, monkeypatch):
+    """T-94: 아우터 필수·권장과 검증된 겨울 코디에서는 새 경로를 실행하지 않는다."""
+    w, c = setup(t, 21, 26, sex="여성")
+    main = next(o for o in outfit_mod.build_pairs(t, w, c, sex="여성") if o.pair_id == "C079")
+    card = t.card_of("페미닌")
+
+    def unexpected(*args, **kwargs):
+        """검토 대상이 아닌 입력에서 후보를 생성하면 실패시킨다."""
+        pytest.fail("아우터가 필요한 날 또는 겨울 코디를 다시 생성했다")
+
+    monkeypatch.setattr(outfit_mod, "build_pairs", unexpected)
+    for need in config.OUTER_NEED_WANTS_OUTER:
+        assert not outfit_mod.build_overlay_alternatives(
+            t, replace(w, outer_need=need), c, sex="여성", selected={card: main})
+    assert not outfit_mod.build_overlay_alternatives(
+        t, w, c, sex="여성", selected={card: replace(main, winter_recipe=True)})
+
+
+def test_inner_layer_recovery_obeys_table_exclusions_and_budget(t, monkeypatch):
+    """T-85: 복구는 02 금지·01 비활성 아이템·별도 예산을 넘지 않는다."""
+    w, c = setup(t, -5, 3, sex="남성")
+    selected = outfit_mod.Outfit(
+        pair_id="C019", pair_grade=t.pairs["C019"]["grade"],
+        pieces=tuple(outfit_mod.Piece(slot=slot, item=t.items[name], role=role)
+                     for slot, name, role in [
+                         ("top", "셔츠", ""), ("bottom", "슬랙스", ""),
+                         ("outer", "겨울 울 코트", ""), ("outer", "경량 패딩", "outer2")]))
+    card = t.card_of("미니멀")
+    baseline = outfit_mod.build(t, w, c, sex="남성")
+    recovered = outfit_mod.recover_inner_layers(
+        t, w, c, sex="남성", selected={card: selected}, existing=baseline)
+    assert recovered
+    assert all(outfit_mod.layer_anchor(o) == outfit_mod.layer_anchor(selected)
+               for o in recovered)
+    assert all(p.item.use for o in recovered for p in o.pieces)
+    assert len(recovered) <= config.INNER_LAYER_RECOVERY_MAX_OUTFITS_PER_RUN
+    assert any(o.style_layered for o in recovered)  # 멋 레이어드 표시를 없애지 않는다.
+    accessories_off = outfit_mod.recover_inner_layers(
+        t, w, c, sex="남성", selected={card: selected}, existing=[],
+        wear_hat=False, wear_scarf=False)
+    assert accessories_off
+    assert all(p.slot != "hat" and p.item.name != config.SCARF_NAME
+               for o in accessories_off for p in o.pieces)
+
+    blocked = replace(t, outer_layer=tuple(dict(row, grade="빼기") for row in t.outer_layer))
+    assert not outfit_mod.recover_inner_layers(
+        blocked, w, c, sex="남성", selected={card: selected}, existing=baseline)
+
+    monkeypatch.setattr(config, "INNER_LAYER_RECOVERY_MAX_OUTFITS_PER_RUN", 1)
+    limited = outfit_mod.recover_inner_layers(
+        t, w, c, sex="남성", selected={card: selected}, existing=baseline)
+    assert len(limited) == 1
+
+
+def test_inner_layer_recovery_skips_matching_card(t, monkeypatch):
+    """T-85: 속 아우터가 이미 맞으면 상하의 후보를 다시 만들지 않는다."""
+    w, c = setup(t, -5, 3, sex="남성")
+    selected = outfit_mod.Outfit(
+        pair_id="C019", pair_grade=t.pairs["C019"]["grade"],
+        pieces=(outfit_mod.Piece(slot="outer", item=t.items["카디건"], role="outer2"),))
+
+    def unexpected(*args, **kwargs):
+        """복구할 카드가 없는 요청의 불필요한 후보 생성을 잡는다."""
+        pytest.fail("카드에 이미 맞는 속 아우터를 다시 생성했다")
+
+    monkeypatch.setattr(outfit_mod, "build_pairs", unexpected)
+    assert outfit_mod.recover_inner_layers(
+        t, w, c, sex="남성", selected={t.card_of("미니멀"): selected}, existing=[]) == []
+
+
 # ---------------------------------------------------------------- 2단계
+
+def test_separate_budget_preserves_regular_shapes_and_limits_extras(t, monkeypatch):
+    """T-86: 새 기본 조합이 기존 가능 조합·형태를 밀어내지 않고 별도 상한을 지킨다."""
+    marked = {name for name, i in t.items.items() if i.separate_budget}
+    assert marked
+    ordinary = {name: i for name, i in t.items.items() if name not in marked}
+    baseline = replace(t, items=ordinary, items_by_id={i.id: i for i in ordinary.values()},
+                       pairs={key: row for key, row in t.pairs.items()
+                              if row['top'] not in marked and row.get('bottom') not in marked})
+    w, c = setup(t, 10, 14, sex="여성")
+    old_w, old_c = setup(baseline, 10, 14, sex="여성")
+    old = outfit_mod.build(baseline, old_w, old_c, sex="여성")
+    actual = outfit_mod.build(t, w, c, sex="여성")
+    # 기본 형태 전체가 같은 순서로 유지되어 앞 단계의 가지 경쟁이 재발하지 않는다.
+    assert actual[:len(old)] == old
+    extra = actual[len(old):]
+    assert extra and all(outfit_mod._uses_separate_budget(o) for o in extra)
+    assert len(extra) <= config.SEPARATE_ITEM_MAX_OUTFITS_PER_RUN
+    assert all(t.excluded_together(o.item_names) != 'X' for o in extra)
+    monkeypatch.setattr(config, 'SEPARATE_ITEM_MAX_OUTFITS_PER_RUN', 1)
+    limited = outfit_mod.build(t, w, c, sex="여성")
+    assert limited[:len(old)] == old and len(limited) == len(old) + 1
+
+
+def test_separate_pair_budget_does_not_consume_regular_limit(t, monkeypatch):
+    """T-86: 경로별 상하의 상한이 독립되어 별도 예산을 꺼도 일반 가지는 같다."""
+    w, c = setup(t, 10, 14, sex="여성")
+    monkeypatch.setattr(config, 'MAX_PAIRS_PER_RUN', 1)
+    monkeypatch.setattr(config, 'SEPARATE_ITEM_MAX_PAIRS_PER_RUN', 1)
+    pairs = outfit_mod.build_pairs(t, w, c, sex="여성")
+    assert len(pairs) == 2
+    assert not outfit_mod._uses_separate_budget(pairs[0])
+    assert outfit_mod._uses_separate_budget(pairs[1])
+    monkeypatch.setattr(config, 'SEPARATE_ITEM_MAX_PAIRS_PER_RUN', 0)
+    assert outfit_mod.build_pairs(t, w, c, sex="여성") == pairs[:1]
 
 def test_pairs_drop_grade_out(t):
     w, c = setup(t, 10, 15)
@@ -553,7 +712,9 @@ def test_fleece_stands_in_when_the_plain_item_is_too_cold(t):
     fleece = next(i for i in t.items.values() if i.name == "기모 레깅스")
     assert fleece.temp_min < plain.temp_min                 # 표가 그렇게 돼 있다
 
-    w, c = setup(t, -5, 2, sex="여성")
+    # T-111: 폭이 넓어져도 원래 옷 후보 밖인 날을 표에서 계산한다.
+    high = plain.temp_min - t.params['tier2_colder'] - 1
+    w, c = setup(t, min(-5, high), high, sex="여성")
     names = {x.item.name for x in c["bottom"]}
     assert "레깅스" not in names and "기모 레깅스" in names
 
@@ -686,3 +847,244 @@ def test_chinos_do_not_receive_long_boots(t, name):
 def test_long_boot_exceptions_are_not_excluded(t, name):
     """T-81: 스커트·레깅스를 보존하고, 핏을 구별 못 하는 데님은 보류한다."""
     assert t.excluded_together([name, "롱부츠"]) != "X"
+
+
+def test_bottom_shoe_table_blocks_and_unknown_fit_is_inactive(t):
+    """T-92: 표의 빼기는 스타일 OK라도 막고 핏 미정은 적용하지 않는다."""
+    rule = next(r for r in t.bottom_shoes if r['grade'] == '빼기')
+    assert t.bottom_shoe_rows(rule['bottom'], rule['shoes'])
+    unknown = next(r for r in t.bottom_shoes if r.get('fit_condition'))
+    assert t.bottom_shoe_rows(unknown['bottom'], unknown['shoes']) == ()
+    _, c = setup(t, 6, 10, sex='여성')
+    pair = next(o for o in outfit_mod.build_pairs(t, weather.read(t, temp_min=6, temp_max=10), c, sex='여성')
+                if o.first('bottom').item.name == '데님 팬츠')
+    shoe = c['shoes'][0]
+    injected = {'id': 'TEST', 'bottom': '데님 팬츠', 'shoes': shoe.item.name,
+                'grade': '빼기', 'fit_condition': None}
+    tt = replace(t, bottom_shoes=(injected,), exclusions={})
+    got = outfit_mod.add_shoes(tt, pair, {'shoes': [shoe]}, sex='여성')
+    assert all(not o.by_slot('shoes') for o in got)
+
+
+def test_bottom_shoe_allow_does_not_override_exclusion(t):
+    """T-92: 새 표 허용이 기존 X를 우회하지 않는다."""
+    _, c = setup(t, 6, 10, sex='여성')
+    pair = next(o for o in outfit_mod.build_pairs(t, weather.read(t, temp_min=6, temp_max=10), c, sex='여성')
+                if o.first('bottom').item.name == '데님 팬츠')
+    shoe = c['shoes'][0]
+    row = {'id': 'TEST', 'bottom': '데님 팬츠', 'shoes': shoe.item.name,
+           'grade': '기본', 'fit_condition': None}
+    tt = replace(t, bottom_shoes=(row,), exclusions={frozenset({'데님 팬츠', shoe.item.name}): 'X'})
+    assert all(not o.by_slot('shoes') for o in outfit_mod.add_shoes(tt, pair, {'shoes': [shoe]}, sex='여성'))
+
+
+def test_additional_outfits_use_source_and_obey_exclusions(t):
+    """T-93: 표의 완성 코디만 생성하며 X·날씨·기본 가지 예산을 우회하지 않는다."""
+    w, c = setup(t, 6, 10, sex='여성')
+    c = candidates.collect_with_legwear(t, w, sex='여성', include_recipe_only=True)
+    old_limit = config.MAX_SHOES_PER_PAIR
+    shapes = outfit_mod.build_additional(t, w, c, sex='여성')
+    assert shapes
+    assert shapes == outfit_mod.build_additional(t, w, c, sex='여성')
+    assert len(shapes) <= config.MAX_ADDITIONAL_OUTFITS
+    assert config.MAX_SHOES_PER_PAIR == old_limit
+    recipes = {r['id']: r for r in t.additional_outfits}
+    for o in shapes:
+        r = recipes[o.recipe_id]
+        assert o.first('outer').item.name == r['outer']
+        assert o.first('shoes').item.name == r['shoes']
+        assert o.pair_id == r['pair_id']
+        assert t.excluded_together(o.item_names) != 'X'
+        assert all(r['card'] in t.cards_of_item(p.item) for p in o.pieces
+                   if p.slot in ('top', 'bottom', 'outer', 'shoes'))
+    r = t.additional_outfits[0]
+    tt = replace(t, additional_outfits=(r,),
+                 exclusions={**t.exclusions, frozenset({r['outer'], r['shoes']}): 'X'})
+    assert outfit_mod.build_additional(tt, w, c, sex='여성') == []
+    warm, warm_c = setup(t, 29, 33, sex='여성')
+    assert outfit_mod.build_additional(t, warm, warm_c, sex='여성') == []
+
+
+def test_base_tee_is_source_driven_idempotent_and_preserves_cool_inner(t):
+    """T-97: 표의 필수 속티를 한 번만 넣고 기존 속티의 소재·clo를 유지한다."""
+    w = weather.read(t, temp_min=21, temp_max=24)
+    half = t.items['하프집업 맨투맨']
+    model = outfit_mod.Outfit('C193', (
+        outfit_mod.Piece('top', half), outfit_mod.Piece('bottom', t.items['트레이닝 · 조거 팬츠'])),
+        '기본', colors=('네이비', '검정'))
+    completed, added = outfit_mod.add_base_tee(t, w, model, sex='여성')
+    base = next(p for p in completed.pieces if p.role == config.BASE_TEE_ROLE)
+    assert base.item.name == half.base_tee
+    assert added == base.clo == t.items[half.base_tee].clo
+    assert completed.color_at(completed.pieces.index(base)) == half.base_tee_color
+    again, added_again = outfit_mod.add_base_tee(t, w, completed, sex='여성')
+    assert again is completed and added_again == 0
+    shirt = t.items['반소매 셔츠']
+    tee = t.items[shirt.base_tee]
+    original = outfit_mod.Outfit('C067', (
+        outfit_mod.Piece('top', tee, cool=True),
+        outfit_mod.Piece('top', shirt, role='top2')), '기본', colors=('검정', '네이비'))
+    changed, added = outfit_mod.add_base_tee(t, w, original, sex='여성')
+    assert changed.pieces[0].item is tee
+    assert changed.pieces[0].cool and changed.pieces[0].clo == original.pieces[0].clo
+    assert changed.colors[0] == shirt.base_tee_color and added == 0
+
+
+def test_base_tee_does_not_open_plain_shirt_or_shirt_under_knit(t):
+    """T-97: 셔츠 한 장과 니트 속 셔츠는 오픈 셔츠로 새로 해석하지 않는다."""
+    w = weather.read(t, temp_min=14, temp_max=22)
+    for pieces, colors in [
+        ((outfit_mod.Piece('top', t.items['셔츠']),), ('네이비',)),
+        ((outfit_mod.Piece('top', t.items['셔츠']),
+          outfit_mod.Piece('top', t.items['얇은 니트'], role='top2')), ('네이비', '검정')),
+    ]:
+        original = outfit_mod.Outfit('TEST', pieces, '기본', colors=colors)
+        completed, added = outfit_mod.add_base_tee(t, w, original, sex='여성')
+        assert completed is original and added == 0
+
+
+def test_preserved_preppy_layers_recover_basic_vest_before_the_two_candidate_cut(t):
+    """T-104: 표의 기본 셔츠/베스트가 일반 컷에서 사라져도 별도 예산으로 보존한다."""
+    import copy
+
+    card = config.PREPPY_LAYER_CARD
+    row = next(r for r in t.top_layer if r['inner'] == '셔츠' and r['outer_item'] == '니트 베스트')
+    pair_id = next(k for k, p in t.pairs.items() if p.get('top') == row['inner']
+                   and p.get('bottom') == '코튼 팬츠 · 치노' and p['grade'] == row['grade'])
+    w = weather.read(t, temp_min=14, temp_max=18)
+    cands = candidates.collect_with_legwear(t, w, sex='남성')
+    before = copy.deepcopy(cands)
+    pair = next(p for p in outfit_mod.build_pairs(t, w, cands, sex='남성') if p.pair_id == pair_id)
+    kept = outfit_mod._prefer(outfit_mod.add_top_layer(t, w, pair, cands, sex='남성'),
+                              config.MAX_TOP_LAYERS_PER_PAIR)
+    assert not any(row['outer_item'] in p.item_names for p in kept)
+    extra = outfit_mod.build_card_layer_alternatives(t, w, cands, card=card, sex='남성')
+    assert any(row['inner'] in p.item_names and row['outer_item'] in p.item_names for p in extra)
+    assert len(extra) <= config.MAX_PREPPY_LAYER_ALTERNATIVE_OUTFITS
+    assert cands == before
+    for shape in extra:
+        assert shape.top_layer_grade == row['grade']
+        assert all(card in t.cards_of_item(p.item) for p in shape.pieces
+                   if p.slot in ('top', 'bottom', 'outer', 'shoes'))
+        assert t.excluded_together(shape.item_names) != 'X'
+        assert any('T-104' in reason for reason in shape.reasons)
+
+
+def test_preserved_preppy_layers_honor_hat_and_scarf_switches(t):
+    """T-104: 별도 후보 예산에도 사용자의 모자/목도리 설정을 적용한다."""
+    w = weather.read(t, temp_min=-5, temp_max=2)
+    cands = candidates.collect_with_legwear(t, w, sex='여성')
+    extra = outfit_mod.build_card_layer_alternatives(
+        t, w, cands, card=config.PREPPY_LAYER_CARD, sex='여성', wear_hat=False, wear_scarf=False)
+    assert extra
+    assert not any(p.slot == 'hat' or p.item.name == config.SCARF_NAME
+                   for o in extra for p in o.pieces)
+
+
+def test_item_alternatives_follow_source_card_sex_budget_and_weather(t, monkeypatch):
+    """T-105: 새 짝은 전용 카드 예산에만 들어가고 성별/기온/기존 금지를 지킨다."""
+    import copy
+
+    before = copy.deepcopy(t)
+    card = next(i.alternative_card for i in t.items.values() if i.alternative_card)
+    names = {i.name for i in t.items.values() if i.alternative_card == card}
+    for sex in ('남성', '여성'):
+        w = weather.read(t, temp_min=14, temp_max=18, wet=True)
+        c = candidates.collect_with_legwear(t, w, sex=sex, include_recipe_only=True)
+        shapes = outfit_mod.build_item_alternatives(t, w, c, card=card, sex=sex,
+                                                    wear_hat=False, wear_scarf=False)
+        assert shapes and len(shapes) <= config.MAX_ITEM_ALTERNATIVE_OUTFITS
+        assert shapes == outfit_mod.build_item_alternatives(t, w, c, card=card, sex=sex,
+                                                             wear_hat=False, wear_scarf=False)
+        for shape in shapes:
+            assert any(p.item.name in names for p in shape.pieces)
+            assert not shape.by_slot('hat')
+            assert all(p.item.sex in ('공용', sex) for p in shape.pieces)
+            assert all(not p.item.drop_when_wet for p in shape.pieces)
+            assert all(not p.item.recipe_only or p.item.name in names for p in shape.pieces)
+            assert all(card in t.cards_of_item(p.item) for p in shape.pieces if p.slot in ('outer', 'shoes'))
+            assert t.excluded_together(shape.item_names) != 'X'
+            assert any('T-105' in r for r in shape.reasons)
+        with monkeypatch.context() as limited:
+            limited.setattr(config, 'MAX_ITEM_ALTERNATIVE_OUTFITS', 1)
+            assert len(outfit_mod.build_item_alternatives(t, w, c, card=card, sex=sex)) == 1
+        assert not outfit_mod.build_item_alternatives(t, w, c, card='연결 안 된 카드', sex=sex)
+        regular = candidates.collect_with_legwear(t, w, sex=sex)
+        assert not names.intersection(c.item.name for rows in regular.values() for c in rows)
+    assert t == before
+
+
+def test_single_top_base_tee_keeps_existing_shirt_layer_and_is_idempotent(t):
+    """T-106: 표의 단독 조건은 상의 한 장에만 속티를 붙이고 기존 두 겹을 유지한다."""
+    knit = next(i for i in t.items.values() if i.base_tee_when == config.BASE_TEE_SINGLE)
+    w = weather.read(t, temp_min=6, temp_max=12)
+    single = outfit_mod.Outfit('검수', (outfit_mod.Piece('top', knit),), '기본', colors=('네이비',))
+    completed, added = outfit_mod.add_base_tee(t, w, single, sex='남성')
+    tee = next(p for p in completed.pieces if p.role == config.BASE_TEE_ROLE)
+    assert tee.item.name == knit.base_tee
+    assert completed.colors[-1] == knit.base_tee_color
+    assert added == t.items[knit.base_tee].clo
+    assert outfit_mod.add_base_tee(t, w, completed, sex='남성') == (completed, 0.0)
+    layered = outfit_mod.Outfit('검수', (outfit_mod.Piece('top', t.items['셔츠']),
+        outfit_mod.Piece('top', knit, role='top2')), '기본', colors=('흰색','네이비'))
+    after, added = outfit_mod.add_base_tee(t, w, layered, sex='남성')
+    assert after is layered and added == 0
+
+
+def test_pair_avoided_outer_is_local_and_blocks_inner_outer_too(t, monkeypatch):
+    """T-106: 세 벌 제한은 해당 짝에만 적용하며 다른 피케 짝/여름 단독을 보존한다."""
+    pair = next(r for r in t.pairs.values() if r.get('avoid_outers'))
+    w = weather.read(t, temp_min=14, temp_max=24)
+    c = candidates.collect_with_legwear(t, w, sex='여성', include_recipe_only=True)
+    body = next(o for o in outfit_mod.build_pairs(t, w, c, sex='여성') if o.pair_id == pair['id'])
+    before = outfit_mod._add_outers(t, w, body, c, sex='여성')
+    avoided = set(pair['avoid_outers'])
+    assert any(any(p.item.name in avoided for p in o.by_slot('outer')) for o in before)
+    after = outfit_mod.add_outers(t, w, body, c, sex='여성')
+    assert after and all(not any(p.item.name in avoided for p in o.by_slot('outer')) for o in after)
+    assert all(any('T-106' in r for r in o.reasons) for o in after)
+    other = next(r for r in t.pairs.values() if r['top'] == pair['top'] and r['bottom'] != pair['bottom'] and not r.get('avoid_outers'))
+    unchanged = replace(body, pair_id=other['id'])
+    assert outfit_mod.add_outers(t,w,unchanged,c,sex='여성') == outfit_mod._add_outers(t,w,unchanged,c,sex='여성')
+    summer = weather.read(t, temp_min=29, temp_max=33)
+    assert outfit_mod.add_outers(t,summer,body,c,sex='여성')
+    inner = body.with_pieces(body.pieces + (outfit_mod.Piece('outer', t.items[next(iter(avoided))],role='outer2'),))
+    monkeypatch.setattr(outfit_mod, '_add_outers', lambda *args,**kw:[inner])
+    assert outfit_mod.add_outers(t,w,body,c,sex='여성') == []
+
+
+def test_new_item_layers_are_basic_without_changing_global_layer_table(t):
+    """T-106: 전용 대안에서는 가능 두 겹을 빼되 일반 표의 가능 행은 유지한다."""
+    w = weather.read(t,temp_min=-5,temp_max=2)
+    c = candidates.collect_with_legwear(t,w,sex='여성',include_recipe_only=True)
+    card = next(i.alternative_card for i in t.items.values() if i.alternative_card)
+    shapes = outfit_mod.build_item_alternatives(t,w,c,card=card,sex='여성')
+    assert shapes and any(o.top_layer_grade for o in shapes)
+    assert all(o.top_layer_grade is None or o.top_layer_grade in config.TOP_LAYER_FIRST_GRADES for o in shapes)
+    pair = next(o for o in outfit_mod.build_pairs(t,w,c,sex='여성') if o.pair_id=='C216')
+    global_layers = outfit_mod.add_top_layer(t,w,pair,c,sex='여성')
+    assert any(o.top_layer_grade=='가능' for o in global_layers)
+
+
+def test_card_outer_main_pool_keeps_recipe_only_bodies_out_and_is_deterministic(t):
+    """T-107: 기존 상하의의 대표 공급과 새 상하의 대안 공급을 분리한다."""
+    from copy import deepcopy
+    before=deepcopy(t)
+    item=next(i for i in t.items.values() if i.main_outer_card)
+    w=weather.read(t,temp_min=14,temp_max=24)
+    c=candidates.collect_with_legwear(t,w,sex='여성',include_recipe_only=True)
+    main=outfit_mod.build_card_outer_outfits(t,w,c,card=item.main_outer_card,sex='여성',for_main=True)
+    alt=outfit_mod.build_card_outer_outfits(t,w,c,card=item.alternative_card,sex='여성')
+    assert main and alt and len(main)<=config.MAX_CARD_OUTER_OUTFITS
+    assert main==outfit_mod.build_card_outer_outfits(t,w,c,card=item.main_outer_card,sex='여성',for_main=True)
+    for shape in main:
+        assert item.name in shape.item_names
+        assert all(not p.item.recipe_only for p in shape.pieces if p.slot in ('top','bottom'))
+        pair=t.pairs[shape.pair_id]
+        assert all(item.main_outer_card in t.cards_of_item(t.items[n]) for n in (pair['top'],pair['bottom']))
+        # 덧입기 상의 태그는 점수화 뒤 대표/대안 선택에서 검사한다(T-107).
+        assert all(item.main_outer_card in t.cards_of_item(p.item) for p in shape.pieces if p.slot in ('outer','shoes'))
+    assert any(any(p.item.recipe_only for p in o.pieces if p.slot in ('top','bottom')) for o in alt)
+    regular=candidates.collect_with_legwear(t,w,sex='여성')
+    assert item.name not in {c.item.name for rows in regular.values() for c in rows}
+    assert t==before

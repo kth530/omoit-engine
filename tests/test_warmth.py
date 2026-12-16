@@ -1,6 +1,7 @@
 """6단계 따뜻함 검사."""
 
 import pytest
+from dataclasses import replace
 
 from engine import candidates, config, load, outfit as outfit_mod, warmth as warmth_mod, weather
 
@@ -154,3 +155,103 @@ def test_adjust_is_deterministic(t):
     a = warmth_mod.adjust(t, w, o)
     b = warmth_mod.adjust(t, w, o)
     assert a[0].item_names == b[0].item_names and a[1] == b[1]
+
+
+def test_cool_recovery_can_use_outer_without_changing_body_or_color(t):
+    """T-88: 21~24℃ 셔켓 조합은 아우터의 기존 보정값만으로 적당해진다."""
+    w, o = make(t, [('top', '반소매 티셔츠'), ('bottom', '데님 팬츠'),
+                    ('outer', '오버셔츠 · 셔츠 재킷'), ('shoes', '캔버스 스니커즈')], 21, 24)
+    o = replace(o, colors=('흰색', '진청', '검정', '검정'))
+    assert warmth_mod.judge(t, w, o).outdoor == warmth_mod.HOT
+    fixed, after = warmth_mod.adjust(t, w, o)
+    assert after.outdoor == after.indoor == warmth_mod.OK
+    assert fixed.item_names == o.item_names and fixed.colors == o.colors
+    assert [p.slot for p in fixed.pieces if p.cool] == ['outer']
+    assert fixed.by_slot('outer')[0].clo == round(
+        t.items['오버셔츠 · 셔츠 재킷'].clo + t.items['오버셔츠 · 셔츠 재킷'].cool_delta, 4)
+    assert any('T-88' in r for r in fixed.reasons)
+
+
+def test_two_body_items_can_cool_together_and_obey_budgets(t, monkeypatch):
+    """T-88: 한 칸으로 부족한 피케＋슬랙스는 둘을 함께 바꿔야 적당해진다."""
+    w, o = make(t, [('top', '카라 · 피케 티셔츠'), ('bottom', '슬랙스'),
+                    ('shoes', '가죽 스니커즈')], 28, 32)
+    fixed, after = warmth_mod.adjust(t, w, o)
+    assert after.outdoor == after.indoor == warmth_mod.OK
+    assert {p.slot for p in fixed.pieces if p.cool} == {'top', 'bottom'}
+    monkeypatch.setattr(config, 'COOL_RECOVERY_MAX_SWAPS', 1)
+    assert warmth_mod.adjust(t, w, o)[0] == o
+    monkeypatch.setattr(config, 'COOL_RECOVERY_MAX_SWAPS', 2)
+    monkeypatch.setattr(config, 'COOL_RECOVERY_MAX_VARIANTS', 1)
+    assert warmth_mod.adjust(t, w, o)[0] == o
+
+
+def test_existing_adequate_and_single_swap_success_are_kept(t, monkeypatch):
+    """T-88: 이미 적당하거나 기존 한 칸 보정으로 해결되면 새 조합을 찾지 않는다."""
+    def fail(*args, **kwargs):
+        """이 경로에서 추가 탐색을 호출하면 실패시킨다."""
+        raise AssertionError('기존 성공 결과를 추가 소재 탐색으로 바꾸면 안 된다')
+
+    monkeypatch.setattr(warmth_mod, '_recover_cool', fail)
+    w, o = make(t, [('top', '셔츠'), ('bottom', '슬랙스'), ('shoes', '가죽 스니커즈')], 21, 24)
+    assert warmth_mod.adjust(t, w, o)[0] == o
+    w, o = make(t, [('top', '카라 · 피케 티셔츠'), ('bottom', '슬랙스'),
+                    ('shoes', '가죽 스니커즈')], 28, 32)
+    # 이미 쿨인 상의는 다시 감산하지 않고, 기존 단일 하의 보정으로 해결한다.
+    o = o.with_pieces([replace(p, cool=True) if p.slot == 'top' else p for p in o.pieces])
+    fixed, after = warmth_mod.adjust(t, w, o)
+    assert after.outdoor == after.indoor == warmth_mod.OK
+    assert fixed.by_slot('top')[0].clo == o.by_slot('top')[0].clo
+
+
+@pytest.mark.parametrize('pieces,hot_slot', [
+    ([('outer', '숏패딩'), ('outer', '블레이저'), ('top', '맨투맨'),
+      ('bottom', '슬랙스'), ('shoes', '가죽 스니커즈')], 'outdoor'),
+    ([('outer', '경량 패딩'), ('top', '셔츠'), ('top', '두꺼운 니트'),
+      ('bottom', '기모 슬랙스'), ('shoes', '가죽 스니커즈')], 'indoor'),
+])
+def test_winter_heat_does_not_enable_cool_materials(t, monkeypatch, pieces, hot_slot):
+    """T-60·T-88: 겨울 야외·실내가 더워도 기온 조건 없이 쿨 소재로 바꾸지 않는다."""
+    w, o = make(t, pieces, 2, 6)
+    o = o.with_pieces([replace(p, role='outer2') if p.item.name == '블레이저' else p
+                       for p in o.pieces])
+    assert getattr(warmth_mod.judge(t, w, o), hot_slot) == warmth_mod.HOT
+    fixed, _after = warmth_mod.adjust(t, w, o)
+    assert fixed == o and not any(p.cool for p in fixed.pieces)
+    # 제한을 없애면 실제로 보정되므로 겨울 회귀를 막는 조건을 확인한다.
+    monkeypatch.setattr(config, 'COOL_SWAP_NEEDS_TEMP', False)
+    assert any(p.cool for p in warmth_mod.adjust(t, w, o)[0].pieces)
+
+
+def test_cold_outdoor_never_uses_cool_rescue_or_relaxes_heat_limit(t):
+    """T-88: 낮이 더워도 추운 야외를 쿨로 보정하지 않고, 실패 코디는 적당으로 표시하지 않는다."""
+    w, o = make(t, [('top', '셔츠'), ('bottom', '슬랙스')], 2, 24)
+    assert warmth_mod._cool_twin(t, w, o.by_slot('top')[0]) is not None
+    assert warmth_mod.judge(t, w, o).outdoor == warmth_mod.COLD
+    assert warmth_mod.adjust(t, w, o)[0] == o
+    w, o = make(t, [('top', '셔츠'), ('bottom', '슬랙스')], 28, 32)
+    fixed, after = warmth_mod.adjust(t, w, o)
+    assert fixed == o and after.outdoor == warmth_mod.HOT
+
+
+def test_base_tee_heat_allowance_is_limited_to_added_tee(t):
+    """T-97: 원래 적당·실내 적당·속티 추가량 이내 야외 초과만 허용한다."""
+    from dataclasses import replace
+    from engine import outfit, weather, warmth
+    w = weather.read(t, temp_min=21, temp_max=24)
+    half = t.items['하프집업 맨투맨']
+    old = outfit.Outfit('C193', (
+        outfit.Piece('top', half),
+        outfit.Piece('bottom', t.items['트레이닝 · 조거 팬츠']),
+        outfit.Piece('shoes', t.items['러닝화'])), '기본',
+        colors=('검정', '검정', '검정'))
+    new, added = outfit.add_base_tee(t, w, old, sex='여성')
+    before = warmth.judge(t, w, old)
+    after = warmth.judge(t, w, new)
+    assert warmth.base_tee_heat_allowed(before, after, added)
+    assert after.outdoor == warmth.HOT
+    assert not warmth.base_tee_heat_allowed(replace(before, outdoor=warmth.HOT), after, added)
+    assert not warmth.base_tee_heat_allowed(before, replace(after, indoor=warmth.HOT), added)
+    too_hot = replace(after, outdoor_clo=after.target[1] + added + .01)
+    assert not warmth.base_tee_heat_allowed(before, too_hot, added)
+    assert not warmth.base_tee_heat_allowed(before, after, 0)

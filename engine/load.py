@@ -45,11 +45,32 @@ class Item:
     memo: str | None = None
     use: bool = True       # 01 '추천에 쓰기'가 X면 후보에서 뺀다 (T-58 ⑫)
     bundle: str | None = None  # OQ-20 · T-66: 같이 막아야 하는 비슷한 아이템 묶음
+    separate_budget: bool = False  # T-86: 기존 후보를 밀어내지 않는 별도 가지 예산
+    cool_search: str | None = None  # T-88: 원본에 적힌 아이템별 여름용 검색어
+    cool_label: str | None = None
+    recipe_only: bool = False  # T-93: 일반 대표 후보에서 제외하고 표의 완성 코디로만 생성
+    base_tee: str | None = None
+    base_tee_when: str | None = None
+    base_tee_color: str | None = None
+    keep_as_base_tee: bool = False
+    hood_type: str | None = None  # T-98: 공란은 미분류이며 후드 없음 보장이 아니다.
+    shoe_parent: str | None = None
+    post_shoe_only: bool = False  # T-99: 일반 후보·카드 공급량에 참여하지 않는다.
+    shoe_use: str | None = None
+    shoe_height: str | None = None
+    shoe_form: str | None = None
+    shoe_material: str | None = None
+    display_label: str | None = None  # T-100: 원본 이름/궁합 참조와 독립적인 사용자 표시
+    alternative_card: str | None = None  # T-105: 일반 공급에서 제외하고 연결 카드의 대안에만 사용
+    main_outer_card: str | None = None  # T-107: 카드 결정 뒤 대표에도 별도 아우터 후보를 공급
+    main_top_card: str | None = None  # T-109: 연결 카드 결정 뒤 전용 상의 대표 보강
+    main_top_min_temp: float | None = None
+    alternative_diversity_slots: tuple[str, ...] = ()
 
     @property
     def display_name(self) -> str:
-        """화면 · 검색어에 쓰는 이름 (T-08)."""
-        return config.DISPLAY_NAME.get(self.name, self.name)
+        """01 표시 이름을 우선하고 공란·이전 자료는 기존 표시로 돌려준다(T-100)."""
+        return self.display_label or config.DISPLAY_NAME.get(self.name, self.name)
 
     @property
     def has_cool(self) -> bool:
@@ -57,16 +78,25 @@ class Item:
         return self.cool_delta is not None
 
     def search_text(self, color: str, *, cool: bool = False) -> str:
-        """무신사 검색어 = 색 + 검색어. 린넨 · 쿨이면 앞에 '린넨' (T-10).
+        """색 + 01의 소재별 검색어. 새 열이 없으면 기존 린넨 접두어로 호환 (T-10·T-88).
 
         색 이름은 검색할 때만 바꿔 쓴다 (`config.SEARCH_COLOR_NAME`, T-58 ⑬) —
         표의 색 이름을 바꾸면 03 · 04 판정이 전부 따라 움직인다.
         """
         parts = [config.SEARCH_COLOR_NAME.get(color, color)]
+        if cool and self.cool_search:
+            return " ".join(parts + [self.cool_search])
         if cool:
             parts.append(config.COOL_SEARCH_PREFIX)
-        parts.append(config.DISPLAY_NAME.get(self.name, self.search))
+        # T-100: 표에 표시 이름이 있으면 검색어도 표 값을 쓰고 표시명으로 대체하지 않는다.
+        parts.append(self.search if self.display_label else config.DISPLAY_NAME.get(self.name, self.search))
         return " ".join(parts)
+
+    def display_for(self, *, cool: bool = False) -> str:
+        """원본 아이템 이름을 유지하면서 실제 고를 소재 버전을 표시한다 (T-88)."""
+        if cool:
+            return f"{self.display_name} ({self.cool_label or config.COOL_DISPLAY_LABEL})"
+        return self.display_name
 
 
 @dataclass(frozen=True)
@@ -110,10 +140,25 @@ class Tables:
     group_of: dict[str, str] = field(default_factory=dict)      # 스타일 13 → 묶음
     group_sex: dict[str, str] = field(default_factory=dict)     # 묶음 → 공용 · 남 · 여
     group_fit: dict[str, dict[str, str | None]] = field(default_factory=dict)
+    # T-89: 02 '스타일 묶음'의 성별별 기본 후보 순서. 이전 자료는 빈 목록이다.
+    default_card_candidates: dict[str, tuple[str, ...]] = field(default_factory=dict)
+
+    bottom_shoes: tuple[dict, ...] = ()  # T-92: 미기재·핏 조건 행은 기존 판정 유지
+    additional_outfits: tuple[dict, ...] = ()  # T-93: 표가 지정한 완성 코디
+    shoe_refinements: tuple[dict, ...] = ()  # T-99: 기준 신발＋카드의 선택 후 세분화 순서
+    shoe_choices: tuple[dict, ...] = ()  # T-108: 최종 신발 복수 후보, 표 순서가 동점 순서
+    shoe_preferences: tuple[dict, ...] = ()  # T-108: 카드/조건 칸/아이템·묶음 선호
 
     meta: dict = field(default_factory=dict)
 
     # -------------------------------------------------- 자주 쓰는 조회
+
+    def bottom_shoe_rows(self, bottom: str, shoes: str) -> tuple[dict, ...]:
+        """이름/묶음으로 적용 가능한 하의 × 신발 행을 돌려준다(T-92)."""
+        return tuple(row for row in self.bottom_shoes
+                     if row["bottom"] in self.bundle_names(bottom)
+                     and row["shoes"] in self.bundle_names(shoes)
+                     and not row.get("fit_condition") and row.get("grade"))
 
     def outer_top_grade(self, outer: str, partner: str) -> str | None:
         """아우터와 같이 입는 상의 · 하의의 등급 (02 '아우터 × 상의' · '아우터 × 하의').
@@ -141,6 +186,10 @@ class Tables:
         """
         item = self.items.get(name)
         bundle = getattr(item, "bundle", None) if item else None
+        # T-99: 새 신발은 원형 이름뿐 아니라 원형의 기존 금지 묶음도 빠짐없이 상속한다.
+        if item and item.post_shoe_only and item.shoe_parent in self.items:
+            parent = self.items[item.shoe_parent]
+            return tuple(dict.fromkeys(n for n in (name, parent.name, parent.bundle, bundle) if n))
         return (name, bundle) if bundle else (name,)
 
     def cards_for_sex(self, sex: str) -> tuple[str, ...]:
@@ -261,6 +310,28 @@ def load() -> Tables:
             thickness=row["thickness"],
             memo=row["memo"],
             bundle=row.get("bundle") or None,
+            separate_budget=row.get("separate_budget", False),
+            cool_search=row.get("cool_search") or None,
+            cool_label=row.get("cool_label") or None,
+            recipe_only=row.get("recipe_only", False),
+            base_tee=row.get("base_tee") or None,
+            base_tee_when=row.get("base_tee_when") or None,
+            base_tee_color=row.get("base_tee_color") or None,
+            keep_as_base_tee=row.get("keep_as_base_tee", False),
+            hood_type=row.get("hood_type") or None,
+            shoe_parent=row.get("shoe_parent") or None,
+            post_shoe_only=row.get("post_shoe_only", False),
+            shoe_use=row.get("shoe_use") or None,
+            shoe_height=row.get("shoe_height") or None,
+            shoe_form=row.get("shoe_form") or None,
+            shoe_material=row.get("shoe_material") or None,
+            display_label=row.get("display_label") or None,
+            alternative_card=row.get("alternative_card") or None,
+            main_outer_card=row.get("main_outer_card") or None,
+            main_top_card=row.get("main_top_card") or None,
+            main_top_min_temp=row.get("main_top_min_temp"),
+            alternative_diversity_slots=tuple(config.SLOT_CODE[s] for s in
+                                             row.get("alternative_diversity_slots", ())),
         )
         items[item.name] = item
 
@@ -313,6 +384,8 @@ def load() -> Tables:
         group_of=groups_raw["group_of"],
         group_sex=groups_raw["group_sex"],
         group_fit=groups_raw["matrix"],
+        default_card_candidates={sex: tuple(cards) for sex, cards in
+                                 groups_raw.get("default_card_candidates", {}).items()},
         pairs=_read("02_pairs")["pairs"],
         exclusions=exclusions,
         outer_fit=_read("02_outer_fit")["entries"],
@@ -331,5 +404,15 @@ def load() -> Tables:
         pc_season=_read("04_season")["grid"],
         pc_skin=_read("04_skin")["grid"],
         pc_rules={r["code"]: r["text"] for r in _read("04_rules")["rules"]},
+        bottom_shoes=tuple(_read("02_bottom_shoes")["rows"])
+        if (BUILD / "02_bottom_shoes.json").exists() else (),
+        additional_outfits=tuple(_read("02_additional_outfits")["rows"])
+        if (BUILD / "02_additional_outfits.json").exists() else (),
+        shoe_refinements=tuple(_read("02_shoe_refinements")["rows"])
+        if (BUILD / "02_shoe_refinements.json").exists() else (),
+        shoe_choices=tuple(_read("02_shoe_choices")["candidates"])
+        if (BUILD / "02_shoe_choices.json").exists() else (),
+        shoe_preferences=tuple(_read("02_shoe_choices")["preferences"])
+        if (BUILD / "02_shoe_choices.json").exists() else (),
         meta=_read("_meta"),
     )

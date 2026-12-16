@@ -36,6 +36,10 @@ def convert(warn=None) -> dict[str, dict]:
         "02_shoes": _shoes(wb),
         "02_acc_rules": _acc_rules(wb),
         "02_color_slots": _color_slots(wb),
+        "02_bottom_shoes": _bottom_shoes(wb),
+        "02_additional_outfits": _additional_outfits(wb),
+        "02_shoe_refinements": _shoe_refinements(wb),
+        "02_shoe_choices": _shoe_choices(wb),
     }
     _check_acc_temp(out["02_acc_rules"]["entries"], warn)
     return out
@@ -108,6 +112,7 @@ def _style_fit(wb) -> dict:
 def _style_groups(wb) -> dict:
     """'스타일 묶음'(13 → 7) + '묶음 궁합'(7 × 7).
 
+    T-89: 성별별 기본 순서 열도 읽는다. 열이 없는 이전 자료는 우선 후보가 없다.
     카드에 쓰는 스타일은 묶음이고, 아이템에 붙은 스타일은 13개 그대로다 —
     아이템끼리의 궁합은 '스타일 궁합' 13 × 13으로 본다 (D-02 · D-03).
     """
@@ -134,8 +139,28 @@ def _style_groups(wb) -> dict:
             break                      # 7 × 7 끝 (아래는 '가장 나쁜 판정' 참고 표)
         matrix[name] = {s: sheet.pick(row, idx2, s) for s in names}
 
+    defaults = {}
+    for sex in ("여성", "남성"):
+        column = f"{sex} 기본 순서"
+        priorities = {}
+        for row in table[head + 1:]:
+            value = sheet.pick(row, idx, column)
+            if value is None:
+                continue
+            group = sheet.pick_text(row, idx, "묶음")
+            if (not isinstance(value, (int, float)) or isinstance(value, bool)
+                    or value <= 0 or int(value) != value or group not in order):
+                raise ValueError(f"02 스타일 묶음 {column}: 양의 정수와 묶음이 필요하다")
+            if group in priorities or value in priorities.values():
+                raise ValueError(f"02 스타일 묶음 {column}: 묶음·순서는 중복할 수 없다")
+            if sexes[group] not in ("공용", sex):
+                raise ValueError(f"02 스타일 묶음 {column}: {group} 성별이 맞지 않는다")
+            priorities[group] = int(value)
+        defaults[sex] = sorted(priorities, key=priorities.get)
+
     return {"_sheet": "스타일 묶음 · 묶음 궁합", "groups": order,
-            "group_of": rows, "group_sex": sexes, "matrix": matrix}
+            "group_of": rows, "group_sex": sexes, "matrix": matrix,
+            "default_card_candidates": defaults}
 
 
 # ------------------------------------------------------------ 아이템 스타일
@@ -188,6 +213,9 @@ def _pairs(wb) -> dict:
             "fleece_pairs": sheet.split_list(sheet.pick(row, idx, "기모 짝")),
             "grade": sheet.pick(row, idx, "등급 (기본/가능/빼기)"),
             "tie_priority_cards": sheet.split_list(sheet.pick(row, idx, "동점 우선 카드")),
+            "avoid_outers": sheet.split_list(sheet.pick(row, idx, "피할 아우터")),
+            "priority_outers": sheet.split_list(sheet.pick(row, idx, "동점 우선 아우터")),
+            "outer_priority_cards": sheet.split_list(sheet.pick(row, idx, "아우터 우선 카드")),
             "reason": sheet.pick(row, idx, "근거 · 예외"),
         }
         order.append(pair_id)
@@ -476,4 +504,97 @@ def direction_memos(wb=None) -> list[dict]:
             "final": sheet.pick(row, idx, "최종 (v5)"),
             "memo": memo,
         })
+    return out
+
+
+def _bottom_shoes(wb) -> dict:
+    """T-92: 하의 × 신발 표를 그대로 옮기고 이전 자료는 빈 목록으로 읽는다."""
+    if "하의 × 신발" not in wb.sheetnames:
+        return {"_sheet": "하의 × 신발", "rows": []}
+    table = sheet.rows(wb, "하의 × 신발")
+    head, idx = sheet.find_header(table, "ID")
+    rows = []
+    for row in table[head + 1:]:
+        identifier = sheet.pick_text(row, idx, "ID")
+        if not identifier:
+            continue
+        grade = sheet.pick(row, idx, "등급")
+        if grade not in (None, "기본", "가능", "빼기"):
+            raise ValueError(f"하의 × 신발 {identifier}: 알 수 없는 등급 {grade}")
+        rows.append({"id": identifier, "bottom": sheet.pick(row, idx, "하의"),
+                     "shoes": sheet.pick(row, idx, "신발"), "grade": grade,
+                     "fit_condition": sheet.pick(row, idx, "핏 조건"),
+                     "reason": sheet.pick(row, idx, "근거")})
+    return {"_sheet": "하의 × 신발", "rows": rows}
+
+
+def _additional_outfits(wb) -> dict:
+    """T-93: 승인된 완성 코디의 구성과 적용 등급을 옮긴다."""
+    if "추가 코디" not in wb.sheetnames:
+        return {"_sheet": "추가 코디", "rows": []}
+    table = sheet.rows(wb, "추가 코디")
+    head, idx = sheet.find_header(table, "ID")
+    rows = []
+    for row in table[head + 1:]:
+        identifier = sheet.pick_text(row, idx, "ID")
+        if not identifier:
+            continue
+        item = {"id": identifier}
+        for key, column in (("pair_id", "상하의 조합"), ("outer", "아우터"),
+                            ("shoes", "신발"), ("card", "카드"),
+                            ("pair_grade", "상하의 등급"), ("outer_grade", "아우터 등급"),
+                            ("reason", "근거")):
+            item[key] = sheet.pick(row, idx, column)
+        for key in ("pair_grade", "outer_grade"):
+            if item[key] not in ("기본", "가능", "빼기"):
+                raise ValueError(f"추가 코디 {identifier}: {key} 등급이 필요하다")
+        item["winter"] = sheet.pick_text(row, idx, "겨울 코디").upper() == "O"
+        rows.append(item)
+    return {"_sheet": "추가 코디", "rows": rows}
+
+
+def _shoe_refinements(wb) -> dict:
+    """T-99: 기준 신발＋카드별 선택 후 세분화 표를 순서대로 옮긴다."""
+    if '신발 세분화' not in wb.sheetnames:
+        return {'_sheet': '신발 세분화', 'rows': []}
+    table = sheet.rows(wb, '신발 세분화')
+    head, idx = sheet.find_header(table, 'ID')
+    rows = []
+    for row in table[head + 1:]:
+        identifier = sheet.pick_text(row, idx, 'ID')
+        if identifier:
+            rows.append({'id': identifier, 'parent': sheet.pick(row, idx, '기준 신발'),
+                         'card': sheet.pick(row, idx, '카드'), 'target': sheet.pick(row, idx, '세부 신발'),
+                         'reason': sheet.pick(row, idx, '근거')})
+    return {'_sheet': '신발 세분화', 'rows': rows}
+
+
+def _shoe_choices(wb) -> dict:
+    """T-108: 최종 신발 후보/코디 선호 행을 표 순서와 이름 그대로 옮긴다."""
+    from engine import config
+
+    out = {'_sheet': '신발 세부 선택', 'candidates': [], 'preferences': []}
+    if out['_sheet'] not in wb.sheetnames:
+        return out
+    table = sheet.rows(wb, out['_sheet'])
+    head, idx = sheet.find_header(table, 'ID')
+    for row in table[head + 1:]:
+        identifier = sheet.pick_text(row, idx, 'ID')
+        if not identifier:
+            continue
+        item = {key: sheet.pick(row, idx, column) for key, column in (
+            ('id', 'ID'), ('parent', '기준 신발'), ('card', '카드'),
+            ('target', '후보 신발'), ('reason', '근거'))}
+        kind = sheet.pick(row, idx, '행 구분')
+        if kind == '후보':
+            out['candidates'].append(item)
+        elif kind == '선호':
+            slots = sheet.split_list(sheet.pick(row, idx, '조건 칸'))
+            if not slots or any(s not in config.SLOT_CODE for s in slots):
+                raise ValueError(f'신발 세부 선택 {identifier}: 조건 칸 오류')
+            item['slots'] = [config.SLOT_CODE[s] for s in slots]
+            item['items'] = sheet.split_list(sheet.pick(row, idx, '조건 아이템·묶음'))
+            out['preferences'].append(item)
+        else:
+            raise ValueError(f'신발 세부 선택 {identifier}: 행 구분 오류')
     return out

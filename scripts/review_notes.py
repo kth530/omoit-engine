@@ -119,9 +119,10 @@ def from_sheet(path: Path) -> int:
 
 
 def from_viewer(path: Path | None = None) -> int:
-    """뷰어가 쌓은 `review/notes.csv`를 읽어 CSV에 모은다.
+    """뷰어가 쌓은 `review/notes.csv`의 대표 메모를 검수 시트용 CSV에 모은다.
 
     뷰어는 '이상함' · '메모'만 받는다 — '고칠 곳'은 시트나 CSV에서 적는다.
+    T-87: 대안 메모는 원본 로그에 남기고 대표용 (상황, 자리) 기록을 덮지 않는다.
     """
     path = path or VIEWER_NOTES
     if not path.exists():
@@ -130,7 +131,12 @@ def from_viewer(path: Path | None = None) -> int:
         rows = list(csv.DictReader(handle))
     notes = load_notes()
     changed = 0
+    alternatives = 0
     for row in rows:
+        # T-87: 대표용 (상황, 자리) 키로 대안 메모를 합치면 기존 대표 메모를 덮는다.
+        if str(row.get("모드", "")).endswith(" · 다른 조합"):
+            alternatives += 1
+            continue
         if not str(row.get("상황 번호") or "").strip():
             continue        # '직접 입력' 모드 메모는 케이스 키가 없다
         if not (str(row.get("이상함") or "").strip()
@@ -145,6 +151,9 @@ def from_viewer(path: Path | None = None) -> int:
             "적은 때": row.get("시각", ""),
         })
     save_notes(notes)
+    if alternatives:
+        print(f"다른 조합 메모 {alternatives}줄은 원본 {path.name}에 유지했다 "
+              "— 대표 검수 시트용 메모에는 넣지 않았다")
     return changed
 
 

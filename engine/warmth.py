@@ -7,6 +7,7 @@
         (17℃ 이상 구간은 값이 없어 검사하지 않는다 — 표에서 읽는다, A2)
 - 모자라면 아이템 하나를 기모 버전으로, 넘치면 린넨 · 쿨 버전으로 바꿔 다시 검사
   (린넨 · 쿨로 바꾸는 데는 1단계와 같은 기온 조건이 걸린다 — T-60)
+- 기존 보정 실패 때만 아우터 포함 추가 최대 2개를 쿨로 검사한다 (T-88)
 - 그래도 안 맞으면 코디는 그대로 두고 안내 메시지 M1~M4를 붙인다
 
 기모는 v1부터 별도 아이템이라 '기모 ' 이름으로 짝을 찾는다 (01 '안내').
@@ -15,6 +16,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from itertools import combinations
 
 from . import candidates, config
 from .load import Tables
@@ -154,6 +156,35 @@ def adjust(tables: Tables, weather: Weather, outfit: Outfit) -> tuple[Outfit, Wa
             if after.outdoor == OK and after.indoor == OK:
                 return swapped, after
 
+    if not want_warmer:
+        return _recover_cool(tables, weather, outfit, current)
+    return outfit, current
+
+
+def _recover_cool(tables: Tables, weather: Weather, outfit: Outfit,
+                  current: Warmth) -> tuple[Outfit, Warmth]:
+    """기존 보정 실패 때 표·T-60 조건으로 아우터 포함 추가 쿨 변형을 검사한다 (T-88)."""
+    eligible = [(index, twin) for slot in config.COOL_RECOVERY_SLOTS
+                for index, piece in enumerate(outfit.pieces) if piece.slot == slot
+                if (twin := _cool_twin(tables, weather, piece)) is not None]
+    checked = 0
+    for count in range(1, min(config.COOL_RECOVERY_MAX_SWAPS, len(eligible)) + 1):
+        valid = []
+        for group in combinations(eligible, count):
+            if checked >= config.COOL_RECOVERY_MAX_VARIANTS:
+                break
+            checked += 1
+            twins = dict(group)
+            swapped = outfit.with_pieces(
+                [twins.get(index, piece) for index, piece in enumerate(outfit.pieces)],
+                reasons=(" + ".join(outfit.pieces[index].item.name for index in twins)
+                         + "을 표의 쿨 보정값으로 변형 (T-88)",))
+            after = judge(tables, weather, swapped)
+            if after.outdoor == OK and after.indoor == OK:
+                valid.append((warmth_fit(after), tuple(twins), swapped, after))
+        if valid:
+            _fit, _indices, swapped, after = min(valid, key=lambda row: row[:2])
+            return swapped, after
     return outfit, current
 
 
@@ -203,3 +234,10 @@ def warmth_rank(warmth: Warmth, *, heattech_gap: float = 0.0) -> int:
     if warmth.off_by <= 0.2:
         return 1
     return 2
+
+
+def base_tee_heat_allowed(before: Warmth, after: Warmth, added_clo: float) -> bool:
+    """T-97: 원래 적당했던 코디가 새 기본 속티의 추가분 때문에만 더워졌나."""
+    return (added_clo > 0 and before.outdoor == before.indoor == OK
+            and after.indoor == OK and after.outdoor == HOT
+            and 0 < after.off_by <= round(added_clo, 4))

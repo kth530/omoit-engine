@@ -406,6 +406,8 @@ def _outfits(sheet, results) -> None:
                     label += " [속]"
                 if item.get("role") == "over":
                     label += " [덧입기]"
+                if item.get("role") == config.BASE_TEE_ROLE:
+                    label += " [기본 속티]"
                 by_slot.setdefault(item["slot"], []).append(label)
 
             warmth = outfit["warmth"]

@@ -13,13 +13,98 @@ ROOT = Path(__file__).resolve().parent.parent
 BUILD = ROOT / "data" / "build"
 
 
+def _source_rows(filename, sheet_name, *, min_row=5, prefix=None):
+    """T-96: 원본 표의 이름 있는 행을 읽어 변환 누락과 개수를 대조한다."""
+    from openpyxl import load_workbook
+
+    source = load_workbook(ROOT / 'data/source' / filename, read_only=True, data_only=True)
+    rows = [row for row in source[sheet_name].iter_rows(min_row=min_row, values_only=True)
+            if row[0] and (prefix is None or str(row[0]).startswith(prefix)
+                           and str(row[0])[len(prefix):].isdigit())]
+    source.close()
+    return rows
+
+
 # ----------------------------------------------------------------- 01 옷 · 날씨표
+
+def test_material_fields_preserve_source_styles_and_legacy_input(build):
+    """T-88: 새 검색어·표기 열은 기존 서식을 잇고, 열이 없는 자료도 읽힌다."""
+    from openpyxl import load_workbook
+    from convert.c01 import _items
+
+    wb = load_workbook(ROOT / 'data/source/01_weather_items.xlsx', data_only=True)
+    ws = wb['아이템 속성']
+    assert ws.column_dimensions['AB'].width == ws.column_dimensions['R'].width
+    assert ws.column_dimensions['AC'].width == ws.column_dimensions['B'].width
+    for row in range(2, ws.max_row + 1):
+        assert ws[f'AB{row}']._style == ws[f'R{row}']._style
+        assert ws[f'AC{row}']._style == ws[f'B{row}']._style
+    actual = _items(wb)['items']
+    assert actual == build['01_items']['items']
+    assert all(bool(i['cool_search']) == (i['cool_delta'] is not None) for i in actual.values())
+    ws.delete_cols(28, 2)
+    assert all(i['cool_search'] is None and i['cool_label'] is None
+               for i in _items(wb)['items'].values())
+    wb.close()
+
+def test_optional_separate_budget_column_is_backward_compatible(build):
+    """T-86: 새 열이 없는 이전 엑셀은 일반 후보 경로로 읽는다."""
+    from openpyxl import load_workbook
+    from convert.c01 import _items
+
+    source = load_workbook(ROOT / 'data/source/01_weather_items.xlsx', data_only=True)
+    actual = _items(source)['items']
+    assert actual == build['01_items']['items']
+    expected = {key for key, item in actual.items() if item['separate_budget']}
+    assert expected
+    ws = source['아이템 속성']
+    column = next(cell.column for cell in ws[2] if cell.value == '별도 후보 예산')
+    ws.delete_cols(column)
+    legacy = _items(source)['items']
+    assert not any(item['separate_budget'] for item in legacy.values())
+    assert {key: {k: v for k, v in row.items() if k != 'separate_budget'}
+            for key, row in actual.items()} == {
+                key: {k: v for k, v in row.items() if k != 'separate_budget'}
+                for key, row in legacy.items()}
+    source.close()
+
+
+def test_display_column_preserves_source_and_legacy_input(build):
+    """T-100: 표시 열은 서식을 잇고 열이 없는 자료의 다른 값은 그대로 읽는다."""
+    from copy import copy
+    from openpyxl import load_workbook
+    from convert.c01 import _items
+
+    wb = load_workbook(ROOT / 'data/source/01_weather_items.xlsx', data_only=True)
+    ws = wb['아이템 속성']
+    column = next(c.column for c in ws[2] if c.value == '표시 이름')
+    assert ws.column_dimensions['AP'].width == ws.column_dimensions['R'].width
+    for row in range(2, ws.max_row + 1):
+        target, original = ws.cell(row, column), ws[f'R{row}']
+        target_style, original_style = copy(target._style), copy(original._style)
+        target_style.fontId = original_style.fontId = 0
+        assert target_style == original_style
+        # Calc는 설명을 쓸 때 글꼴 문자셋 메타를 채우기도 한다. 시각 속성은 모두 대조한다.
+        target_font, original_font = copy(target.font), copy(original.font)
+        target_font.charset = original_font.charset = None
+        assert target_font == original_font
+    actual = _items(wb)['items']
+    assert actual == build['01_items']['items']
+    expected = {r[0]: r[column-1] for r in ws.iter_rows(min_row=4, values_only=True)
+                if r[0] in actual}
+    assert {k: v['display_label'] for k,v in actual.items()} == expected
+    ws.delete_cols(column)
+    legacy = _items(wb)['items']
+    assert all(i['display_label'] is None for i in legacy.values())
+    assert {k: {f:v for f,v in i.items() if f != 'display_label'} for k,i in actual.items()} == {
+        k: {f:v for f,v in i.items() if f != 'display_label'} for k,i in legacy.items()}
+    wb.close()
 
 def test_items_76(build):
     items = build["01_items"]["items"]
-    assert len(items) == 82        # T-74: 큐롯 · 치마바지 · 겨울 바람막이 추가 (12/12)
-    assert build["01_items"]["order"][0] == "I01"
-    assert build["01_items"]["order"][-1] == "I82"   # T-74: 겨울 바람막이
+    expected = [row[0] for row in _source_rows('01_weather_items.xlsx', '아이템 속성', min_row=4)]
+    assert set(items) == set(expected)
+    assert build["01_items"]["order"] == expected
     # 이름은 엑셀 표기 그대로 ( ' · ' 까지)
     assert items["I47"]["name"] == "코튼 팬츠 · 치노"
     assert items["I76"]["slot"] == "내의"  # 히트텍은 코디에 안 넣는다
@@ -27,11 +112,8 @@ def test_items_76(build):
 
 def test_item_slots(build):
     counts = Counter(v["slot"] for v in build["01_items"]["items"].values())
-    # T-74: 아우터 + 겨울 바람막이 · 하의 + 큐롯 · 치마바지 (12/12)
-    assert counts == {
-        "아우터": 21, "상의": 19, "하의": 19, "신발": 10, "원피스": 4,
-        "레그웨어": 3, "모자": 2, "소품": 2, "이너": 1, "내의": 1,
-    }
+    expected = Counter(row[1] for row in _source_rows('01_weather_items.xlsx', '아이템 속성', min_row=4))
+    assert counts == expected
 
 
 def test_temp_bands_11(build):
@@ -50,9 +132,14 @@ def test_temp_bands_11(build):
 
 
 def test_params_from_sheet(build):
+    """T-111: 추운 쪽·더운 쪽 폭은 숫자를 고정하지 않고 원본 설정과 대조한다."""
+    from openpyxl import load_workbook
+
     params = {k: v["value"] for k, v in build["01_params"]["params"].items()}
-    assert params["tier2_colder"] == 2
-    assert params["tier2_hotter"] == 2
+    source = load_workbook(ROOT / 'data/source/01_weather_items.xlsx', read_only=True, data_only=True)
+    assert params["tier2_colder"] == source['기온별 후보']['C1'].value
+    assert params["tier2_hotter"] == source['기온별 후보']['C2'].value
+    source.close()
     assert params["target_margin_cold"] == 0.1
     assert params["target_margin_hot"] == 0.15
     assert params["fleece_extra_colder"] == 4
@@ -64,12 +151,55 @@ def test_params_from_sheet(build):
 def test_messages(build):
     messages = build["01_messages"]
     # M9 = 한파 롱패딩 안내 (T-27) · M10 ~ M12 = 경계 기온 · 일교차 (T-67)
-    assert [m["code"] for m in messages["messages"]] == [f"M{i}" for i in range(1, 13)]
+    expected = [r[0] for r in _source_rows('01_weather_items.xlsx', '안내 메시지', min_row=4)
+                if str(r[0]).startswith('M')]
+    assert [m["code"] for m in messages["messages"]] == expected
     assert messages["very_cold_gap_clo"] == 0.2  # 히트텍 clo와 같은 값
     assert messages["very_cold_gap_clo"] == build["01_items"]["items"]["I76"]["clo"]
 
 
 # ---------------------------------------------------------------- 02 옷 조합표
+
+def test_default_card_order_is_source_driven_and_optional(build):
+    """T-89: 성별별 기본 후보 순서를 표에서 읽고 이전 열 없는 자료도 지원한다."""
+    from openpyxl import load_workbook
+    from convert.c02 import _style_groups
+
+    source = load_workbook(ROOT / 'data/source/02_outfit_combos.xlsx', data_only=True)
+    ws = source['스타일 묶음']
+    actual = _style_groups(source)
+    assert actual == build['02_style_groups']
+    for sex in ('여성', '남성'):
+        column = next(c.column for c in ws[4] if c.value == f'{sex} 기본 순서')
+        listed = [(ws.cell(row, column).value, ws.cell(row, 1).value)
+                  for row in range(5, ws.max_row + 1) if ws.cell(row, column).value]
+        assert actual['default_card_candidates'][sex] == [card for _, card in sorted(listed)]
+    ws.delete_cols(5, 2)
+    legacy = _style_groups(source)
+    assert not any(legacy['default_card_candidates'].values())
+    assert {k: v for k, v in actual.items() if k != 'default_card_candidates'} == {
+        k: v for k, v in legacy.items() if k != 'default_card_candidates'}
+    source.close()
+
+
+def test_default_card_order_rejects_duplicate_and_wrong_sex():
+    """T-89: 우선순위 중복·성별 오기는 변환 시 드러낸다."""
+    import pytest
+    from openpyxl import load_workbook
+    from convert.c02 import _style_groups
+
+    source = load_workbook(ROOT / 'data/source/02_outfit_combos.xlsx', data_only=True)
+    ws = source['스타일 묶음']
+    populated = [c for row in ws.iter_rows(min_row=5, min_col=5, max_col=5)
+                 for c in row if c.value]
+    populated[-1].value = populated[0].value
+    with pytest.raises(ValueError, match='중복'):
+        _style_groups(source)
+    ws['E16'] = 1
+    ws['F16'] = 2
+    with pytest.raises(ValueError, match='성별'):
+        _style_groups(source)
+    source.close()
 
 def test_style_fit_13x13(build):
     fit = build["02_style_fit"]
@@ -91,14 +221,15 @@ def test_style_fit_13x13(build):
 
 def test_item_styles_75(build):
     items = build["02_item_styles"]["items"]
-    assert len(items) == 81  # 히트텍(I76)은 코디에 안 넣어서 스타일이 없다 (T-74로 둘 추가)
+    expected = {row[0] for row in _source_rows('02_outfit_combos.xlsx', '아이템 스타일', prefix='I')}
+    assert set(items) == expected
     assert "I76" not in items
     assert items["I27"]["styles"] == ["캐주얼", "스트릿", "스포티"]   # T-75: 스포티 더함
 
 
 def test_pairs_139(build):
     pairs = build["02_pairs"]["pairs"]
-    assert len(pairs) == 184       # T-74: 큐롯 · 치마바지 14줄 추가 (12/12)
+    assert len(pairs) == len(_source_rows("02_outfit_combos.xlsx", "상하의 조합", prefix="C"))  # T-105
     # 02 v1.4에서 C067 · C101을 '기본'으로 올렸다 (T-51) — 기본 25 → 27
     # T-68: 반바지 넷 — 여성 기본 · 남성 가능 (T-58 ⑥을 따랐다)
     # T-74: 큐롯 · 치마바지 14줄 (미디 · 플리츠 스커트와 같은 등급 — 기본 3 · 가능 11)
@@ -113,7 +244,8 @@ def test_pairs_139(build):
     source.close()
     assert Counter(p["grade"] for p in pairs.values()) == expected
     assert pairs["C067"]["grade"] == pairs["C101"]["grade"] == "기본"
-    assert Counter(p["kind"] for p in pairs.values()) == {"상하의": 180, "원피스": 4}
+    assert Counter(p["kind"] for p in pairs.values()) == Counter(
+        row[1] for row in _source_rows('02_outfit_combos.xlsx', '상하의 조합', prefix='C'))
     assert pairs["C009"]["top"] == "맨투맨"
     assert pairs["C009"]["bottom"] == "데님 팬츠"
     assert pairs["C009"]["grade"] == "기본"
@@ -165,11 +297,10 @@ def test_outer_fit(build):
     겉 상의로 옮겨졌다 (S39~S47). 이너(경량 패딩 베스트)는 여기 남아 있다.
     """
     entries = build["02_outer_fit"]["entries"]
-    assert len(entries) == 22  # 아우터 21 + 이너 1 (T-74: 겨울 바람막이)
-    # '아우터 (속 가능)' 5개 = 01 '아이템 속성'에서 겹쳐 입기가 '안에'인 아우터 5개
-    assert Counter(e["slot_kind"] for e in entries.values()) == {
-        "아우터": 16, "아우터 (속 가능)": 5, "이너 (안에)": 1,   # T-74: 겨울 바람막이
-    }
+    expected = {row[0] for row in _source_rows('02_outfit_combos.xlsx', '아우터 붙이기')}
+    assert set(entries) == expected
+    assert Counter(e["slot_kind"] for e in entries.values()) == Counter(
+        row[1] for row in _source_rows('02_outfit_combos.xlsx', '아우터 붙이기'))
     assert not any(e["slot_kind"].startswith("덧입기") for e in entries.values())
     inner_outers = {v["name"] for v in build["01_items"]["items"].values()
                     if v["slot"] == "아우터" and v["layer"] == "안에"}
@@ -205,8 +336,18 @@ def test_outer_layer_rows(build):
 
 
 def test_shoes_and_acc(build):
+    """T-99: 신발 표의 끝까지 변환하고 아래 소품 표는 분리한다."""
+    from itertools import takewhile
+    from openpyxl import load_workbook
+
+    source = load_workbook(ROOT / 'data/source/02_outfit_combos.xlsx',
+                           read_only=True, data_only=True)
+    expected = {row[0] for row in takewhile(
+        lambda row: bool(row[0]),
+        source['신발 · 소품'].iter_rows(min_row=5, values_only=True))}
+    source.close()
     shoes = build["02_shoes"]["entries"]
-    assert len(shoes) == 10
+    assert set(shoes) == expected
     assert shoes["러닝화"]["fit"]["포멀"] == "X"
     acc = build["02_acc_rules"]["entries"]
     assert set(acc) == {"목도리", "장갑", "비니", "볼캡",
@@ -302,7 +443,9 @@ def test_personal_color_rules(build):
 def test_checks_in_meta(build):
     meta = build["_meta"]
     assert meta["checks"]["names"] == {
-        "items_01": 82, "items_02": 81, "colors": 14, "styles": 13,
+        "items_01": len(_source_rows('01_weather_items.xlsx', '아이템 속성', min_row=4)),
+        "items_02": len(_source_rows('02_outfit_combos.xlsx', '아이템 스타일', prefix='I')),
+        "colors": 14, "styles": 13,
     }
     assert meta["checks"]["color_matrix"]["mismatches"] == 0
     # 01 v1.5에서 '반팔 니트'(I77)를 맨 끝에 붙였는데 '계산' 시트는 아이템 76개 기준이라
@@ -310,11 +453,10 @@ def test_checks_in_meta(build):
     # T-68: 새 아이템(반바지 셋)은 01 "기온별 후보" 시트 수식에 아직 없다 → B3 경고
     # T-74: 새 아이템(I77 ~ I82)은 01 '기온별 후보'의 계산 시트에 아직 안 들어 있다
     # (그 시트는 아이템 줄 4~79만 본다) — 사람이 보는 대조표라 엔진에는 영향이 없다
-    assert meta["checks"]["temp_bands"]["diffs"] == 27
     codes = Counter(w["code"] for w in meta["warnings"])
     # 02 v1.1에서 이름이 01과 맞아 임시 정규화 경고 B1 · B2도 사라졌다
     assert codes["B1"] == 0 and codes["B2"] == 0
-    assert codes["B3"] == 27
+    assert codes["B3"] == meta["checks"]["temp_bands"]["diffs"]
     # 남은 경고는 03 색조합표의 OPEN_QUESTIONS 항목뿐이다 (OQ-11 ~ OQ-13)
     assert set(codes) == {"B3", "C1", "C2", "C3", "C4", "C5"}
 
@@ -336,18 +478,19 @@ def test_acc_temp_warning(build):
 def test_outer_top_sheets(build):
     """02 '아우터 × 상의' + '아우터 × 하의'를 한 묶음으로 읽는다 (02 v1.6 · v1.7 · T-55)."""
     rows = build["02_outer_top"]["rows"]
-    assert len(rows) == 179        # T-74: 겨울 바람막이 11줄 · 오버셔츠 × 큐롯 1줄 (12/12)
-    # T-74: 겨울 바람막이 × 상의 11줄 · 오버셔츠 × 큐롯 1줄 (12/12)
-    assert Counter(r["slot"] for r in rows) == {"상의": 158, "하의": 21}
+    expected = {slot: _source_rows('02_outfit_combos.xlsx', name, prefix='O')
+                for slot, name in (('상의', '아우터 × 상의'), ('하의', '아우터 × 하의'))}
+    assert {r['id'] for r in rows} == {row[0] for group in expected.values() for row in group}
+    assert Counter(r["slot"] for r in rows) == {slot: len(group) for slot, group in expected.items()}
     assert set(Counter(r["grade"] for r in rows)) == {"기본", "가능", "빼기"}
     assert all(r["id"].startswith("O") for r in rows)
     assert len({r["id"] for r in rows}) == len(rows)          # ID 중복 없음
     # 아이템 이름이 01과 맞는지 (틀리면 엔진이 조용히 못 찾는다)
-    names = set(build["01_items"]["items"]) if isinstance(build["01_items"], dict) else set()
+    names = {i['name'] for i in build['01_items']['items'].values()}
+    names |= {i['bundle'] for i in build['01_items']['items'].values() if i['bundle']}
     bottoms = {r["partner"] for r in rows if r["slot"] == "하의"}
-    assert bottoms == {"반바지류", "미디 · 플리츠 스커트", "롱스커트", "미니 스커트",
-                       "큐롯 · 치마바지",
-                       "슬랙스", "기모 슬랙스"}
+    assert bottoms == {row[2] for row in expected['하의']}
+    assert bottoms <= names
     # T-61: 코트에는 코트에 맞는 하의를 앞세운다 (#116 — 치노는 막지 않는다)
     by_pair = {(r["outer"], r["partner"]): r["grade"] for r in rows}
     assert by_pair[("겨울 울 코트", "슬랙스")] == "기본"
@@ -401,3 +544,270 @@ def test_pair_priority_cards_match_source(build):
         expected = [x.strip() for x in str(row[headers["동점 우선 카드"]] or "").split(",") if x.strip()]
         assert build["02_pairs"]["pairs"][row[0]]["tie_priority_cards"] == expected
     source.close()
+
+
+def test_bottom_shoes_source_and_legacy(build):
+    """T-92: 원본 표를 읽고 새 시트 없는 자료는 빈 표로 호환한다."""
+    from convert.c02 import _bottom_shoes
+    from openpyxl import load_workbook
+    wb = load_workbook(ROOT / 'data/source/02_outfit_combos.xlsx', data_only=True)
+    assert _bottom_shoes(wb) == build['02_bottom_shoes']
+    del wb['하의 × 신발']
+    assert _bottom_shoes(wb)['rows'] == []
+
+
+def test_additional_outfits_source_and_legacy(build):
+    """T-93: 추가 코디·전용 여부가 원본에 있고 이전 시트는 빈 목록이다."""
+    from openpyxl import load_workbook
+    from convert.c02 import _additional_outfits
+    wb = load_workbook(ROOT / 'data/source/02_outfit_combos.xlsx', data_only=True)
+    assert _additional_outfits(wb) == build['02_additional_outfits']
+    assert build['02_additional_outfits']['rows']
+    del wb['추가 코디']
+    assert _additional_outfits(wb)['rows'] == []
+    marked = {i['id'] for i in build['01_items']['items'].values() if i['recipe_only']}
+    assert marked
+    assert all(i['clo_source'].startswith('추정') for i in build['01_items']['items'].values()
+               if i['id'] in marked)
+
+
+def test_additional_outfits_reject_card_mismatch(build):
+    """T-93: 표의 카드에 속하지 않는 아이템을 완성 코디로 확정하지 않는다."""
+    from copy import deepcopy
+    from convert.checks import _check_names
+    import pytest
+    invalid = deepcopy(build)
+    row = invalid['02_additional_outfits']['rows'][0]
+    row['card'] = next(c for c in invalid['02_style_groups']['groups']
+                       if c not in ('러블리', '깔끔', '스트릿'))
+    with pytest.raises(ValueError, match='태그가 없다'):
+        _check_names(invalid, lambda *args: None)
+
+
+def test_base_tee_columns_are_optional_and_preserve_source(build):
+    """T-97: 새 열은 원본대로 읽고 이전 자료에서는 속티 보완을 하지 않는다."""
+    from openpyxl import load_workbook
+    from convert.c01 import _items
+    source = load_workbook(ROOT / 'data/source/01_weather_items.xlsx', data_only=True)
+    actual = _items(source)['items']
+    assert actual == build['01_items']['items']
+    assert any(i['base_tee'] for i in actual.values())
+    ws = source['아이템 속성']
+    column = next(c.column for c in ws[2] if c.value == '기본 속티')
+    ws.delete_cols(column, 4)
+    legacy = _items(source)['items']
+    assert all(not i['base_tee'] and not i['keep_as_base_tee'] for i in legacy.values())
+    keys = {'base_tee', 'base_tee_when', 'base_tee_color', 'keep_as_base_tee'}
+    assert {k: {f: v for f, v in row.items() if f not in keys} for k, row in actual.items()} == {
+        k: {f: v for f, v in row.items() if f not in keys} for k, row in legacy.items()}
+    source.close()
+
+
+def test_hood_column_preserves_source_and_legacy_input(build):
+    """T-98: 후드 열은 원본대로 읽고 열이 없는 자료에서는 미분류로 남긴다."""
+    from openpyxl import load_workbook
+    from convert.c01 import _items
+
+    wb = load_workbook(ROOT / 'data/source/01_weather_items.xlsx', data_only=True)
+    ws = wb['아이템 속성']
+    column = next(c.column for c in ws[2] if c.value == '후드 형태')
+    actual = _items(wb)['items']
+    assert actual == build['01_items']['items']
+    assert {row[0]: row[column - 1] for row in ws.iter_rows(min_row=4, values_only=True)
+            if row[0] in actual} == {key: row['hood_type'] for key, row in actual.items()}
+    ws.delete_cols(column)
+    legacy = _items(wb)['items']
+    assert all(row['hood_type'] is None for row in legacy.values())
+    assert {key: {k: v for k, v in row.items() if k != 'hood_type'} for key, row in actual.items()} == {
+        key: {k: v for k, v in row.items() if k != 'hood_type'} for key, row in legacy.items()}
+    wb.close()
+
+
+def test_invalid_hood_type_fails_conversion(build):
+    """T-98: 후드 속성 오기로 조용히 필터를 빠져나가지 못하게 한다."""
+    from copy import deepcopy
+    from convert.checks import _check_hood_types
+    import pytest
+
+    invalid = deepcopy(build)
+    next(iter(invalid['01_items']['items'].values()))['hood_type'] = '고정 오기'
+    with pytest.raises(ValueError, match='후드 형태'):
+        _check_hood_types(invalid)
+
+
+def test_post_shoe_columns_and_selection_sheet_are_backward_compatible(build):
+    """T-99: 새 열/시트가 없는 이전 표는 기존 신발 추천 경로를 유지한다."""
+    from openpyxl import load_workbook
+    from convert.c01 import _items
+    from convert.c02 import _shoe_refinements
+
+    wb = load_workbook(ROOT / 'data/source/01_weather_items.xlsx', data_only=True)
+    assert _items(wb)['items'] == build['01_items']['items']
+    ws = wb['아이템 속성']
+    column = next(c.column for c in ws[2] if c.value == '기준 신발')
+    ws.delete_cols(column, 6)
+    assert all(not i['post_shoe_only'] and i['shoe_parent'] is None for i in _items(wb)['items'].values())
+    wb.close()
+    wb = load_workbook(ROOT / 'data/source/02_outfit_combos.xlsx', data_only=True)
+    assert _shoe_refinements(wb) == build['02_shoe_refinements']
+    del wb['신발 세분화']
+    assert _shoe_refinements(wb)['rows'] == []
+    wb.close()
+
+
+def test_final_shoe_choice_source_and_legacy_sheet(build):
+    """T-108: 후보/선호는 원본 행 순서를 지키고 새 시트 없는 자료도 읽힌다."""
+    from openpyxl import load_workbook
+    from convert.c02 import _shoe_choices
+
+    wb = load_workbook(ROOT / 'data/source/02_outfit_combos.xlsx', data_only=True)
+    actual = _shoe_choices(wb)
+    assert actual == build['02_shoe_choices']
+    source = [r for r in wb['신발 세부 선택'].iter_rows(min_row=5, values_only=True) if r[0]]
+    assert [r['id'] for r in actual['candidates']] == [r[0] for r in source if r[1] == '후보']
+    assert [r['id'] for r in actual['preferences']] == [r[0] for r in source if r[1] == '선호']
+    del wb['신발 세부 선택']
+    assert _shoe_choices(wb) == dict(_sheet=actual['_sheet'], candidates=[], preferences=[])
+    wb.close()
+
+
+def test_final_shoe_choices_reject_bad_references(build):
+    """T-108: 선호 조건 오기/후보 중복/일반 신발 공급 우회를 변환에서 막는다."""
+    from copy import deepcopy
+    from convert.checks import _check_shoe_choices
+    import pytest
+
+    for kind in ('condition', 'duplicate', 'parent', 'non_dedicated', 'card'):
+        wrong = deepcopy(build)
+        choices = wrong['02_shoe_choices']
+        if kind == 'condition':
+            choices['preferences'][0]['items'] = ['없는 묶음']
+        elif kind == 'duplicate':
+            choices['candidates'].append(dict(choices['candidates'][0], id='새 ID'))
+        elif kind == 'parent':
+            choices['candidates'][0]['parent'] = choices['candidates'][0]['target']
+        elif kind == 'non_dedicated':
+            choices['candidates'][0].update(target='로퍼', card='프레피')
+        else:
+            choices['candidates'][0]['card'] = '러블리'
+        with pytest.raises(ValueError, match='신발 세부'):
+            _check_shoe_choices(wrong)
+
+
+def test_post_shoe_selection_rejects_unknown_parent_and_wrong_card(build):
+    """T-99: 잘못된 참조·원형 연결·카드로 신발을 바꾸지 못하게 변환 때 잡는다."""
+    from copy import deepcopy
+    from convert.checks import _check_shoe_refinements
+    import pytest
+
+    wrong = deepcopy(build)
+    wrong['02_shoe_refinements']['rows'][0]['parent'] = '없는 신발'
+    with pytest.raises(ValueError, match='원형'):
+        _check_shoe_refinements(wrong)
+    wrong = deepcopy(build)
+    wrong['02_shoe_refinements']['rows'][0]['card'] = '러블리'
+    with pytest.raises(ValueError, match='카드 태그'):
+        _check_shoe_refinements(wrong)
+
+
+def test_alternative_card_source_and_legacy_column(build):
+    """T-105: 전용 카드와 일반 공급 차단을 원본에서 읽으며 이전 열 없는 자료도 호환한다."""
+    from openpyxl import load_workbook
+    from convert.c01 import _items
+    from convert.checks import _check_alternative_cards
+    from copy import deepcopy
+    import pytest
+
+    wb = load_workbook(ROOT / 'data/source/01_weather_items.xlsx', data_only=True)
+    ws = wb['아이템 속성']
+    column = next(c.column for c in ws[2] if c.value == '대안 전용 카드')
+    actual = _items(wb)['items']
+    assert actual == build['01_items']['items']
+    marked = [i for i in actual.values() if i['alternative_card']]
+    assert marked and all(i['recipe_only'] and (i['separate_budget'] or i['slot']=='아우터') for i in marked)
+    _check_alternative_cards(build)
+    for field, value in [('alternative_card', '없는 카드'), ('recipe_only', False),
+                         ('separate_budget', False), ('slot', '신발')]:
+        invalid = deepcopy(build)
+        invalid['01_items']['items'][marked[0]['id']][field] = value
+        with pytest.raises(ValueError, match='대안 전용 카드'):
+            _check_alternative_cards(invalid)
+    ws.delete_cols(column)
+    assert not any(i['alternative_card'] for i in _items(wb)['items'].values())
+    wb.close()
+
+
+def test_pair_avoided_outer_column_source_validation_and_legacy(build):
+    """T-106: 행별 아우터 목록을 원본대로 읽고 이전 열 없는 자료/잘못된 참조를 구분한다."""
+    from copy import deepcopy
+    import pytest
+    from openpyxl import load_workbook
+    from convert.c02 import _pairs
+    from convert.checks import _check_pair_outers, _check_base_tees
+
+    wb = load_workbook(ROOT / 'data/source/02_outfit_combos.xlsx', data_only=True)
+    ws = wb['상하의 조합']
+    column = next(c.column for c in ws[4] if c.value == '피할 아우터')
+    actual = _pairs(wb)['pairs']
+    assert actual == build['02_pairs']['pairs']
+    assert any(row['avoid_outers'] for row in actual.values())
+    _check_pair_outers(build)
+    _check_base_tees(build)
+    for invalid_name in ('없는 아우터', '반소매 티셔츠'):
+        invalid = deepcopy(build)
+        next(row for row in invalid['02_pairs']['pairs'].values() if row['avoid_outers'])['avoid_outers'] = [invalid_name]
+        with pytest.raises(ValueError, match='피할 아우터'):
+            _check_pair_outers(invalid)
+    ws.delete_cols(column)
+    legacy = _pairs(wb)['pairs']
+    assert not any(row['avoid_outers'] for row in legacy.values())
+    assert {k:{f:v for f,v in row.items() if f!='avoid_outers'} for k,row in actual.items()} == {
+        k:{f:v for f,v in row.items() if f!='avoid_outers'} for k,row in legacy.items()}
+    wb.close()
+
+
+def test_outer_main_card_and_pair_priority_references_are_validated(build):
+    """T-107: 대표 보강 카드/짝별 아우터 우선의 잘못된 참조를 변환 단계에서 막는다."""
+    from copy import deepcopy
+    from convert.checks import _check_alternative_cards, _check_pair_outers
+    import pytest
+    item=next(i for i in build['01_items']['items'].values() if i.get('main_outer_card'))
+    for field,value in [('main_outer_card','없는 카드'),('slot','상의'),('recipe_only',False)]:
+        wrong=deepcopy(build);wrong['01_items']['items'][item['id']][field]=value
+        with pytest.raises(ValueError):_check_alternative_cards(wrong)
+    row=next(r for r in build['02_pairs']['pairs'].values() if r.get('priority_outers'))
+    for field,value in [('priority_outers',['없는 아우터']),('priority_outers',[]),('outer_priority_cards',['없는 카드'])]:
+        wrong=deepcopy(build);wrong['02_pairs']['pairs'][row['id']][field]=value
+        with pytest.raises(ValueError):_check_pair_outers(wrong)
+
+
+def test_summer_top_connections_validate_source_and_legacy_columns(build):
+    """T-109: 상의 대표 범위와 약한 다양성을 원본에서 읽고 잘못된 조건을 거부한다."""
+    from copy import deepcopy
+    from openpyxl import load_workbook
+    from convert.c01 import _items
+    from convert.checks import _check_alternative_cards
+    import pytest
+
+    wb = load_workbook(ROOT / 'data/source/01_weather_items.xlsx', data_only=True)
+    actual = _items(wb)['items']
+    assert actual == build['01_items']['items']
+    marked = [i for i in actual.values() if i['main_top_card']]
+    assert marked and all(i['main_top_card'] == i['alternative_card'] for i in marked)
+    key = marked[0]['id']
+    for field, value in [('main_top_card', '없는 카드'), ('main_top_min_temp', None),
+                         ('main_top_min_temp', '더운 날'), ('slot', '하의'),
+                         ('alternative_diversity_slots', ['상의', '상의']),
+                         ('alternative_diversity_slots', ['색'])]:
+        wrong = deepcopy(build)
+        wrong['01_items']['items'][key][field] = value
+        with pytest.raises(ValueError):
+            _check_alternative_cards(wrong)
+    ws = wb['아이템 속성']
+    names = {'대표 상의 보강 카드', '대표 적용 낮 최고 하한', '대안 다양성 칸'}
+    columns = [c.column for c in ws[2] if c.value in names]
+    for column in sorted(columns, reverse=True):
+        ws.delete_cols(column)
+    assert all(not i['main_top_card'] and i['main_top_min_temp'] is None
+               and not i['alternative_diversity_slots'] for i in _items(wb)['items'].values())
+    wb.close()

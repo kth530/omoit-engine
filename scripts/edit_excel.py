@@ -34,6 +34,11 @@ LibreOffice는 문서를 그대로 들고 있다가 `calculateAll()` 뒤 원래 
 `add_sheet`는 시트를 새로 만든다 (`{"op": "add_sheet", "name": "아우터 × 상의", "at": 9}` —
 `at`은 0부터 세는 자리). 이미 있으면 아무 일도 하지 않는다.
 
+`copy_cells`는 기존 셀의 값·서식을 새 열에 이어 쓸 때 쓴다
+(`{"op": "copy_cells", "sheet": "아이템 속성", "src": "R2:R87", "dst": "AB2",
+"copy_width": true}`). T-88: 새 소재 열도 기존 검색어 열의 서식·열 너비를 따른다.
+`wrap_text`는 지정 셀의 줄바꿈 서식을 유지할 때 쓴다 (`cell`: "B2", `value`: false).
+
 `sheet`는 이름(권장) 또는 0부터 세는 번호. `kind`는 `s`(글자, 기본) · `f`(수식) ·
 `n`(숫자) · `clear`(비우기). 줄 번호 · 열 번호는 **엑셀처럼 1부터**, `insert_rows`의
 `at`은 "그 줄 앞에 넣는다"는 뜻이다.
@@ -130,6 +135,17 @@ Sub ApplyEdits
         oDoc.calculateAll()
         oDoc.store()
         oDoc.close(False)
+      Case "COPYCELLS"
+        srcAddr = oSheet.getCellRangeByName(parts(1)).getRangeAddress()
+        dstAddr.Sheet = oSheet.RangeAddress.Sheet
+        dstAddr.Column = oSheet.getCellRangeByName(parts(2)).RangeAddress.StartColumn
+        dstAddr.Row = oSheet.getCellRangeByName(parts(2)).RangeAddress.StartRow
+        oSheet.copyRange(dstAddr, srcAddr)
+        If parts(3) = "1" Then
+          oSheet.Columns.getByIndex(dstAddr.Column).Width = oSheet.Columns.getByIndex(srcAddr.StartColumn).Width
+        End If
+      Case "WRAP"
+        oSheet.getCellRangeByName(parts(1)).IsTextWrapped = (parts(2) = "1")
       End Select
     End If
   Loop
@@ -190,6 +206,10 @@ def plan_lines(jobs: list[dict]) -> list[str]:
                 lines.append(f"DELROW\t{op['at']}\t{op.get('count', 1)}")
             elif kind == "copy_row":
                 lines.append(f"COPYROW\t{op['src']}\t{op['dst']}\t{op.get('last_col', 30)}")
+            elif kind == "copy_cells":
+                lines.append(f"COPYCELLS\t{op['src']}\t{op['dst']}\t{int(bool(op.get('copy_width')))}")
+            elif kind == "wrap_text":
+                lines.append(f"WRAP\t{op['cell']}\t{int(bool(op['value']))}")
             else:
                 raise SystemExit(f"모르는 op: {kind}")
         lines.append("SAVE")

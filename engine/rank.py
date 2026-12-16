@@ -56,6 +56,12 @@ class Scored:
     # T-66: 조각마다 속한 **카드 묶음**들 (pieces와 같은 순서). score()가 표에서 만든다
     piece_cards: tuple[frozenset, ...] = ()
     priority_cards: tuple[str, ...] = ()  # T-82: 02 '상하의 조합'의 동점 우선 카드
+    priority_outers: tuple[str, ...] = ()
+    outer_priority_cards: tuple[str, ...] = ()
+    base_tee_completion: dict | None = None  # T-97: 선택 후 보완한 사실·선택 당시 값
+    shoe_completion: dict | None = None  # T-99: 선택 당시 값과 신발 세분화 결과
+    shoe_diversity: dict | None = None  # T-102: 대표 신발 중복 회피 전후와 선택 값
+    shoe_detail_selection: dict | None = None  # T-108: 최종 복수 후보/코디 선호 선택 기록
 
     def card_hits(self, card: str) -> int:
         """그 카드 묶음에 속한 조각 수 (T-66)."""
@@ -70,11 +76,17 @@ class Scored:
         hits = self.card_hits(style)
         key = dict(self.key, pref_style=-hits,
                    style_slot=self._slot_miss(style),
-                   pair_priority=-int(style in self.priority_cards))
+                   pair_priority=-int(style in self.priority_cards),
+                   outer_priority=-int(style in self.outer_priority_cards and any(
+                       p.item.name in self.priority_outers for p in self.outfit.by_slot('outer')
+                       if p.role != 'outer2')))
         reason = (f"이 자리는 '{style}' — 그 스타일이 {hits}칸에 붙음 (T-59)" if hits
                   else f"이 자리는 '{style}' — 그 스타일이 붙은 칸은 없음 (T-59)")
         reasons = tuple(r for r in self.reasons
-                        if "(T-02)" not in r and "(T-82)" not in r) + (reason,)
+                        if "(T-02)" not in r and "(T-82)" not in r
+                        and "짝별 아우터 동점 우선" not in r) + (reason,)
+        if key['outer_priority']:
+            reasons += (f"{style} 카드: {self.outfit.pair_id} 표의 짝별 아우터 동점 우선 (T-107)",)
         if style in self.priority_cards:
             reasons += (f"{style} 카드: 상하의 조합 {self.outfit.pair_id} 표의 동점 우선 (T-82)",)
         return replace(self, key=key, reasons=reasons, slot_style=style)
@@ -281,6 +293,7 @@ def score(tables: Tables, outfit: Outfit, warmth: Warmth, *,
         "point": _point_rank(tables, outfit),
         # T-30: 다른 기준이 다 같을 때만 보는 마지막 기준 (적당 > 조금 벗어남)
         "warmth": warmth_rank(warmth),
+        "outer_priority": 0,  # T-107: 카드가 정해진 뒤 표의 아우터 우선을 적용한다.
         # T-50: 그래도 같으면 목표 한가운데에 더 가까운 쪽 (표 ID로 정해지지 않게)
         "warmth_fit": warmth_fit(warmth),
         "pair_priority": 0,  # T-82: 자리 카드가 정해진 뒤 with_style()이 표의 값을 적용한다
@@ -318,7 +331,9 @@ def score(tables: Tables, outfit: Outfit, warmth: Warmth, *,
 
     return Scored(outfit=outfit, warmth=warmth, key=key, outer_top=outer_top,
                   piece_cards=piece_cards, reasons=tuple(dict.fromkeys(reasons)),
-                  priority_cards=tuple(tables.pairs.get(outfit.pair_id, {}).get("tie_priority_cards", ())))
+                  priority_cards=tuple(tables.pairs.get(outfit.pair_id, {}).get("tie_priority_cards", ())),
+                  priority_outers=tuple(tables.pairs.get(outfit.pair_id, {}).get("priority_outers", ())),
+                  outer_priority_cards=tuple(tables.pairs.get(outfit.pair_id, {}).get("outer_priority_cards", ())))
 
 
 # 세 벌을 못 채울 때 푸는 순서. 앞쪽을 먼저 풀고, 그래도 못 채우면 다음을 푼다.
@@ -340,7 +355,8 @@ RELAX_ORDER = ("style_layer", "point", "top_layer",
 def pick(scored: list[Scored], weather: Weather | None = None, *,
          count: int | None = None,
          slot_styles: tuple[str, ...] | None = None,
-         claim_order: tuple[int, ...] | None = None) -> list[Scored]:
+         claim_order: tuple[int, ...] | None = None,
+         card_pools: dict[str, list[Scored]] | None = None) -> list[Scored]:
     """줄 세우고 자리 N개. 자리마다 후보 전체를 다시 훑는다.
 
     한 번만 훑으면 '막힌 후보'가 목록에서 어디 있었는지에 따라 결과가 달라진다.
@@ -350,12 +366,14 @@ def pick(scored: list[Scored], weather: Weather | None = None, *,
     스타일 수가 된다. 다양성 규칙은 카드가 달라도 그대로 지킨다 (12/09 결정).
     claim_order는 **고르는 순서**다 (T-63) — 화면 순서는 그대로 두고, 쓸 아우터가 적은
     카드가 먼저 고르게 한다.
+    card_pools는 T-85 복구 때 카드별 옷 구성을 고정한 후보 목록이다.
     """
     count = (config.OUTFIT_COUNT if count is None else count) if not slot_styles \
         else len(slot_styles)
     ordered = sorted(scored, key=lambda s: s.sort_key)
     # T-59: 자리마다 가점만 갈아 끼운 목록. 코디를 다시 만들지는 않는다.
-    by_slot = ([sorted((x.with_style(style) for x in scored),
+    by_slot = ([sorted((x.with_style(style) for x in
+                       (card_pools.get(style, scored) if card_pools else scored)),
                        key=lambda s: s.sort_key) for style in slot_styles]
                if slot_styles else None)
 
@@ -531,6 +549,130 @@ def pick(scored: list[Scored], weather: Weather | None = None, *,
 
 # ------------------------------------------- T-59: 자리에 넣을 스타일 고르기
 
+def body_key(tables: Tables, outfit: Outfit) -> tuple:
+    """색·쿨·기모 차이를 합친 보이는 상의·원피스와 하의 구성 키 (T-87)."""
+    tops = [p for p in outfit.pieces if p.slot in ("top", "dress")]
+    visible = [p for p in tops if p.role == "top2"] or tops
+    row = tables.pairs.get(outfit.pair_id, {})
+    key = []
+    for piece in visible + list(outfit.by_slot("bottom")):
+        name = piece.item.name
+        base = row.get("bottom" if piece.slot == "bottom" else "top")
+        # 02가 선언한 기모 짝만 원래 옷과 합친다. 조합 금지용 01 묶음은 쓰지 않는다.
+        if (name in row.get("fleece_pairs", ()) and base in tables.items
+                and tables.items[base].slot_code == piece.slot):
+            name = base
+        key.append((piece.slot, name))
+    return tuple(key)
+
+
+def _overlay_outer_not_applicable(candidate: Scored) -> bool:
+    """필요 아우터 누락이 없는 기본 덧입기의 아우터 등급은 비교하지 않는다 (T-94)."""
+    return (candidate.outer_top is None and candidate.key["no_outer"] == 0
+            and outfit_mod.is_basic_overlay_without_outer(candidate.outfit))
+
+
+def alternative_quality_rejections(candidate: Scored, main: Scored) -> tuple[str, ...]:
+    """대표보다 나빠진 대안 품질 항목. T-94의 비교 대상 없는 아우터 등급만 제외한다."""
+    return tuple(k for k in config.ALTERNATIVE_QUALITY_KEYS
+                 if candidate.key[k] > main.key[k]
+                 and not (k == "outer_top" and _overlay_outer_not_applicable(candidate)))
+
+
+def _alternative_allowed(tables: Tables, candidate: Scored, main: Scored, *,
+                         first: bool) -> bool:
+    """대표보다 품질을 낮추지 않고 카드·따뜻함·첫 자리 제약을 지키는 대안인가 (T-87)."""
+    card = main.slot_style
+    if candidate.outfit.recipe_card and candidate.outfit.recipe_card != card:
+        return False
+    if main.outfit.winter_recipe and not candidate.outfit.winter_recipe:
+        return False  # T-93: 추운 카드의 대안도 검증된 겨울 코디 안에서만 선택한다.
+    if not card or candidate.outer_top_blocked:
+        return False
+    if candidate.warmth.outdoor != OK or candidate.warmth.indoor != OK:
+        return False
+    slots = ("top", "outer", "shoes")
+    if card not in config.STYLE_SLOT_BOTTOM_FILTER_SKIP:
+        slots += ("bottom",)
+    if not all(candidate.slot_fits(card, slot) for slot in slots):
+        return False
+    if any(card not in tables.cards_of_item(p.item)
+           for p in candidate.outfit.pieces if p.role == "outer2"):
+        return False
+    if alternative_quality_rejections(candidate, main):
+        return False
+    if first:
+        if config.STYLE_LAYER_NOT_FIRST and candidate.style_layered:
+            return False
+        if config.POINT_WHERE == "tail" and candidate.point_color:
+            return False
+        if (candidate.top_layer_grade is not None
+                and candidate.top_layer_grade not in config.TOP_LAYER_FIRST_GRADES):
+            return False
+    return True
+
+
+def pick_alternatives(tables: Tables, scored: list[Scored], chosen: list[Scored], *,
+                      limit: int) -> list[list[Scored]]:
+    """대표 카드별로 품질을 유지하는 다른 상하의를 결정적인 순서로 반환한다 (T-87)."""
+    groups = []
+    for index, main in enumerate(chosen):
+        rows = []
+        seen = {body_key(tables, main.outfit)}
+        looks = {(body_key(tables, main.outfit), main.outer_key)}
+        additional_count = 0
+        priority = {r['id']: i for i, r in enumerate(tables.additional_outfits)}
+        pool = (s.with_style(main.slot_style) for s in scored) if main.slot_style else ()
+        for candidate in sorted(pool, key=lambda s: (
+                not bool(s.outfit.recipe_id), priority.get(s.outfit.recipe_id, 0), s.sort_key)):
+            if len(rows) >= limit:
+                break
+            if not _alternative_allowed(tables, candidate, main, first=index == 0):
+                continue
+            key = body_key(tables, candidate.outfit)
+            look = (key, candidate.outer_key)
+            additional = bool(candidate.outfit.recipe_id)
+            if additional and additional_count >= config.MAX_ADDITIONAL_ALTERNATIVES:
+                continue
+            if look in looks or (not additional and key in seen):
+                continue
+            seen.add(key)
+            looks.add(look)
+            additional_count += additional
+            reasons = candidate.reasons
+            if (_overlay_outer_not_applicable(candidate)
+                    and candidate.key["outer_top"] > main.key["outer_top"]):
+                reasons += ("아우터 없는 기본 덧입기: 아우터 등급은 비교 대상 아님 (T-94)",)
+            rows.append(replace(candidate, reasons=reasons + (
+                "대표 카드의 품질 기준을 지키는 다른 상하의 구성 (T-87)",)))
+        groups.append(rows)
+    return groups
+
+
+def extend_card_alternatives(tables: Tables, scored: list[Scored], extra: list[Scored],
+                             chosen: list[Scored], groups: list[list[Scored]], *,
+                             card: str, limit: int) -> list[list[Scored]]:
+    """T-104: 기존 대안을 보존하고 지정 카드의 빈 자리에만 새 기본 레이어드를 더한다."""
+    result = [list(rows) for rows in groups]
+    if not extra:
+        return result
+    proposed = pick_alternatives(tables, scored + extra, chosen, limit=limit)
+    for index, main in enumerate(chosen):
+        if main.slot_style != card:
+            continue
+        seen = {body_key(tables, s.outfit) for s in result[index] + [main]}
+        for candidate in proposed[index]:
+            if len(result[index]) >= limit:
+                break
+            key = body_key(tables, candidate.outfit)
+            if key in seen:
+                continue
+            seen.add(key)
+            result[index].append(replace(candidate, reasons=candidate.reasons + (
+                f"대표·기존 대안을 보존하고 {card}의 빈 대안 자리에 추가 (T-104)",)))
+    return result
+
+
 def _style_distance(tables: Tables, a: str, b: str) -> int:
     """두 카드 묶음이 얼마나 먼가 (02 '묶음 궁합' → config.STYLE_DISTANCE, T-66).
 
@@ -607,6 +749,56 @@ def choose_slot_styles(tables: Tables, cands: dict, *, sex: str,
             -supply.get(style, 0),
             order[style])))
     return tuple(chosen)
+
+
+def default_slot_options(tables: Tables, styles: tuple[str, ...], *, sex: str,
+                         weather: Weather) -> tuple[tuple[str, ...], ...]:
+    """T-89: 앞 카드 스타일을 유지하고 마지막만 바꿀 표의 후보들을 반환한다."""
+    if len(styles) != config.OUTFIT_COUNT:
+        return ()
+    allowed = tables.cards_for_sex(sex)
+    return tuple(styles[:-1] + (card,)
+                 for card in tables.default_card_candidates.get(sex, ())
+                 if card in allowed and card not in styles[:-1]
+                 and weather.temp_min >= config.CARD_MIN_MORNING.get(card, -99))
+
+
+def default_card_rejections(tables: Tables, proposed: list[Scored],
+                            baseline: list[Scored]) -> tuple[str, ...]:
+    """T-89: 새 카드의 태그·따뜻함과 세 장의 품질을 검사해 탈락 이유를 반환한다."""
+    def fits(s: Scored) -> bool:
+        """보이는 옷과 속 아우터가 카드 태그에 맞는지 검사한다."""
+        slots = ("top", "outer", "shoes")
+        if s.slot_style not in config.STYLE_SLOT_BOTTOM_FILTER_SKIP:
+            slots += ("bottom",)
+        return (all(s.slot_fits(s.slot_style, slot) for slot in slots)
+                and all(s.slot_style in tables.cards_of_item(p.item)
+                        for p in s.outfit.pieces if p.role == "outer2"))
+
+    reasons = []
+    if len(proposed) != config.OUTFIT_COUNT:
+        reasons.append("카드 수 부족")
+    previous_styles = {s.slot_style for s in baseline}
+    for s in proposed:
+        if s.warmth.outdoor != OK or s.warmth.indoor != OK:
+            reasons.append(f"{s.slot_style}: 야외·실내 모두 적당하지 않음")
+        if s.slot_style not in previous_styles and not fits(s):
+            reasons.append(f"{s.slot_style}: 카드 스타일 불일치")
+
+    def counts(rows: list[Scored]) -> dict[str, int]:
+        """한 추천의 가능·금지·스타일 불일치 개수를 센다."""
+        return {
+            "상하의 가능": sum(s.key["pair_grade"] for s in rows),
+            "같이 못 입는 X": sum(tables.excluded_together(s.outfit.item_names) == "X"
+                                  for s in rows),
+            "아우터 빼기": sum(s.outer_top_blocked for s in rows),
+            "카드 스타일 불일치": sum(not fits(s) for s in rows),
+        }
+
+    old = counts(baseline)
+    reasons.extend(f"{name} 개수 증가" for name, value in counts(proposed).items()
+                   if value > old[name])
+    return tuple(reasons)
 
 
 def claim_order(tables: Tables, cands: dict, styles: tuple[str, ...]) -> tuple[int, ...]:

@@ -26,6 +26,36 @@ def test_thirty_situations():
     assert len(SITUATIONS) == 30
 
 
+def test_importing_alternative_notes_does_not_overwrite_main_review(tmp_path, monkeypatch, capsys):
+    """T-87: 대안 로그는 원본에 남기고 대표 검수 메모와 섞지 않는다."""
+    import csv
+    import review_notes
+
+    target = tmp_path / 'case_notes.csv'
+    monkeypatch.setattr(review_notes, 'NOTES', target)
+    review_notes.save_notes({(24, 3): {
+        '상황 번호': 24, '자리': 3, '스타일': '스포티 · 고프코어',
+        '무엇이 이상한지': '대표 코디에 남긴 메모', '고칠 곳 (엔진 / 표)': '표'}})
+    before = review_notes.load_notes()[(24, 3)]
+    source = tmp_path / 'notes.csv'
+    fields = ['상황 번호', '자리', '모드', '메모', '스타일', '아이템 · 색', '이상함']
+    with source.open('w', encoding='utf-8-sig', newline='') as handle:
+        writer = csv.DictWriter(handle, fieldnames=fields)
+        writer.writeheader()
+        writer.writerows([
+            {'상황 번호': 24, '자리': 3, '모드': '검수 시트 상황 30개 · 퍼컬 끔 · 다른 조합',
+             '메모': '[다른 조합 1] 아노락 메모', '아이템 · 색': '다른 조합을 검수할 때의 코디'},
+            {'상황 번호': 22, '자리': 1, '모드': '검수 시트 상황 30개 · 퍼컬 끔',
+             '메모': '새 대표 검수 메모'},
+        ])
+    original = source.read_bytes()
+    assert review_notes.from_viewer(source) == 1
+    assert review_notes.load_notes()[(24, 3)] == before
+    assert review_notes.load_notes()[(22, 1)]['무엇이 이상한지'] == '새 대표 검수 메모'
+    assert source.read_bytes() == original
+    assert '다른 조합 메모 1줄은 원본 notes.csv에 유지' in capsys.readouterr().out
+
+
 def test_covers_all_bands(t):
     """기온 구간 11개 전부가 한 번 이상 나온다."""
     bands = {t.band_for(s[0])["label"] for s in SITUATIONS}

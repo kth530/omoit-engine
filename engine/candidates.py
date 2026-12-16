@@ -93,10 +93,16 @@ def wearable(item: Item, *, sex: str, wet: bool) -> str | None:
     return None
 
 
-def collect(tables: Tables, weather: Weather, *, sex: str) -> dict[str, list[Candidate]]:
-    """칸 코드별 후보 목록. 1순위 먼저, 그 안에서는 기본템 먼저, 그다음 ID 순."""
+def collect(tables: Tables, weather: Weather, *, sex: str,
+            include_recipe_only: bool = False) -> dict[str, list[Candidate]]:
+    """칸별 날씨 후보. T-93 추가 전용 아이템은 명시적으로 요청할 때만 포함한다."""
     out: dict[str, list[Candidate]] = {}
     for item in tables.items.values():
+        # T-99: 새 신발이 기존 카드 공급량·일반/추가 코디 가지를 바꾸지 않는다.
+        if item.post_shoe_only:
+            continue
+        if item.recipe_only and not include_recipe_only:
+            continue
         if wearable(item, sex=sex, wet=weather.wet) is not None:
             continue
         temp = reference_temp(item, weather)
@@ -140,13 +146,13 @@ def legwear_extends(tables: Tables, item_name: str) -> float | None:
 
 
 def collect_with_legwear(tables: Tables, weather: Weather, *,
-                         sex: str) -> dict[str, list[Candidate]]:
+                         sex: str, include_recipe_only: bool = False) -> dict[str, list[Candidate]]:
     """collect + T-05: 16℃ 이하면 스타킹을 신는 전제로 스커트 · 원피스를 더 넣는다.
 
     D-10으로 엑셀의 '자동으로 붙임'을 껐기 때문에, 이 규칙이 없으면 겨울에
     스커트 · 원피스가 한 벌로 아예 성립하지 않는다.
     """
-    out = collect(tables, weather, sex=sex)
+    out = collect(tables, weather, sex=sex, include_recipe_only=include_recipe_only)
     if weather.temp_min > 16 or sex != "여성":
         return out
     # T-62: 한파에는 쓰지 않는다 — 보정값(-10℃)과 '하의는 낮 최고로 거른다'(T-03)가 겹쳐
@@ -159,6 +165,8 @@ def collect_with_legwear(tables: Tables, weather: Weather, *,
     for name, floor_temp in config.LEGWEAR_EXTENDS_MIN_TEMP.items():
         item = tables.items.get(name)
         if item is None or name in present:
+            continue
+        if item.recipe_only and not include_recipe_only:
             continue
         if wearable(item, sex=sex, wet=weather.wet) is not None:
             continue

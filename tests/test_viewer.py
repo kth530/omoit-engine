@@ -1,7 +1,6 @@
 """검수 뷰어 — 템플릿을 고쳐 쓴 결과가 브라우저에서 실제로 돌아갈 모양인가.
 
-JS를 여기서 실행하지는 못하니(node · playwright 없음), **페이지가 죽는 두 가지**를
-대신 본다:
+기본 검사는 **페이지가 죽는 두 가지**를 본다. node가 있으면 신발 SVG도 실행한다:
   1. 템플릿 스크립트가 찾는 id가 HTML에 다 있나
      — 안 쓰는 칸을 지워 버렸더니 getElementById(...).onclick 이 null에서 터져
        스크립트가 통째로 멈추고 "데이터를 불러오는 중…"에서 안 넘어갔다.
@@ -84,6 +83,69 @@ def test_template_change_is_loud(monkeypatch, tmp_path, data):
         build(data, nav=False, stats=False)
 
 
+def test_halfzip_tops_have_collar_zip_and_distinct_sleeves(data):
+    """T-86: 하프집업과 반팔 아노락을 일반 맨투맨·긴팔 티로 표시하지 않는다."""
+    html = build(data, nav=False, stats=False)
+    assert 'if(n==="하프집업 맨투맨")return"halfzip";' in html
+    assert 'if(n==="반팔 아노락")return"anorakS";' in html
+    assert '(k==="anorakS"||k==="teeS"' in html
+    assert 'M100 50 L100 112' in html
+    assert 'k==="halfzip"||k==="anorakS"' in html
+
+
+def test_selecting_an_alternative_keeps_picture_search_and_note_in_sync(t):
+    """T-87: 선택한 실제 대안이 그림·검색 링크·이슈 본문 모두에 같은 코디로 전달된다."""
+    import copy
+    import app
+    from scripts.make_review_sheet import SITUATIONS, _request
+
+    request = _request(SITUATIONS[23])
+    result = recommend(request, t, alternatives_per_card=2)
+    before = copy.deepcopy(result)
+    group = next(g for g in result['alternatives'] if g['outfits'])
+    candidate = group['outfits'][0]
+    shown = adapter.select_outfits(result, {group['rank']: candidate['alternative_index']})
+    assert result == before
+    assert adapter.select_outfits(result, {})['outfits'] == result['outfits']
+    selected = next(o for o in shown['outfits'] if o['rank'] == group['rank'])
+    assert selected == candidate
+    data = adapter.to_page_data([(24, request, shown)], t)
+    out = next(o for o in data['outs'] if o['순위'] == group['rank'])
+    assert out['조합 ID'] == candidate['pair_id']
+    items = [p for p in data['items'] if p['rank'] == group['rank']]
+    assert [(p['item'], p['color'], p['q']) for p in items] == [
+        (p['display'], p['color'], p['search']) for p in candidate['items']]
+    body = app.issue_body(request, [(selected, '대안 검수')], situation=24, note_mode='테스트')
+    assert adapter.option_name(candidate) in body and candidate['pair_id'] in body
+    assert adapter.summary(candidate) in body
+    main = next(o for o in result['outfits'] if o['rank'] == group['rank'])
+    assert adapter.note_key(main) != adapter.note_key(candidate)
+    recolored = copy.deepcopy(candidate)
+    recolored['items'][0]['color'] = next(c for c in t.colors if c != candidate['items'][0]['color'])
+    assert adapter.note_key(recolored) != adapter.note_key(candidate)
+    with pytest.raises(ValueError):
+        adapter.select_outfits(result, {group['rank']: len(group['outfits']) + 1})
+
+
+def test_cool_material_is_visible_and_searches_the_matching_version(t):
+    """T-88: 같은 아이템이어도 얇은 여름용을 골라야 하는 사실이 화면·검색·메모에 남는다."""
+    from scripts.make_review_sheet import SITUATIONS, _request
+
+    request = _request(SITUATIONS[18])
+    result = recommend(request, t)
+    page_data = adapter.to_page_data([(19, request, result)], t)
+    cool_pieces = [(o, p) for o in result['outfits'] for p in o['items'] if p.get('cool')]
+    assert cool_pieces
+    for o, piece in cool_pieces:
+        source = t.items[piece['item']]
+        assert piece['item'] == source.name
+        assert source.cool_label in piece['display']
+        row = next(r for r in page_data['items'] if r['rank'] == o['rank']
+                   and r['item'] == piece['display'] and r['slot'] == adapter.SLOT_LABEL[piece['slot']])
+        assert row['q'].endswith(source.cool_search)
+        assert piece['display'] in adapter.summary(o)
+
+
 # ------------------------------------------------- 어댑터가 템플릿 키를 채우나
 
 def template_keys(pattern: str) -> set[str]:
@@ -107,7 +169,7 @@ def test_item_fields(data):
         assert {"n", "rank", "slot", "item", "color", "q"} <= set(row)
         assert row["color"] and row["q"]
         # top2 = 겉 상의 (02 v1.3 '상의 두 겹') · outer2 = 속 아우터
-        assert row.get("layer") in (None, "top2", "outer2")
+        assert row.get("layer") in (None, "top2", "outer2", "base_tee")
     # 칸 이름은 엑셀 · 템플릿 표기 그대로 (영어 코드가 새어 나오면 그림이 안 그려진다)
     slots = {row["slot"] for row in rows}
     assert slots <= {"아우터", "상의", "이너", "하의", "원피스", "신발",
@@ -178,3 +240,279 @@ def test_issue_body_uses_template_fields():
     # 스타일 자리를 끈 판(style=None)은 예전처럼 'N순위'로 적는다
     assert "1순위" in app.issue_body(FakeRequest(), [(outfit(1, "C001"), "")],
                                      situation=1, note_mode="직접 입력")
+
+
+def test_comparison_preserves_original_ranks_search_and_note_identity(t):
+    """비교용 자리 번호가 그림에만 적용되고 저장할 실제 코디의 식별자는 유지된다."""
+    import copy
+    import app
+    from scripts.make_review_sheet import SITUATIONS, _request
+    request = _request(SITUATIONS[23])
+    result = recommend(request, t, alternatives_per_card=2)
+    before = copy.deepcopy(result)
+    group = next(g for g in result['alternatives'] if g['rank'] != 1 and g['outfits'])
+    rank = group['rank']
+    options = adapter.outfit_options(result, rank)
+    keys = [adapter.note_key(o) for o in options]
+    display = adapter.comparison_result(result, rank)
+    assert [o['rank'] for o in display['outfits']] == list(range(1, len(options) + 1))
+    assert all(o['rank'] == rank for o in options)
+    data = adapter.to_page_data([(24, request, display)], t)
+    assert len(data['outs']) == len(options)
+    for index, original in enumerate(options, 1):
+        shown = [i for i in data['items'] if i['rank'] == index]
+        assert [(i['item'], i['color'], i['q']) for i in shown] == [
+            (i['display'], i['color'], i['search']) for i in original['items']]
+    body = app.issue_body(request, [(o, '비교 메모') for o in options],
+                          situation=24, note_mode='비교')
+    assert '세 자리 모두' not in body
+    assert all(adapter.option_name(o) in body for o in options if o.get('alternative_index'))
+    assert keys == [adapter.note_key(o) for o in adapter.outfit_options(result, rank)]
+    assert result == before
+
+
+def test_comparison_without_alternatives_and_invalid_card(data):
+    """대안 없는 카드는 대표 하나만 표시하고 없는 카드 번호는 명확히 거절한다."""
+    result = {'outfits': [{'rank': 2, 'style': '깔끔', 'pair_id': 'C019', 'items': []}]}
+    display = adapter.comparison_result(result, 2)
+    assert len(display['outfits']) == 1
+    assert display['outfits'][0]['rank'] == 1
+    assert result['outfits'][0]['rank'] == 2
+    with pytest.raises(ValueError):
+        adapter.comparison_result(result, 99)
+
+
+def test_refined_sandals_have_open_shapes_without_editing_template():
+    """T-99: 새 샌들/슬라이드 분류와 열린 신발 그림은 뷰어 가공에만 둔다."""
+    from tools.viewer import page
+
+    html = page.build({'scen': [], 'outs': [], 'items': []}, start_no=1, show_nav=False,
+                      show_stats=False, subtitle='신발 검수')
+    assert 'n==="스트랩 샌들")return"strapsandal"' in html
+    assert 'n==="슬라이드")return"slide"' in html
+    assert 'if(k==="strapsandal"||k==="slide")' in html
+    assert 'strapsandal' not in page.TEMPLATE.read_text()
+
+
+def test_shoe_forms_are_table_data_and_do_not_change_note_identity(t):
+    """T-101: 실제 원본 형태를 그림에 전달하고 검색/메모의 코디 원본은 보존한다."""
+    import copy
+
+    items = [{'slot':'shoes', 'item':i.name, 'display':i.display_name,
+              'color':'검정', 'search':i.search_text('검정')}
+             for i in t.items.values() if i.slot == '신발']
+    outfit = {'rank':2, 'pair_id':'C001', 'items':items, 'alternative_index':1}
+    result = {'outfits':[outfit]}
+    before = copy.deepcopy(result)
+    key = adapter.note_key(outfit)
+    rows = adapter.item_rows(21, result, t)
+    for item,row in zip(items,rows):
+        assert row['form'] == t.items[item['item']].shoe_form
+        assert row['item'] == item['display'] and row['q'] == item['search']
+    assert adapter.note_key(outfit) == key and result == before
+    assert all('form' not in r for r in adapter.item_rows(21, result))
+
+
+def test_shoe_shapes_match_piece_and_outfit_svg_when_node_available(t, tmp_path):
+    """T-101/108: 기존/복수 후보 형태가 다르고 단품·착장에 같은 SVG/색을 쓴다."""
+    import shutil
+    import subprocess
+
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('선택적인 SVG 실행 검사는 node가 있을 때 실행한다')
+    html = page.build({'scen':[], 'outs':[], 'items':[]}, start_no=1,
+                      show_nav=False, show_stats=False, subtitle='신발')
+    forms = ['첼시','레이스업 워커','기본 지퍼형','발레 플랫','메리제인',
+             '펌프스','뮬','슬링백','낮은 굽 뒤 스트랩']
+    forms += list(dict.fromkeys(t.items[r['target']].shoe_form for r in t.shoe_choices
+                               if t.items[r['target']].post_shoe_only))
+    assert set(forms) <= {i.shoe_form for i in t.items.values()}
+    script = html[html.index('const HEX='):html.index('const musinsa=')]
+    script += '\nconst forms=' + json.dumps(forms, ensure_ascii=False) + ';\n'
+    script += r'''
+const assert=require('node:assert/strict');
+const drawn=[];
+for(const form of forms){
+ const it={slot:'신발',item:'이름에 의존하지 않는 검사',form,color:'검정'};
+ const k=kind(it.slot,it.item,it.form),g=SHAPES.shoes(k,HEX[it.color]);
+ assert.equal(piece(it).match(/>([\s\S]*)<\/svg>/)[1],g);
+ assert.equal(draw([it]).match(/>([\s\S]*)<\/svg>/)[1],g);
+ assert(!/undefined|NaN/.test(g));assert(g.includes(HEX[it.color]));drawn.push(g);
+}
+assert.equal(new Set(drawn).size,forms.length);
+const filled=g=>(g.match(/fill="#141414"/g)||[]).length;
+assert(filled(SHAPES.shoes('sling',HEX['검정']))>filled(SHAPES.shoes('mule',HEX['검정'])));
+assert.equal(shoeKind('미분류'),null);
+assert.equal(kind('신발','러닝 스니커즈','미분류'),kind('신발','러닝 스니커즈'));
+'''
+    path = tmp_path/'shoes.js'
+    path.write_text(script)
+    subprocess.run([node,str(path)], check=True, capture_output=True, text=True)
+
+
+def test_knit_vest_is_distinct_from_bustier_in_piece_and_layered_outfit(t, tmp_path):
+    """T-103: 니트 조끼를 뷔스티에와 분리하고 이전 over/현재 top2 모두 같은 SVG를 쓴다."""
+    import shutil
+    import subprocess
+
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('선택적인 SVG 실행 검사는 node가 있을 때 실행한다')
+    vest = t.items['니트 베스트'].display_name
+    bustier = t.items['뷔스티에'].display_name
+    html = page.build({'scen': [], 'outs': [], 'items': []}, start_no=1,
+                      show_nav=False, show_stats=False, subtitle='니트 베스트')
+    script = html[html.index('const HEX='):html.index('const musinsa=')]
+    script += '\nconst names=' + json.dumps([vest, bustier], ensure_ascii=False) + ';\n'
+    script += r'''
+const assert=require('node:assert/strict');
+const contents=svg=>svg.match(/>([\s\S]*)<\/svg>/)[1];
+assert.notEqual(kind('상의',names[0]),kind('상의',names[1]));
+const oldBustier=SHAPES.top(kind('상의',names[1]),HEX['검정']);
+assert(!oldBustier.includes('data-garment="knit-vest"'));
+for(const color of ['검정','베이지'])for(const layer of [undefined,'top2','over']){
+ const vest={slot:'상의',item:names[0],color,layer};
+ const shirt={slot:'상의',item:'셔츠',color:'흰색'};
+ const g=SHAPES.top(kind(vest.slot,vest.item),HEX[color]);
+ assert(g.includes('data-garment="knit-vest"'));
+ assert(!/undefined|NaN/.test(g));
+ assert.equal(contents(piece(vest)),g);
+ assert.equal(contents(draw([vest])),g);
+ assert.equal(contents(draw([shirt,vest])),SHAPES.top(kind(shirt.slot,shirt.item),HEX['흰색'])+g);
+ const bustier={slot:'상의',item:names[1],color,layer};
+ assert.equal(contents(piece(bustier)),SHAPES.top('bustier',HEX[color]));
+ assert.equal(contents(draw([bustier])),SHAPES.top('bustier',HEX[color]));
+}
+'''
+    path = tmp_path / 'knit-vest.js'
+    path.write_text(script)
+    subprocess.run([node, str(path)], check=True, capture_output=True, text=True)
+
+
+def test_vneck_and_pleated_mini_use_distinct_shared_svg(t, tmp_path):
+    """T-105: 새 목선/미니 주름을 단품·착장에 같이 쓰며 기존 니트/미니는 보존한다."""
+    import shutil
+    import subprocess
+
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('선택적인 SVG 실행 검사는 node가 있을 때 실행한다')
+    from engine import config
+
+    names = [i.display_name for i in t.items.values() if i.alternative_card == config.PREPPY_LAYER_CARD and i.slot != '아우터']
+    html = page.build({'scen': [], 'outs': [], 'items': []}, start_no=1,
+                      show_nav=False, show_stats=False, subtitle='프레피 새 아이템')
+    script = html[html.index('const HEX='):html.index('const musinsa=')]
+    script += '\nconst names=' + json.dumps(names, ensure_ascii=False) + ';\n'
+    script += r'''
+const assert=require('node:assert/strict');
+const contents=svg=>svg.match(/>([\s\S]*)<\/svg>/)[1];
+for(const name of names)for(const color of ['검정','베이지']){
+ const slot=name.includes('스커트')?'하의':'상의';
+ const it={slot,item:name,color};const k=kind(slot,name);
+ const g=slot==='하의'?SHAPES.bottom(k,HEX[color]):SHAPES.top(k,HEX[color]);
+ assert(g.includes(slot==='하의'?'data-garment="pleated-mini"':'data-garment="vneck-knit"'));
+ assert(!/undefined|NaN/.test(g));assert.equal(contents(piece(it)),g);assert.equal(contents(draw([it])),g);
+ assert.notEqual(g,slot==='하의'?SHAPES.bottom('mini',HEX[color]):SHAPES.top('knitT',HEX[color]));
+ if(slot==='상의'){
+  const shirt={slot:'상의',item:'셔츠',color:'흰색'};
+  assert.equal(contents(draw([shirt,{...it,layer:'top2'}])),SHAPES.top('shirt',HEX['흰색'])+g);
+ }
+}
+assert.equal(kind('상의','얇은 니트'),'knitT');assert.equal(kind('하의','미니 스커트'),'mini');
+'''
+    path = tmp_path / 'preppy-items.js'
+    path.write_text(script)
+    subprocess.run([node, str(path)], check=True, capture_output=True, text=True)
+
+
+def test_varsity_has_shared_distinct_svg_for_piece_and_outfit(t,tmp_path):
+    """T-107: 바시티를 블레이저와 구분하며 단품과 착장에 같은 그림을 쓴다."""
+    import shutil,subprocess
+    node=shutil.which('node')
+    if not node:pytest.skip('선택적 SVG 실행 검사에 node가 필요하다')
+    item=next(i for i in t.items.values() if i.main_outer_card)
+    html=page.build({'scen':[],'outs':[],'items':[]},start_no=1,show_nav=False,show_stats=False,subtitle='바시티')
+    script=html[html.index('const HEX='):html.index('const musinsa=')]
+    script+='\nconst name='+json.dumps(item.display_name,ensure_ascii=False)+';\n'
+    script+='''
+const assert=require('node:assert/strict');
+const contents=svg=>svg.match(/>([\\s\\S]*)<\\/svg>/)[1];
+assert.equal(kind('아우터',name),'varsity');
+for(const color of ['차콜','브라운']){
+ const it={slot:'아우터',item:name,color};const g=SHAPES.outer(kind(it.slot,it.item),HEX[color]);
+ assert(g.includes('data-garment="varsity"'));assert(!/undefined|NaN/.test(g));
+ assert.equal(contents(piece(it)),g);assert.equal(contents(draw([it])),g);
+ assert.notEqual(g,SHAPES.outer('blazer',HEX[color]));
+}
+'''
+    path=tmp_path/'varsity.js';path.write_text(script)
+    subprocess.run([node,str(path)],check=True,capture_output=True,text=True)
+
+
+def test_summer_lovely_shared_short_sleeve_svg_and_search(t, tmp_path):
+    """T-109: 퍼프/셔링은 단품과 착장에서 같은 반팔 그림이며 원본 검색어로 연결한다."""
+    import shutil
+    import subprocess
+
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('선택적 SVG 실행 검사에 node가 필요하다')
+    items = [i for i in t.items.values() if i.main_top_card]
+    assert items
+    for item in items:
+        assert item.search in item.search_text(item.main_colors[0])
+    html = page.build({'scen': [], 'outs': [], 'items': []}, start_no=1,
+                      show_nav=False, show_stats=False, subtitle='여름 러블리')
+    script = html[html.index('const HEX='):html.index('const musinsa=')]
+    script += '\nconst names=' + json.dumps([i.display_name for i in items], ensure_ascii=False) + ';\n'
+    script += r'''
+const assert=require('node:assert/strict');
+const contents=svg=>svg.match(/>([\s\S]*)<\/svg>/)[1];
+const seen=new Set();
+for(const name of names)for(const color of ['흰색','네이비']){
+ const it={slot:'상의',item:name,color};const k=kind(it.slot,it.item);seen.add(k);
+ const g=SHAPES.top(k,HEX[color]);assert(g.includes('data-garment='));
+ assert(!/undefined|NaN/.test(g));assert.equal(contents(piece(it)),g);assert.equal(contents(draw([it])),g);
+ assert.notEqual(g,SHAPES.top('shirt',HEX[color]));assert.notEqual(g,SHAPES.top('teeS',HEX[color]));
+}
+assert.equal(seen.size,names.length);
+'''
+    path = tmp_path / 'summer-lovely.js'
+    path.write_text(script)
+    subprocess.run([node, str(path)], check=True, capture_output=True, text=True)
+
+
+def test_sporty_bottoms_have_shared_distinct_svg_and_source_search(t, tmp_path):
+    """T-110: 카고 주머니/테니스 내장 쇼츠를 단품·착장에 함께 그리고 원본 검색어를 쓴다."""
+    import shutil
+    import subprocess
+
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('선택적 SVG 실행 검사에 node가 필요하다')
+    items = [i for i in t.items.values() if i.slot == '하의' and i.alternative_card == t.card_of('스포티')]
+    assert items
+    for item in items:
+        assert item.search in item.search_text(item.main_colors[0])
+    html = page.build({'scen': [], 'outs': [], 'items': []}, start_no=1,
+                      show_nav=False, show_stats=False, subtitle='스포티 하의')
+    script = html[html.index('const HEX='):html.index('const musinsa=')]
+    script += '\nconst names=' + json.dumps([i.display_name for i in items], ensure_ascii=False) + ';\n'
+    script += r'''
+const assert=require('node:assert/strict');
+const contents=svg=>svg.match(/>([\s\S]*)<\/svg>/)[1];
+const seen=new Set();
+for(const name of names)for(const color of ['검정','베이지']){
+ const it={slot:'하의',item:name,color};const k=kind(it.slot,it.item);seen.add(k);
+ const g=SHAPES.bottom(k,HEX[color]);assert(g.includes('data-garment='));
+ assert(!/undefined|NaN/.test(g));assert.equal(contents(piece(it)),g);assert.equal(contents(draw([it])),g);
+ assert(piece(it).includes('30 196 140 96'));
+ assert.notEqual(g,SHAPES.bottom('shorts',HEX[color]));assert.notEqual(g,SHAPES.bottom('pleatedmini',HEX[color]));
+}
+assert.equal(seen.size,names.length);
+'''
+    path = tmp_path / 'sporty-bottoms.js'
+    path.write_text(script)
+    subprocess.run([node, str(path)], check=True, capture_output=True, text=True)

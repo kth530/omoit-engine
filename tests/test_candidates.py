@@ -15,11 +15,15 @@ def names(group):
 
 
 def test_tier_from_item_range(t):
-    hoodie_zip = t.items["후드 집업"]          # 12~19℃, 2순위 10~21℃
-    assert candidates.tier_of(hoodie_zip, 15, t.params) == 1
-    assert candidates.tier_of(hoodie_zip, 10, t.params) == 2
-    assert candidates.tier_of(hoodie_zip, 21, t.params) == 2
-    assert candidates.tier_of(hoodie_zip, 9, t.params) is None
+    """T-111: 표에서 읽은 추운 쪽·더운 쪽 폭의 경계는 포함하고 그 밖은 제외한다."""
+    hoodie_zip = t.items["후드 집업"]
+    cold_limit = hoodie_zip.temp_min - t.params["tier2_colder"]
+    hot_limit = hoodie_zip.temp_max + t.params["tier2_hotter"]
+    assert candidates.tier_of(hoodie_zip, hoodie_zip.temp_min, t.params) == 1
+    assert candidates.tier_of(hoodie_zip, cold_limit, t.params) == 2
+    assert candidates.tier_of(hoodie_zip, hot_limit, t.params) == 2
+    assert candidates.tier_of(hoodie_zip, cold_limit - 0.1, t.params) is None
+    assert candidates.tier_of(hoodie_zip, hot_limit + 0.1, t.params) is None
 
 
 def test_prefers_cool_on_hot_side(t):
@@ -159,3 +163,29 @@ def test_legwear_extension_is_off_in_cold_wave(t):
              candidates.collect_with_legwear(t, mild, sex="여성").values()
              for c in group}
     assert "롱스커트" in names
+
+
+def test_recipe_only_items_need_explicit_candidate_request(t):
+    """T-93: 추가 코디용 겨울 옷이 일반 후보 공급량과 카드 순서를 바꾸지 않는다."""
+    from engine import candidates, weather
+    w = weather.read(t, temp_min=6, temp_max=10)
+    regular = candidates.collect_with_legwear(t, w, sex='여성')
+    additional = candidates.collect_with_legwear(t, w, sex='여성', include_recipe_only=True)
+    names = lambda rows: {c.item.name for group in rows.values() for c in group}
+    assert names(regular) < names(additional)
+    assert all(not c.item.recipe_only for group in regular.values() for c in group)
+    assert all(t.items[n].recipe_only for n in names(additional) - names(regular))
+
+
+@pytest.mark.parametrize('include_recipe_only', [False, True])
+def test_post_shoe_only_never_changes_candidate_supply(t, include_recipe_only):
+    """T-99: 추가 코디까지 요청해도 새 신발이 카드 공급량에 들어가지 않는다."""
+    from dataclasses import replace
+
+    w = weather.read(t, temp_min=24, temp_max=29)
+    original = {n: i for n, i in t.items.items() if not i.post_shoe_only}
+    before = candidates.collect_with_legwear(replace(t, items=original), w, sex='여성',
+                                             include_recipe_only=include_recipe_only)
+    after = candidates.collect_with_legwear(t, w, sex='여성', include_recipe_only=include_recipe_only)
+    assert after == before
+    assert all(not c.item.post_shoe_only for rows in after.values() for c in rows)

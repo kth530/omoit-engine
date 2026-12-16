@@ -58,6 +58,10 @@ class Outfit:
     point_color: str | None = None
     # T-48: 상의 두 겹이면 그 줄의 등급 (기본 · 가능). 7단계가 1순위를 가를 때 본다.
     top_layer_grade: str | None = None
+    recipe_id: str | None = None
+    recipe_card: str | None = None
+    recipe_outer_grade: str | None = None
+    winter_recipe: bool = False
 
     def by_slot(self, slot: str) -> list[Piece]:
         return [p for p in self.pieces if p.slot == slot]
@@ -218,7 +222,16 @@ def build_pairs(tables: Tables, weather: Weather, cands: dict[str, list[Candidat
             ))
 
     out.sort(key=lambda o: (o.pair_grade != "기본", o.pair_id, o.item_names))
-    return out[:config.MAX_PAIRS_PER_RUN]
+    # T-86: 새 기본 등급이 기존 가능 등급의 가지를 밀어내지 않게 한다.
+    regular = [o for o in out if not _uses_separate_budget(o)]
+    separate = [o for o in out if _uses_separate_budget(o)]
+    return (regular[:config.MAX_PAIRS_PER_RUN]
+            + separate[:config.SEPARATE_ITEM_MAX_PAIRS_PER_RUN])
+
+
+def _uses_separate_budget(outfit: Outfit) -> bool:
+    """01 '별도 후보 예산'이 O인 아이템을 쓰는 상하의 형태인가."""
+    return any(p.item.separate_budget for p in outfit.pieces)
 
 
 # ----------------------------------------------- 3단계 아우터 · 덧입기 · 이너
@@ -262,6 +275,18 @@ def _in_target(clo: float, weather: Weather) -> bool:
 
 def add_outers(tables: Tables, weather: Weather, outfit: Outfit,
                cands: dict[str, list[Candidate]], *, sex: str) -> list[Outfit]:
+    """T-106: 기존 아우터 형태에서 02 상하의 행의 피할 아우터만 가지 컷 전에 뺀다."""
+    shapes = _add_outers(tables, weather, outfit, cands, sex=sex)
+    avoided = tables.pairs.get(outfit.pair_id, {}).get('avoid_outers', ())
+    if not avoided:
+        return shapes
+    return [shape.with_pieces(shape.pieces, reasons=(
+                f"02 상하의 조합 {outfit.pair_id} 피할 아우터 검사 통과 (T-106)",))
+            for shape in shapes if not any(p.item.name in avoided for p in shape.by_slot('outer'))]
+
+
+def _add_outers(tables: Tables, weather: Weather, outfit: Outfit,
+                cands: dict[str, list[Candidate]], *, sex: str) -> list[Outfit]:
     """따뜻함이 모자라면 아우터를 붙인다. 모자라지 않으면 아우터 없는 벌도 남긴다.
 
     두 겹은 두 가지 이유로 만든다.
@@ -571,10 +596,16 @@ def add_shoes(tables: Tables, outfit: Outfit, cands, *, sex: str) -> list[Outfit
             continue
         if tables.excluded_together(list(names) + [cand.item.name]) == "X":
             continue
+        bottom = outfit.first("bottom")
+        rules = tables.bottom_shoe_rows(bottom.item.name, cand.item.name) if bottom else ()
+        if any(row["grade"] == "빼기" for row in rules):
+            continue
         pieces = list(outfit.pieces) + [
             Piece(slot="shoes", item=cand.item, tier=cand.tier)]
         built = replace(
-            outfit.with_pieces(pieces, reasons=(f"신발 {cand.item.name}: 스타일 {fit}",)),
+            outfit.with_pieces(pieces, reasons=(f"신발 {cand.item.name}: 스타일 {fit}",)
+                                + tuple(f"하의 × 신발 {r['id']} {r['grade']} (T-92)"
+                                        for r in rules)),
             style_caution=outfit.style_caution + (1 if fit == "주의" else 0))
         rank = config.SHOE_FIT_ORDER.index(fit) if fit in config.SHOE_FIT_ORDER else 9
         scored.append((rank, cand.item.id, built))
@@ -651,7 +682,7 @@ def outer_top_grade(tables: Tables, outfit: Outfit) -> str | None:
                 worst = grade
             elif grade == "가능":
                 worst = "가능"
-    return worst
+    return worst or outfit.recipe_outer_grade
 
 
 def add_accessories(tables: Tables, weather: Weather, outfit: Outfit, cands, *,
@@ -840,8 +871,373 @@ def _prefer(outfits: list[Outfit], limit: int) -> list[Outfit]:
     return ordered[:limit]
 
 
+def layer_anchor(outfit: Outfit) -> tuple:
+    """T-85: 복구 전후에 유지할 상의·하의·원피스와 겉 아우터 구성이다."""
+    body = tuple((p.slot, p.role, p.item.name) for p in outfit.pieces
+                 if p.slot in ("top", "bottom", "dress"))
+    return body, _outside_key(outfit)
+
+
+def _recovery_shape_key(outfit: Outfit) -> tuple:
+    """T-85: 색 입히기 전 형태를 이유 문구와 무관하게 구분한다."""
+    return (outfit.pair_id, outfit.style_layered, outfit.top_layer_grade,
+            tuple((p.slot, p.role, p.item.id, p.cool, p.optional, p.tier)
+                  for p in outfit.pieces))
+
+
+def _recovery_group_key(outfit: Outfit) -> tuple:
+    """T-85: 아우터·신발·소품을 붙이기 전 같은 상하의 가지를 묶는다."""
+    return (outfit.pair_id,
+            tuple((p.slot, p.role, p.item.id, p.cool, p.optional, p.tier)
+                  for p in outfit.pieces
+                  if p.slot not in ("outer", "shoes", "acc", "hat", "legwear")))
+
+
+def _layer_fits_card(tables: Tables, outfit: Outfit, card: str) -> bool:
+    """T-85: 표의 태그로 상하의·겉 아우터·속 아우터가 카드에 맞는지 본다."""
+    tops = outfit.by_slot("dress") or outfit.by_slot("top")
+    if any(p.role == "top2" for p in tops):
+        tops = [p for p in tops if p.role == "top2"]
+    checked = tops + outfit.by_slot("outer")
+    if card not in config.STYLE_SLOT_BOTTOM_FILTER_SKIP:
+        checked += outfit.by_slot("bottom")
+    return all(card in tables.cards_of_item(p.item) for p in checked)
+
+
+def recover_inner_layers(tables: Tables, weather: Weather,
+                         cands: dict[str, list[Candidate]], *, sex: str,
+                         selected: dict[str, Outfit], existing: list[Outfit],
+                         wear_hat: bool = True,
+                         wear_scarf: bool = True) -> list[Outfit]:
+    """T-85: 임시 추천과 같은 옷 구성에서 잘린 속 아우터 후보를 별도 예산으로 복구한다."""
+    targets = {card: o for card, o in selected.items()
+               if any(p.role == "outer2" and card not in tables.cards_of_item(p.item)
+                      for p in o.pieces)}
+    if not targets:
+        return []
+    anchors = {card: layer_anchor(o) for card, o in targets.items()}
+    bodies = {anchor[0] for anchor in anchors.values()}
+    groups: dict[tuple, dict[tuple, Outfit]] = {}
+    for pair in build_pairs(tables, weather, cands, sex=sex):
+        variants = _prefer(add_top_layer(tables, weather, pair, cands, sex=sex),
+                           config.MAX_TOP_LAYERS_PER_PAIR)
+        variants += _prefer(add_overlays(tables, pair, cands, sex=sex),
+                            config.MAX_OVERLAYS_PER_PAIR)
+        for base in variants:
+            if layer_anchor(base)[0] not in bodies:
+                continue
+            for outer in add_outers(tables, weather, base, cands, sex=sex):
+                if not any(p.role == "outer2" for p in outer.pieces):
+                    continue
+                if tables.excluded_together(outer.item_names) == "X":
+                    continue
+                if not any(layer_anchor(outer) == anchor
+                           and _layer_fits_card(tables, outer, card)
+                           for card, anchor in anchors.items()):
+                    continue
+                groups.setdefault(_recovery_group_key(outer), {}).setdefault(
+                    _recovery_shape_key(outer), outer)
+
+    extras: list[Outfit] = []
+    for rows in groups.values():
+        buckets = [prefer_outers(
+            [o for o in rows.values() if layer_anchor(o) == anchors[card]
+             and _layer_fits_card(tables, o, card)], len(rows))
+            for card in tables.cards_for_sex(sex) if card in anchors]
+        outers: list[Outfit] = []
+        seen: set[tuple] = set()
+        for depth in range(max((len(b) for b in buckets), default=0)):
+            for bucket in buckets:
+                if depth >= len(bucket):
+                    continue
+                candidate = bucket[depth]
+                identity = _recovery_shape_key(candidate)
+                if identity not in seen:
+                    seen.add(identity)
+                    outers.append(candidate)
+            if len(outers) >= config.INNER_LAYER_RECOVERY_MAX_OUTERS_PER_PAIR:
+                break
+        shapes: list[Outfit] = []
+        for outer in outers[:config.INNER_LAYER_RECOVERY_MAX_OUTERS_PER_PAIR]:
+            for shod in _prefer(add_shoes(tables, outer, cands, sex=sex),
+                                config.MAX_SHOES_PER_PAIR):
+                shapes.append(add_accessories(
+                    tables, weather, shod, cands, sex=sex,
+                    wear_hat=wear_hat, wear_scarf=wear_scarf))
+        extras.extend(_round_robin_by_outer(
+            shapes, config.INNER_LAYER_RECOVERY_MAX_SHAPES_PER_PAIR))
+    extras = _round_robin_by_outer(
+        extras, config.INNER_LAYER_RECOVERY_MAX_OUTFITS_PER_RUN,
+        key=_recovery_group_key)
+    known = {_recovery_shape_key(o) for o in existing}
+    # 이미 살아남은 형태를 다시 평가하지 않고, 원래 멋 레이어드 표시도 유지한다.
+    return [o.with_pieces(o.pieces, reasons=("카드에 맞는 속 아우터 후보 복구 (T-85)",))
+            for o in extras if _recovery_shape_key(o) not in known]
+
+
+def is_basic_overlay_without_outer(outfit: Outfit) -> bool:
+    """아우터 없는 표의 기본 덧입기 전용 상의 조합인가 (T-94)."""
+    return (not outfit.has_outer
+            and outfit.top_layer_grade in config.TOP_LAYER_FIRST_GRADES
+            and any(p.role == "top2" and p.item.layer == "위에" for p in outfit.pieces))
+
+
+def build_overlay_alternatives(tables: Tables, weather: Weather,
+                               cands: dict[str, list[Candidate]], *, sex: str,
+                               selected: dict[str, Outfit], wear_hat: bool = True,
+                               wear_scarf: bool = True) -> list[Outfit]:
+    """대표의 속 상의·하의와 카드에 맞는 기본 덧입기·신발을 대안용으로 보존한다 (T-94)."""
+    if weather.outer_need in config.OUTER_NEED_WANTS_OUTER:
+        return []
+    result = []
+    seen = set()
+    for card, main in selected.items():
+        tops, bottoms = main.by_slot("top"), main.by_slot("bottom")
+        if main.winter_recipe or len(tops) != 1 or len(bottoms) != 1:
+            continue
+        pair = tables.pairs.get(main.pair_id)
+        if pair is None:
+            continue
+        partial = replace(tables, pairs={main.pair_id: pair})
+        for body in build_pairs(partial, weather, cands, sex=sex):
+            if ([p.item.name for p in body.by_slot("top")] != [tops[0].item.name]
+                    or [p.item.name for p in body.by_slot("bottom")] != [bottoms[0].item.name]):
+                continue
+            for layered in add_top_layer(tables, weather, body, cands, sex=sex):
+                if not is_basic_overlay_without_outer(layered):
+                    continue
+                overlay = next(p for p in layered.pieces if p.role == "top2")
+                if card not in tables.cards_of_item(overlay.item):
+                    continue
+                restricted = dict(cands, shoes=[c for c in cands.get("shoes", ())
+                                               if card in tables.cards_of_item(c.item)])
+                for shod in add_shoes(tables, layered, restricted, sex=sex):
+                    if not shod.by_slot("shoes"):
+                        continue
+                    shape = add_accessories(tables, weather, shod, cands, sex=sex,
+                                            wear_hat=wear_hat, wear_scarf=wear_scarf)
+                    key = _recovery_shape_key(shape)
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    result.append(shape.with_pieces(shape.pieces, reasons=(
+                        "대표의 속 상의·하의를 유지한 기본 덧입기 대안 후보 보존 (T-94)",)))
+                    if len(result) >= config.MAX_OVERLAY_ALTERNATIVE_OUTFITS:
+                        return result
+    return result
+
+
+def build_card_layer_alternatives(tables: Tables, weather: Weather,
+                                  cands: dict[str, list[Candidate]], *, card: str,
+                                  sex: str, wear_hat: bool = True,
+                                  wear_scarf: bool = True) -> list[Outfit]:
+    """T-104: 기존 표의 카드에 맞는 기본 두 겹을 본선 밖 대안 후보로 보존한다."""
+    restricted = dict(cands,
+                      outer=[c for c in cands.get('outer', ()) if card in tables.cards_of_item(c.item)],
+                      shoes=[c for c in cands.get('shoes', ()) if card in tables.cards_of_item(c.item)])
+    result = []
+    seen = set()
+    for body in build_pairs(tables, weather, cands, sex=sex):
+        if body.first('dress') or not body.first('bottom'):
+            continue
+        if not all(card in tables.cards_of_item(p.item) for p in body.pieces
+                   if p.slot in ('top', 'bottom')):
+            continue
+        # T-104: 일반 두 겹 2개 컷을 거치지 않고 기본·카드 태그부터 확인한다.
+        for layered in add_top_layer(tables, weather, body, cands, sex=sex):
+            tops = layered.by_slot('top')
+            if layered.top_layer_grade not in config.TOP_LAYER_FIRST_GRADES or len(tops) != 2:
+                continue
+            if not all(card in tables.cards_of_item(p.item) for p in tops):
+                continue
+            for outer in add_outers(tables, weather, layered, restricted, sex=sex):
+                for shod in add_shoes(tables, outer, restricted, sex=sex):
+                    shape = add_accessories(tables, weather, shod, restricted, sex=sex,
+                                            wear_hat=wear_hat, wear_scarf=wear_scarf)
+                    key = tuple((p.slot, p.item.name, p.role, p.cool, p.tier, p.optional)
+                                for p in shape.pieces)
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    result.append(shape.with_pieces(shape.pieces, reasons=(
+                        f"{card} 기본 상의 두 겹을 별도 대안 후보로 보존 (T-104)",)))
+
+    def group_key(outfit: Outfit) -> tuple:
+        """조합·겉 상의·겉 아우터가 별도 후보 예산을 나누어 쓰게 한다 (T-104)."""
+        return outfit.pair_id, _top_key(outfit), _outside_key(outfit)
+
+    return _round_robin_by_outer(result, config.MAX_PREPPY_LAYER_ALTERNATIVE_OUTFITS,
+                                key=group_key)
+
+
+def build_card_outer_outfits(tables: Tables, weather: Weather,
+                             cands: dict[str, list[Candidate]], *, card: str,
+                             sex: str, for_main: bool = False,
+                             wear_hat: bool = True, wear_scarf: bool = True) -> list[Outfit]:
+    """T-107: 표가 연결한 아우터를 카드별 별도 예산에 보존한다."""
+    names = {i.name for i in tables.items.values() if i.slot == '아우터'
+             and (i.main_outer_card == card if for_main else i.alternative_card == card)}
+    if not names:
+        return []
+    pairs = {key: row for key, row in tables.pairs.items()
+             if row['top'] in tables.items and row.get('bottom') in tables.items
+             and all(card in tables.cards_of_item(tables.items[name])
+                     for name in (row['top'], row['bottom']))}
+    partial = replace(tables, pairs=pairs,
+                      top_layer=tuple(r for r in tables.top_layer
+                                      if r['grade'] in config.TOP_LAYER_FIRST_GRADES))
+    restricted = {slot: [c for c in rows if not c.item.recipe_only or c.item.name in names
+                         or (not for_main and c.item.alternative_card == card)]
+                  for slot, rows in cands.items()}
+    restricted['outer'] = [c for c in restricted.get('outer', ()) if c.item.name in names]
+    restricted['shoes'] = [c for c in restricted.get('shoes', ())
+                           if card in tables.cards_of_item(c.item)]
+    if not restricted['outer']:
+        return []
+    shapes = _build_standard(partial, weather, restricted, sex=sex,
+                             wear_hat=wear_hat, wear_scarf=wear_scarf)
+    shapes += build_card_layer_alternatives(partial, weather, restricted, card=card, sex=sex,
+                                            wear_hat=wear_hat, wear_scarf=wear_scarf)
+    unique, seen = [], set()
+    for shape in shapes:
+        if not any(p.slot == 'outer' and p.item.name in names for p in shape.pieces):
+            continue
+        key = tuple((p.slot, p.item.name, p.role, p.cool, p.tier, p.optional)
+                    for p in shape.pieces)
+        if key in seen:
+            continue
+        seen.add(key)
+        unique.append(shape.with_pieces(shape.pieces, reasons=(
+            f"01 {card} 연결 아우터를 별도 후보로 보존 (T-107)",)))
+
+    def group_key(outfit: Outfit) -> tuple:
+        """짝·겉 상의·겉 아우터가 후보 예산을 나눈다(T-107)."""
+        return outfit.pair_id, _top_key(outfit), _outside_key(outfit)
+
+    return _round_robin_by_outer(unique, config.MAX_CARD_OUTER_OUTFITS, key=group_key)
+
+
+def build_item_alternatives(tables: Tables, weather: Weather,
+                            cands: dict[str, list[Candidate]], *, card: str,
+                            sex: str, wear_hat: bool = True,
+                            wear_scarf: bool = True) -> list[Outfit]:
+    """T-105: 표가 카드에 연결한 전용 아이템의 새 짝을 별도 대안 예산으로 만든다."""
+    names = {i.name for i in tables.items.values()
+             if i.alternative_card == card and i.slot != '아우터'}
+    if not names:
+        return []
+    pairs = {key: row for key, row in tables.pairs.items()
+             if row['top'] in names or row['bottom'] in names}
+    # T-106: 이 경로는 기본 두 겹만 보존한다. 일반 생성에서 가능한 두 겹을 섞지 않는다.
+    partial = replace(tables, pairs=pairs,
+                      top_layer=tuple(r for r in tables.top_layer
+                                      if r['grade'] in config.TOP_LAYER_FIRST_GRADES))
+    restricted = {slot: [c for c in rows if not c.item.recipe_only or c.item.name in names]
+                  for slot, rows in cands.items()}
+    for slot in ('outer', 'shoes'):
+        restricted[slot] = [c for c in restricted.get(slot, ())
+                            if card in tables.cards_of_item(c.item)]
+    shapes = _build_standard(partial, weather, restricted, sex=sex,
+                             wear_hat=wear_hat, wear_scarf=wear_scarf)
+    shapes += build_card_layer_alternatives(partial, weather, restricted, card=card, sex=sex,
+                                            wear_hat=wear_hat, wear_scarf=wear_scarf)
+    unique = []
+    seen = set()
+    for shape in shapes:
+        if not any(p.item.name in names for p in shape.pieces):
+            continue
+        key = tuple((p.slot, p.item.name, p.role, p.cool, p.tier, p.optional)
+                    for p in shape.pieces)
+        if key in seen:
+            continue
+        seen.add(key)
+        unique.append(shape.with_pieces(shape.pieces, reasons=(
+            f"01 대안 전용 카드 {card}: 새 아이템의 조합을 별도 후보로 보존 (T-105)",)))
+
+    def group_key(outfit: Outfit) -> tuple:
+        """새 조합·겉 상의·겉 아우터가 별도 후보 예산을 나눠 쓴다 (T-105)."""
+        return outfit.pair_id, _top_key(outfit), _outside_key(outfit)
+
+    return _round_robin_by_outer(unique, config.MAX_ITEM_ALTERNATIVE_OUTFITS, key=group_key)
+
+
+def build_additional(tables: Tables, weather: Weather, cands: dict[str, list[Candidate]], *,
+                     sex: str, wear_hat: bool = True, wear_scarf: bool = True) -> list[Outfit]:
+    """T-93: 표에 명시된 완성 코디만 기존 후보 밖의 별도 목록으로 만든다."""
+    result = []
+    seen = set()
+    for recipe in tables.additional_outfits:
+        if recipe['pair_grade'] == '빼기' or recipe['outer_grade'] == '빼기':
+            continue
+        pair = tables.pairs.get(recipe['pair_id'])
+        if pair is None:
+            continue
+        restricted = dict(cands)
+        restricted['outer'] = [c for c in cands.get('outer', [])
+                               if c.item.name == recipe['outer']]
+        restricted['shoes'] = [c for c in cands.get('shoes', [])
+                               if c.item.name == recipe['shoes']]
+        if not restricted['outer'] or not restricted['shoes']:
+            continue
+        partial = replace(tables, pairs={recipe['pair_id']: pair})
+        for body in build_pairs(partial, weather, restricted, sex=sex):
+            for with_outer in add_outers(tables, weather, body, restricted, sex=sex):
+                if len(with_outer.by_slot('outer')) != 1:
+                    continue
+                for shape in add_shoes(tables, with_outer, restricted, sex=sex):
+                    if not shape.by_slot('shoes'):
+                        continue
+                    if not all(recipe['card'] in tables.cards_of_item(p.item)
+                               for p in shape.pieces if p.slot in ('top', 'bottom', 'outer', 'shoes')):
+                        continue
+                    shape = replace(shape, pair_grade=recipe['pair_grade'],
+                                    recipe_id=recipe['id'], recipe_card=recipe['card'],
+                                    recipe_outer_grade=recipe['outer_grade'],
+                                    winter_recipe=recipe['winter'],
+                                    reasons=shape.reasons + (
+                                        f"02 추가 코디 {recipe['id']}: {recipe['reason']} (T-93)",
+                                        f"완성 코디 등급 {recipe['pair_grade']} · 아우터 {recipe['outer_grade']} (T-93)",))
+                    if outer_top_grade(tables, shape) == '빼기':
+                        continue
+                    shape = add_accessories(tables, weather, shape, cands, sex=sex,
+                                            wear_hat=wear_hat, wear_scarf=wear_scarf)
+                    key = (recipe['card'], _recovery_shape_key(shape))
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    result.append(shape)
+                    if len(result) >= config.MAX_ADDITIONAL_OUTFITS:
+                        return result
+    return result
+
+
 def build(tables: Tables, weather: Weather, cands: dict[str, list[Candidate]], *,
           sex: str, wear_hat: bool = True, wear_scarf: bool = True) -> list[Outfit]:
+    """일반 형태를 보존하고 01에 표시된 새 아이템 형태를 별도 예산으로 더한다 (T-86)."""
+    marked = {i.name for i in tables.items.values() if i.separate_budget}
+    if not marked:
+        return _build_standard(tables, weather, cands, sex=sex,
+                               wear_hat=wear_hat, wear_scarf=wear_scarf)
+    regular_pairs = {key: row for key, row in tables.pairs.items()
+                     if row['top'] not in marked and row.get('bottom') not in marked}
+    extra_pairs = {key: row for key, row in tables.pairs.items() if key not in regular_pairs}
+    regular_items = {name: item for name, item in tables.items.items() if name not in marked}
+    regular_tables = replace(tables, pairs=regular_pairs, items=regular_items,
+                             items_by_id={i.id: i for i in regular_items.values()})
+    regular_cands = {slot: [c for c in rows if c.item.name not in marked]
+                     for slot, rows in cands.items()}
+    regular = _build_standard(regular_tables, weather, regular_cands, sex=sex,
+                              wear_hat=wear_hat, wear_scarf=wear_scarf)
+    extra = _build_standard(replace(tables, pairs=extra_pairs), weather, cands, sex=sex,
+                            wear_hat=wear_hat, wear_scarf=wear_scarf)
+    extra = _round_robin_by_outer(extra, config.SEPARATE_ITEM_MAX_OUTFITS_PER_RUN,
+                                  key=lambda o: o.pair_id)
+    return regular + [replace(o, reasons=o.reasons + ('01 별도 후보 예산 (T-86)',))
+                      for o in extra]
+
+
+def _build_standard(tables: Tables, weather: Weather, cands: dict[str, list[Candidate]], *,
+                    sex: str, wear_hat: bool = True, wear_scarf: bool = True) -> list[Outfit]:
     """2~4단계를 이어 붙인 한 벌 목록 (색은 아직 없다).
 
     상하의 조합마다 형태를 같은 수만큼 만든다 — 한 조합이 가지를 다 써 버리면
@@ -903,3 +1299,70 @@ def build(tables: Tables, weather: Weather, cands: dict[str, list[Candidate]], *
     return (plain[:config.MAX_OUTFITS_PER_RUN]
             + styled[:config.MAX_STYLE_LAYER_OUTFITS_PER_RUN]
             + topped[:config.MAX_TOP_LAYER_OUTFITS_PER_RUN])
+
+
+def hood_parts(outfit: Outfit) -> tuple[tuple[Piece, ...], tuple[Piece, ...]]:
+    """T-98: 표로 확인한 고정 후드와 상품별 후드 조각을 각각 돌려준다."""
+    clothes = [p for p in outfit.pieces if not p.optional and p.slot in ('top', 'outer')]
+    return (tuple(p for p in clothes if p.item.hood_type == config.HOOD_FIXED),
+            tuple(p for p in clothes if p.item.hood_type == config.HOOD_VARIABLE))
+
+
+def fixed_hoods_conflict(outfit: Outfit) -> bool:
+    """T-98: 분류된 고정 후드 두 벌이 겹치면 후보 부족과 무관하게 제외한다."""
+    fixed, _ = hood_parts(outfit)
+    return len(fixed) > 1
+
+
+def hood_overlap_targets(outfit: Outfit) -> tuple[str, ...]:
+    """T-98: 겹침 가능성이 있어 안내할 상품별 아이템을 돌려준다."""
+    fixed, variable = hood_parts(outfit)
+    if variable and (fixed or len(variable) > 1):
+        return tuple(p.item.name for p in variable)
+    return ()
+
+
+def add_base_tee(tables: Tables, weather: Weather, outfit: Outfit, *,
+                 sex: str) -> tuple[Outfit, float]:
+    """T-97: 표의 기본 속티를 한 번 보완하고 실제 새로 추가한 clo를 돌려준다."""
+    if any(p.role == config.BASE_TEE_ROLE for p in outfit.pieces):
+        return outfit, 0.0
+    tops = outfit.by_slot('top')
+    target = next((p for p in tops if p.item.base_tee
+                   and (p.item.base_tee_when == config.BASE_TEE_ALWAYS
+                        or p.item.base_tee_when == config.BASE_TEE_LAYERED
+                        and p.role == 'top2'
+                        or p.item.base_tee_when == config.BASE_TEE_SINGLE
+                        and len(tops) == 1)), None)
+    if target is None:
+        return outfit, 0.0
+    base = tables.items[target.item.base_tee]
+    if candidates.wearable(base, sex=sex, wet=weather.wet) is not None:
+        raise ValueError('기본 속티가 성별·비·추천 사용 조건을 충족하지 않는다')
+    if weather.temp_max > base.temp_max + tables.params['tier2_hotter']:
+        raise ValueError('기본 속티의 최고 기온을 벗어났다')
+    pieces = list(outfit.pieces)
+    colors = list(outfit.colors)
+    if len(colors) != len(pieces):
+        raise ValueError('기본 속티 보완은 색 결정 뒤에 실행한다')
+    inner_index = (next((i for i, p in enumerate(pieces)
+                         if p.slot == 'top' and p.role != 'top2'), None)
+                   if target.item.base_tee_when == config.BASE_TEE_LAYERED else None)
+    added_clo = 0.0
+    if inner_index is not None:
+        previous = pieces[inner_index]
+        item = previous.item if previous.item.keep_as_base_tee else base
+        pieces[inner_index] = replace(previous, slot='inner', item=item,
+                                     role=config.BASE_TEE_ROLE,
+                                     cool=previous.cool if previous.item.keep_as_base_tee else False)
+        colors[inner_index] = target.item.base_tee_color
+    else:
+        piece = Piece(slot='inner', item=base, role=config.BASE_TEE_ROLE)
+        pieces.append(piece)
+        colors.append(target.item.base_tee_color)
+        added_clo = piece.clo
+    completed = replace(outfit, pieces=tuple(pieces), colors=tuple(colors),
+                        reasons=outfit.reasons + ('01 기본 속티: 선택 뒤 필수 이너 보완 (T-97)',))
+    if tables.excluded_together(completed.item_names) == 'X':
+        raise ValueError('기본 속티를 포함한 조합이 X다')
+    return completed, added_clo

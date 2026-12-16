@@ -1,13 +1,8 @@
-"""look_template.html을 뷰어용으로 고쳐 쓰는 곳.
+"""원본 look_template.html을 읽어 검수 뷰어 페이지를 만든다.
 
-그림(SVG 착장) 코드는 look_template.html을 **그대로** 재사용한다. 여기서는 네 군데만 뗀다:
-1. 결과 버전 선택 (뷰어는 결과 하나만 보여준다)
-2. data.json · data_v2.json · data_before.json fetch → 엔진 결과를 페이지에 직접 넣는다
-3. 페이지 안 localStorage 메모 · 복사 버튼 → app.py가 review/notes.csv에 저장한다
-4. 카드 이름 '1순위' → 그 자리가 맡은 스타일 (T-59)
-
-떼어낼 자리를 못 찾으면 바로 멈춘다 (템플릿이 바뀌었는데 조용히 엉뚱하게
-그려지는 것보다, 어디가 달라졌는지 알고 고치는 쪽이 낫다).
+결과 선택·데이터 주입·메모·카드 이름을 뷰어에 맞추고, 필요한 아이템 그림을 확장한다
+(T-86~T-105). 원본 템플릿은 보존하며, 신발·니트류·플리츠는 단품과 착장에 공통 SVG를 쓴다.
+떼어낼 자리를 못 찾으면 TemplateChanged로 멈춰 템플릿 변경을 알린다.
 """
 
 from __future__ import annotations
@@ -15,7 +10,103 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+try:
+    from .shoes import SCRIPT as SHOE_SCRIPT
+except ImportError:
+    from shoes import SCRIPT as SHOE_SCRIPT
+
 TEMPLATE = Path(__file__).resolve().parent / "look_template.html"
+
+# T-103: 단품과 착장에서 같은 니트 조끼를 그린다. 추천/색 판정에는 관여하지 않는다.
+KNIT_VEST_SCRIPT = r'''
+// T-103: 넓은 어깨·V넥·암홀·시보리와 작은 편직선으로 니트 조끼를 구분한다.
+function knitVest(c){
+ const s=st(c);
+ let g=P("M64 66 L83 58 L100 94 L117 58 L136 66 Q125 96 132 116 L137 204 Q100 210 63 204 L68 116 Q75 96 64 66 Z",c,s);
+ g+=P("M80 59 L100 98 L120 59 L116 58 L100 87 L84 58 Z",shade(c,.92),s);
+ g+=L("M67 68 Q79 96 71 116 M133 68 Q121 96 129 116",s,2);
+ g+=P("M63 194 L137 194 L137 204 Q100 210 63 204 Z",shade(c,.94),s);
+ for(let x=68;x<=132;x+=4)g+=L(`M${x} 196 L${x} 204`,s,.8);
+ for(let i=1;i<=6;i++){
+  const x=82+18*i/7,y=61+34*i/7;
+  g+=L(`M${x-1} ${y+1} L${x+2} ${y-1} M${201-x} ${y+1} L${198-x} ${y-1}`,s,.8);
+ }
+ for(let y=118;y<185;y+=13)for(let x=78;x<128;x+=11)
+  g+=L(`M${x-2} ${y} L${x} ${y+3} L${x+2} ${y}`,s,.65,'opacity=".45"');
+ return `<g data-garment="knit-vest">${g}</g>`;
+}
+'''
+
+# T-105: 승인 시안과 같은 V넥 목선/짧은 주름을 단품·착장에 함께 사용한다.
+PREPPY_ITEM_SCRIPT = r'''
+// T-107: 단색 바시티의 시보리 칼라/소매·스냅을 단품과 착장에 같이 쓴다.
+function varsityJacket(c,alpha=1){
+ const s=st(c);let g=SHAPES.outer("bomber",c,alpha);
+ g+=P("M79 60 Q100 47 121 60 L116 67 Q100 58 84 67 Z",shade(c,.9),s);
+ g+=L("M81 58 Q100 51 119 58 M83 62 Q100 55 117 62",s,1);
+ g+=P("M32 201 L51 203 L50 214 L32 212 Z M149 203 L168 201 L168 212 L150 214 Z",shade(c,.9),s);
+ g+=L("M35 204 L49 206 M35 208 L49 210 M151 206 L165 204 M151 210 L165 208",s,1);
+ for(let y=86;y<=192;y+=22)g+=`<circle cx="92" cy="${y}" r="2" fill="${s}"/>`;
+ g+=L("M66 165 L80 156 M120 156 L134 165",s,1.7);
+ return `<g data-garment="varsity">${g}</g>`;
+}
+// T-105: 기존 라운드 니트/민무늬 미니와 형태를 구별한다.
+function vneckKnit(c){
+ const s=st(c);
+ const g=P("M64 66 L46 86 L42 206 L56 208 L64 110 Z M136 66 L154 86 L158 206 L144 208 L136 110 Z",shade(c,.94),s)
+  +P("M64 66 L84 58 L100 90 L116 58 L136 66 L138 206 L62 206 Z",c,s)
+  +L("M84 58 L100 90 L116 58",s,2.6)+L("M63 196 L137 196 M63 201 L137 201",s,1);
+ return `<g data-garment="vneck-knit">${g}</g>`;
+}
+function pleatedMini(c){
+ const s=st(c);
+ let g=P("M66 204 L134 204 L150 272 L50 272 Z",c,s)+L("M66 212 L134 212",s,1.4);
+ for(let n=0;n<7;n++){const x=70+n*10;g+=L(`M${x} 214 L${56+n*15} 270`,s,1.3);}
+ return `<g data-garment="pleated-mini">${g}</g>`;
+}
+'''
+
+# T-109: 새 여름 상의를 반팔 퍼프/비크롭 셔링으로 단품·착장에서 동일하게 구별한다.
+SUMMER_LOVELY_SCRIPT = r'''
+function summerLovelyTop(k,c){
+ const s=st(c);let g="";
+ if(k==="puffblouse"){
+  g+=P("M65 66 Q46 62 41 82 Q38 97 53 108 L67 100 Z M135 66 Q154 62 159 82 Q162 97 147 108 L133 100 Z",shade(c,.94),s);
+  g+=P("M65 66 L82 61 Q100 83 118 61 L135 66 L133 128 L140 204 L60 204 L67 128 Z",c,s);
+  g+=L("M82 61 Q100 83 118 61 M48 100 L63 96 M137 96 L152 100 M100 77 L100 202",s,1.3);
+  for(let y=96;y<=182;y+=24)g+=`<circle cx="100" cy="${y}" r="1.6" fill="${s}"/>`;
+ }else{
+  g+=P("M64 66 L44 84 L52 104 L64 96 Z M136 66 L156 84 L148 104 L136 96 Z",shade(c,.94),s);
+  // T-110: 양쪽 옆선에 주름을 모으되 중앙 끈/몸통 전체 줄무늬는 넣지 않는다.
+  g+=P("M64 66 Q82 58 88 58 Q100 70 112 58 Q118 58 136 66 L136 124 Q129 149 133 170 L138 201 Q100 211 62 201 L67 170 Q71 149 64 124 Z",c,s);
+  g+=L("M88 58 Q100 73 112 58",s,1.8);
+  const gathers=P("M134 125 Q129 149 133 170 L136 188 Q126 169 126 151 Q126 136 134 125 Z",shade(c,.94),"none",'opacity=".45"')
+   +L("M126 129 Q132 132 135 125 M117 143 Q126 147 132 137 M111 155 Q122 161 131 149 M114 168 Q125 174 132 161 M120 181 Q130 185 134 174",s,1.2,'opacity=".82"');
+  g+=gathers+`<g transform="translate(200 0) scale(-1 1)">${gathers}</g>`;
+ }
+ return `<g data-garment="${k==='puffblouse'?'puff-short-blouse':'shirred-short-tee'}">${g}</g>`;
+}
+'''
+
+# T-110: 같은 하의 SVG를 단품과 착장에서 사용한다. 색·보온 판정은 표를 따른다.
+SPORTY_BOTTOM_SCRIPT = r'''
+function cargoShorts(c){
+ const s=st(c);let g=SHAPES.bottom("shorts",c);
+ g+=P("M61 237 L79 237 L80 262 L60 262 Z M121 237 L139 237 L140 262 L120 262 Z",shade(c,.96),s);
+ g+=P("M60 236 L80 236 L78 244 L62 244 Z M120 236 L140 236 L138 244 L122 244 Z",c,s);
+ g+=L("M65 255 L75 255 M125 255 L135 255",s,.8,'opacity=".55"');
+ return `<g data-garment="cargo-shorts">${g}</g>`;
+}
+function tennisSkirt(c){
+ const s=st(c);
+ let g=P("M74 252 L126 252 L128 277 L105 277 L100 266 L95 277 L72 277 Z",shade(c,.9),s);
+ g+=P("M66 204 L134 204 L150 270 Q100 279 50 270 Z",c,s);
+ g+=P("M66 204 L134 204 L136 216 L64 216 Z",shade(c,.96),s);
+ for(let n=0;n<5;n++){const x=72+n*14;g+=L(`M${x} 219 L${56+n*22} 269`,s,1);}
+ g+=L("M54 266 Q100 274 146 266",s,.8,'opacity=".6"');
+ return `<g data-garment="tennis-skirt">${g}</g>`;
+}
+'''
 
 
 class TemplateChanged(RuntimeError):
@@ -36,9 +127,149 @@ def _cut(html: str, needle: str, replacement: str = "", *, what: str) -> str:
 
 
 def build(data: dict, *, start_no: int, show_nav: bool, show_stats: bool,
-          subtitle: str) -> str:
+          subtitle: str, comparison: bool = False) -> str:
     """엔진 결과(scen · outs · items)를 넣은 완성 페이지."""
     html = TEMPLATE.read_text(encoding="utf-8")
+
+    # T-101: 표의 형태를 단품과 착장에 함께 전달하고 이전 자료는 기존 분류로 돌린다.
+    html = _cut(html, 'function kind(slot,name){const n=name||"";',
+                SHOE_SCRIPT + KNIT_VEST_SCRIPT + PREPPY_ITEM_SCRIPT + SUMMER_LOVELY_SCRIPT + SPORTY_BOTTOM_SCRIPT + '\nfunction kind(slot,name,form){const n=name||"";'
+                'if(slot==="신발"){const k=shoeKind(form);if(k)return k;}',
+                what="신발 형태 분류")
+    html = _cut(html, 'kind("신발",x.item)', 'kind("신발",x.item,x.form)', what="착장 신발 형태")
+    html = _cut(html, 'kind(it.slot,it.item)', 'kind(it.slot,it.item,it.form)', what="단품 신발 형태")
+
+    # T-103: 기존 베스트/뷔스티에 공통 분류에서 니트 베스트만 분리한다.
+    html = _cut(html, 'if(slot==="상의"||slot==="이너"){',
+                'if(slot==="상의"||slot==="이너"){if(n==="퍼프 반팔 블라우스")return"puffblouse";'
+                'if(n==="셔링 반팔 티셔츠")return"shirredtee";if(n==="브이넥 니트")return"vneckknit";'
+                'if(n==="니트 베스트")return"knitvest";',
+                what="니트 베스트 분류")
+    html = _cut(html, 'top(k,c){const s=st(c);',
+                'top(k,c){const s=st(c);if(k==="puffblouse"||k==="shirredtee")return summerLovelyTop(k,c);'
+                'if(k==="vneckknit")return vneckKnit(c);'
+                'if(k==="knitvest")return knitVest(c);',
+                what="니트 베스트 공통 그림")
+    html = _cut(html, 'SHAPES.top("bustier",HEX[t.color]||"#888")',
+                'SHAPES.top(kind("상의",t.item)==="knitvest"?"knitvest":"bustier",HEX[t.color]||"#888")',
+                what="이전 덧입기 착장의 니트 베스트")
+    html = _cut(html, 'it.layer==="over"?"bustier":k',
+                'it.layer==="over"&&k!=="knitvest"?"bustier":k',
+                what="이전 덧입기 단품의 니트 베스트")
+
+    # T-105: 일반/겨울 플리츠의 짧은 주름은 보온값과 독립적인 같은 실루엣이다.
+    html = _cut(html, 'if(slot==="하의"){',
+                'if(slot==="하의"){if(n==="카고 반바지")return"cargoshorts";'
+                'if(n==="테니스 스커트")return"tennismini";if(n==="플리츠 미니 스커트"||n==="겨울 플리츠 미니 스커트")'
+                'return"pleatedmini";', what="플리츠 미니 분류")
+    html = _cut(html, 'bottom(k,c){const s=st(c);',
+                'bottom(k,c){const s=st(c);if(k==="cargoshorts")return cargoShorts(c);'
+                'if(k==="tennismini")return tennisSkirt(c);if(k==="pleatedmini")return pleatedMini(c);',
+                what="플리츠 미니 공통 그림")
+
+    # T-99: 세분화된 여름 신발을 운동화 그림으로 보이지 않게 한다. 원본 템플릿은 보존한다.
+    html = _cut(html, 'if(slot==="원피스")return"dress";',
+                'if(slot==="신발"&&n==="스트랩 샌들")return"strapsandal";'
+                'if(slot==="신발"&&n==="슬라이드")return"slide";'
+                'if(slot==="원피스")return"dress";', what="세분화 샌들 분류")
+    html = _cut(html, 'shoes(k,c){const s=st(c);',
+                'shoes(k,c){const s=st(c);'
+                'if(k==="strapsandal"||k==="slide"){'
+                'let one=x=>P(`M${x-2} 412 Q${x+18} 408 ${x+36} 412 L${x+38} 420 L${x-4} 420 Z`,c,s)+'
+                '(k==="strapsandal"?'
+                'P(`M${x} 398 L${x+7} 396 L${x+27} 412 L${x+20} 414 Z`,c,s)+'
+                'P(`M${x+24} 396 L${x+31} 399 L${x+10} 414 L${x+3} 411 Z`,c,s):'
+                'P(`M${x+4} 398 Q${x+18} 394 ${x+30} 400 L${x+31} 411 L${x+3} 411 Z`,c,s));'
+                'return one(56)+one(104);}', what="세분화 샌들 그림")
+
+    html = _cut(html, 'shoes(k,c){const s=st(c);',
+                'shoes(k,c){const s=st(c);const refined=detailedShoes(k,c);'
+                'if(refined!==null)return refined;', what="신발 공통 그림")
+
+    # T-93: 숏 더플의 짧은 기장·후드·토글과 롱부츠의 높이를 구별한다.
+    html = _cut(html, 'if(slot==="아우터"){',
+                'if(slot==="아우터"){if(n==="바시티 재킷")return"varsity";'
+                'if(n==="숏 더플 코트")return"shortduffle";',
+                what="숏 더플 분류")
+    html = _cut(html, 'outer(k,c,alpha=1){const s=st(c);',
+                'outer(k,c,alpha=1){if(k==="varsity")return varsityJacket(c,alpha);const s=st(c);',
+                what="바시티 공통 그림")
+    html = _cut(html, '{longpad:372,coat:340,',
+                '{shortduffle:214,longpad:372,coat:340,', what="숏 더플 기장")
+    html = _cut(html, '  if(k==="hoodzip")det+=',
+                '  if(k==="shortduffle"){det+='
+                'P("M80 60 Q100 30 120 60 Q100 54 80 60 Z",shade(c,.8),s);'
+                'for(const y of [98,132,166])det+=L("M88 "+y+" L112 "+y,s,3);}\n'
+                '  if(k==="hoodzip")det+=', what="숏 더플 후드와 토글")
+    html = _cut(html, 'if(slot==="원피스")return"dress";',
+                'if(slot==="신발"&&/롱부츠/.test(n))return"longboots";'
+                'if(slot==="원피스")return"dress";', what="롱부츠 분류")
+    html = _cut(html, 'let one=x=>k==="boots"?P(`M${x} 380 L${x+22} 380',
+                'const bootTop=k==="longboots"?320:380;'
+                'let one=x=>(k==="boots"||k==="longboots")?P(`M${x} ${bootTop} L${x+22} ${bootTop}',
+                what="롱부츠 높이")
+    html = _cut(html, 'v="44 374 112 50"',
+                'v=k==="longboots"?"44 314 112 110":"44 374 112 50"',
+                what="롱부츠 단품 그림 범위")
+
+    # T-96: 트랙 재킷은 라펠·후드 없이 스탠드 칼라와 끝까지 열린 지퍼로 그린다.
+    html = _cut(html, 'if(slot==="아우터"){',
+                'if(slot==="아우터"){if(n==="트랙 재킷")return"trackzip";',
+                what="트랙 재킷 분류")
+    html = _cut(html, '{shortduffle:214,longpad:372,coat:340,',
+                '{trackzip:232,shortduffle:214,longpad:372,coat:340,',
+                what="트랙 재킷 기장")
+    html = _cut(html, '  if(k==="hoodzip")det+=',
+                '  if(k==="trackzip")det+='
+                'P("M90 58 L88 44 L96 46 L96 64 Z",c,s)+'
+                'P("M110 58 L112 44 L104 46 L104 64 Z",c,s)+'
+                'L("M96 48 L96 230 M104 48 L104 230",s,1.5)+'
+                'L("M56 226 L95 226 M105 226 L144 226",s,2);\n'
+                '  if(k==="hoodzip")det+=', what="트랙 재킷 칼라와 풀지퍼")
+
+    # T-86: 새 반지퍼 상의를 소매 길이·스탠드 칼라·지퍼로 구분한다.
+    html = _cut(html, 'if(slot==="상의"||slot==="이너"){',
+                'if(slot==="상의"||slot==="이너"){'
+                'if(n==="하프집업 맨투맨")return"halfzip";'
+                'if(n==="반팔 아노락")return"anorakS";', what="반지퍼 상의 분류")
+    html = _cut(html, 'k==="teeS"||k==="shirtS"',
+                'k==="anorakS"||k==="teeS"||k==="shirtS"', what="반팔 아노락 소매")
+    html = _cut(html, '  return(sl?P(sl,shade(c,.94),s):"")+P(body,c,s)+det},',
+                '  if(k==="halfzip"||k==="anorakS")det+='
+                'P("M88 60 L88 48 L112 48 L112 60 L104 68 L100 60 L96 68 Z",c,s)+'
+                'L("M100 50 L100 112",s,1.8)+L("M98 110 L102 110",s,2);'
+                'if(k==="halfzip")det+=L("M62 196 L138 196",s,1);'
+                'if(k==="anorakS")det+=L("M78 138 L122 138 L122 160 L78 160 Z",s,1);\n'
+                '  return(sl?P(sl,shade(c,.94),s):"")+P(body,c,s)+det},',
+                what="반지퍼 상의 그림")
+
+    # T-97: 기본 속티를 먼저 그리고 반지퍼의 목·밑단과 오픈 셔츠 안쪽에 드러낸다.
+    html = _cut(html, 'top(k,c){const s=st(c);',
+                'top(k,c,baseColor=null){const s=st(c);', what="기본 속티 색 인자")
+    html = _cut(html, '  let det="";if(k==="shirt"||k==="shirtS"||k==="polo")',
+                '  if(baseColor&&(k==="shirt"||k==="shirtS"))body='
+                '"M64 66 L88 58 L94 206 L62 206 Z M112 58 L136 66 L138 206 L106 206 Z";'
+                'let det="";if(k==="shirt"||k==="shirtS"||k==="polo")',
+                what="오픈 셔츠 앞판")
+    html = _cut(html, '  return(sl?P(sl,shade(c,.94),s):"")+P(body,c,s)+det},',
+                '  if(baseColor&&(k==="halfzip"||k==="anorakS"))det+='
+                'P("M94 60 L106 60 L100 102 Z",baseColor,s)+'
+                'L("M64 208 L136 208",baseColor,3);'
+                'if(baseColor&&(k==="shirt"||k==="shirtS"))det+='
+                'P("M95 78 L105 78 L108 206 L92 206 Z",baseColor,baseColor);'
+                'return(sl?P(sl,shade(c,.94),s):"")+P(body,c,s)+det},',
+                what="기본 속티 노출")
+    html = _cut(html, 'tops=by("상의"),o=',
+                'tops=by("상의").filter(t=>t.layer!=="base_tee"),'
+                'base=by("상의").find(t=>t.layer==="base_tee"),o=',
+                what="기본 속티와 겉 상의 분리")
+    html = _cut(html, ' for(const t of tops.filter(t=>t.layer!=="over"))',
+                ' if(base)g+=SHAPES.top(kind("상의",base.item),HEX[base.color]||"#888");'
+                'for(const t of tops.filter(t=>t.layer!=="over"))',
+                what="기본 속티 먼저 그리기")
+    html = _cut(html, 'SHAPES.top(tk,tc)}',
+                'SHAPES.top(tk,tc,base?(HEX[base.color]||"#fff"):null)}',
+                what="겉 상의 안쪽 기본 속티 색")
 
     # 검수 #170: 큐롯은 치마처럼 보이는 하의다. 템플릿의 기본 치노 그림 대신 스커트를 쓴다.
     html = _cut(html, 'if(slot==="하의"){',
@@ -153,4 +384,20 @@ def build(data: dict, *, start_no: int, show_nav: bool, show_stats: bool,
     if not show_stats:
         html = _cut(html, '<section class="band" id="overview">',
                     '<section class="band" id="overview" hidden>', what="한눈에 보기")
+    if comparison:
+        columns = max(1, len(data.get('outs', ())))
+        # 비교 모드는 캐러셀 대신 같은 크기의 착장을 한 줄에 둔다. 템플릿은 보존한다.
+        css = (f'<style>#looks{{display:grid;grid-template-columns:repeat({columns},minmax(0,1fr));'
+               'overflow:visible;scroll-snap-type:none;gap:12px;margin-top:0}'
+               'header.band{display:none}main.band{padding:0 4px}'
+               '.look{flex:none;min-width:0}'
+               '.studio{grid-template-columns:30% minmax(0,1fr);height:420px;min-height:420px;'
+               'box-sizing:border-box;padding:36px 6px 12px}'
+               '.parts{height:100%;min-height:0;justify-content:center}'
+               '.parts svg{flex:0 1 64px;min-height:0;width:88%;max-width:80px;max-height:64px}'
+               '.parts .plus{flex-shrink:0}'
+               '.fig svg{width:100%;height:330px;display:block}'
+               '.info{padding:12px}.items li{grid-template-columns:14px minmax(0,1fr);font-size:13px}'
+               '.items a{grid-column:2}.sw{width:14px;height:14px}</style>')
+        html = _cut(html, '</head>', css + '</head>', what='나란히 비교 배치')
     return html

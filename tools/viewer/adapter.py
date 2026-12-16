@@ -51,11 +51,12 @@ def out_rows(no: int, result: dict) -> list[dict]:
     return rows
 
 
-def item_rows(no: int, result: dict) -> list[dict]:
+def item_rows(no: int, result: dict, tables: Tables | None = None) -> list[dict]:
     """조각마다 한 줄 (그림 · 아이템 목록 · 무신사 링크에 쓰인다).
 
     `layer`는 겹쳐 입는 자리 표시다 — outer2 = 속 아우터, over = 덧입기.
     템플릿이 속 아우터를 먼저 그리고 겉 아우터를 위에 겹친다.
+    tables가 있으면 신발의 원본 형태를 form으로 함께 넘긴다(T-101).
     """
     rows = []
     for outfit in result["outfits"]:
@@ -72,6 +73,11 @@ def item_rows(no: int, result: dict) -> list[dict]:
                 row["opt"] = True
             if item.get("role"):
                 row["layer"] = item["role"]     # outer2 = 속 아우터 · over = 덧입기
+            if tables is not None and item['slot'] == 'shoes':
+                # T-101: 그림은 표의 형태로 구분하고 추천 결과/메모 식별자는 바꾸지 않는다.
+                source = tables.items.get(item['item'])
+                if source is not None and source.shoe_form:
+                    row['form'] = source.shoe_form
             rows.append(row)
     return rows
 
@@ -82,7 +88,7 @@ def to_page_data(entries: list[tuple[int, object, dict]], tables: Tables) -> dic
     for no, request, result in entries:
         data["scen"].append(scen_row(no, request, result["weather"], tables))
         data["outs"].extend(out_rows(no, result))
-        data["items"].extend(item_rows(no, result))
+        data["items"].extend(item_rows(no, result, tables))
     return data
 
 
@@ -95,3 +101,54 @@ def summary(result_outfit: dict) -> str:
             text += "(선택)"
         parts.append(text)
     return " + ".join(parts)
+
+
+def option_name(outfit: dict) -> str:
+    """검수 화면·메모에서 대표와 다른 조합을 구분하는 이름 (T-87)."""
+    index = outfit.get("alternative_index", 0)
+    return f"다른 조합 {index}" if index else "대표 코디"
+
+
+def note_key(outfit: dict) -> str:
+    """다른 조합으로 바꿀 때 메모가 옮겨 붙지 않게 코디 전체를 식별한다 (T-87)."""
+    import hashlib
+    import json
+
+    identity = (outfit["rank"], outfit.get("alternative_index", 0),
+                outfit["pair_id"], outfit["items"])
+    return hashlib.sha256(json.dumps(identity, ensure_ascii=False,
+                                     sort_keys=True).encode("utf-8")).hexdigest()
+
+
+def select_outfits(result: dict, choices: dict[int, int]) -> dict:
+    """카드별 0=대표/1부터=대안을 선택한 표시용 복사본. 추천 원본은 바꾸지 않는다 (T-87)."""
+    groups = {g["rank"]: g["outfits"] for g in result.get("alternatives", ())}
+    shown = []
+    for main in result["outfits"]:
+        options = [main] + groups.get(main["rank"], [])
+        choice = choices.get(main["rank"], 0)
+        if type(choice) is not int or not 0 <= choice < len(options):
+            raise ValueError("해당 카드에 없는 조합 번호다")
+        shown.append(options[choice])
+    return dict(result, outfits=shown)
+
+
+def outfit_options(result: dict, rank: int) -> list[dict]:
+    """한 카드의 대표·대안을 원래 자리 번호와 메모 식별자를 유지해 돌려준다."""
+    main = next((o for o in result['outfits'] if o['rank'] == rank), None)
+    if main is None:
+        raise ValueError('해당 카드가 없다')
+    alternatives = next((g['outfits'] for g in result.get('alternatives', ())
+                         if g['rank'] == rank), [])
+    return [main] + list(alternatives)
+
+
+def comparison_result(result: dict, rank: int) -> dict:
+    """한 카드의 코디를 나란히 그리는 표시용 사본. 저장에는 원래 코디를 쓴다."""
+    options = outfit_options(result, rank)
+    displayed = [dict(o, rank=index,
+                      style=f"{o.get('style') or str(rank) + '순위'} · "
+                            + ('대표' if not o.get('alternative_index')
+                               else f"대안 {o['alternative_index']}"))
+                 for index, o in enumerate(options, 1)]
+    return dict(result, outfits=displayed)

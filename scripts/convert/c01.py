@@ -48,6 +48,7 @@ def _items(wb) -> dict:
             "id": item_id,
             "slot": sheet.pick(row, idx, "칸"),
             "name": sheet.pick(row, idx, "종류"),
+            "display_label": sheet.pick(row, idx, "표시 이름"),
             "thickness": sheet.pick(row, idx, "두께"),
             "temp_min": sheet.pick(row, idx, "최저℃"),
             "temp_max": sheet.pick(row, idx, "최고℃"),
@@ -63,12 +64,33 @@ def _items(wb) -> dict:
             "sex": sheet.pick(row, idx, "성별"),
             "search": sheet.pick(row, idx, "검색어"),
             "search_variants": sheet.split_list(sheet.pick(row, idx, "검색어 변형")),
+            "cool_search": sheet.pick(row, idx, "쿨 버전 검색어"),
+            "cool_label": sheet.pick(row, idx, "쿨 버전 표기"),
             "clo_source": sheet.pick(row, idx, "점수 출처"),
             "memo": sheet.pick(row, idx, "메모"),
             # X면 추천 후보에서 뺀다 (표에는 남겨 둔다 — T-58 ⑫). 빈 칸은 O로 본다.
             "use": (sheet.pick_text(row, idx, "추천에 쓰기") or "O").upper() != "X",
             # OQ-20 · T-66: 비슷해서 같이 막아야 하는 아이템 묶음 (빈칸 = 없음)
             "bundle": sheet.pick(row, idx, "묶음"),
+            # T-86: 열이 없는 이전 자료·빈칸은 일반 후보 경로를 유지한다.
+            "separate_budget": sheet.pick_text(row, idx, "별도 후보 예산").upper() == "O",
+            "recipe_only": sheet.pick_text(row, idx, "추가 코디 전용").upper() == "O",
+            "alternative_card": sheet.pick(row, idx, "대안 전용 카드"),
+            "main_outer_card": sheet.pick(row, idx, "대표 보강 카드"),
+            "main_top_card": sheet.pick(row, idx, "대표 상의 보강 카드"),
+            "main_top_min_temp": sheet.pick(row, idx, "대표 적용 낮 최고 하한"),
+            "alternative_diversity_slots": sheet.split_list(sheet.pick(row, idx, "대안 다양성 칸")),
+            "base_tee": sheet.pick(row, idx, "기본 속티"),
+            "base_tee_when": sheet.pick(row, idx, "속티 적용 조건"),
+            "base_tee_color": sheet.pick(row, idx, "기본 속티 색"),
+            "keep_as_base_tee": sheet.pick_text(row, idx, "기본 속티로 유지").upper() == "O",
+            "hood_type": sheet.pick(row, idx, "후드 형태"),
+            "shoe_parent": sheet.pick(row, idx, "기준 신발"),
+            "post_shoe_only": sheet.pick_text(row, idx, "선택 후 신발 전용").upper() == "O",
+            "shoe_use": sheet.pick(row, idx, "신발 용도"),
+            "shoe_height": sheet.pick(row, idx, "신발 높이"),
+            "shoe_form": sheet.pick(row, idx, "신발 형태"),
+            "shoe_material": sheet.pick(row, idx, "신발 소재"),
         }
         order.append(item_id)
 

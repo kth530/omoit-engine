@@ -10,9 +10,48 @@ from __future__ import annotations
 
 ALGO_VERSION = "rule_v0"
 
+# T-98: 01 후드 형태의 표기와 안내 ID. 아이템별 분류는 원본 표에서 읽는다.
+HOOD_FIXED = "고정"
+HOOD_VARIABLE = "상품별"
+HOOD_OVERLAP_MESSAGE = "M14"
+
+# T-97: 표의 기본 속티를 선택 후 보완한다. 아이템·색·clo는 01에서 읽는다.
+BASE_TEE_ENABLED = True
+BASE_TEE_ROLE = "base_tee"
+BASE_TEE_ALWAYS = "항상"
+BASE_TEE_LAYERED = "겉 셔츠일 때"
+# T-106: 이미 셔츠 등 두 겹을 입었다면 세 번째 상의를 더하지 않는다.
+BASE_TEE_SINGLE = "단독 상의일 때"
+BASE_TEE_HEAT_MESSAGE = "M13"
+BASE_TEE_REPLACED_HEAT_MESSAGE = "M3"
+
 # ------------------------------------------------------------- 표에 없는 상수
 
 OUTFIT_COUNT = 3           # 코디 몇 개를 보여주나 (02 '등급 정하는 법')
+# T-87: 대표를 유지하고 품질 기준이 나빠지지 않는 다른 상하의만 별도로 반환한다.
+MAX_ALTERNATIVES_PER_CARD = 2
+# T-94: 대표를 고른 뒤 만드는 기본 덧입기 형태는 일반 후보와 예산을 나눈다.
+MAX_OVERLAY_ALTERNATIVE_OUTFITS = 30
+# T-104: 선택된 프레피의 기존 기본 두 겹을 대안 전용 예산으로 보존한다.
+PREPPY_LAYER_ALTERNATIVES_ENABLED = True
+PREPPY_LAYER_CARD = "프레피"
+MAX_PREPPY_LAYER_ALTERNATIVE_OUTFITS = 30
+# T-105: 표가 연결한 새 아이템은 기존 대표/대안 뒤 별도 카드 예산으로만 공급한다.
+ITEM_ALTERNATIVES_ENABLED = True
+# T-107: 표의 연결 아우터만 카드 결정 뒤 대표/빈 대안에 별도로 보존한다.
+CARD_OUTER_REFINEMENT_ENABLED = True
+# T-109: 표의 전용 상의/입력 낮 최고 하한으로 카드 결정 뒤 대표만 보강한다.
+CARD_TOP_REFINEMENT_ENABLED = True
+MAX_CARD_OUTER_OUTFITS = 30
+MAX_ITEM_ALTERNATIVE_OUTFITS = 30
+# T-93: 표의 추가 코디는 일반 후보와 예산을 나누고 대안 한 자리부터 사용한다.
+MAX_ADDITIONAL_OUTFITS = 120
+MAX_ADDITIONAL_ALTERNATIVES = 1
+COLD_REQUESTED_CARD_FLOOR = 0
+ALTERNATIVE_QUALITY_KEYS = (
+    "pair_grade", "outer_top", "style_caution", "tier2", "color_challenge",
+    "wet_light_bottom", "no_outer",
+)
 BASE_CLO = 0.08            # 속옷 · 양말 · 신발 (01 '안내' 한 벌 판단 방법 2단계)
 MAX_OUTER_LAYERS = 2       # 아우터는 최대 두 겹 (01 '안내' · 02 '아우터 두 겹')
 HEATTECH_BOTTOM_CLO = 0.15  # 히트텍 하의까지 입으면 (01 '아이템 속성' I76 메모)
@@ -21,6 +60,8 @@ HEATTECH_BOTTOM_CLO = 0.15  # 히트텍 하의까지 입으면 (01 '아이템 �
 # 상하의 조합 하나가 아우터 × 신발 × 덧입기로 수백 갈래가 되어 뒤쪽 조합이
 # 아예 안 나오는 것을 막는다 — 조합마다 같은 수만큼 만들어 본다.
 MAX_PAIRS_PER_RUN = 200        # 2단계에서 남길 상하의 조합 수
+SEPARATE_ITEM_MAX_PAIRS_PER_RUN = 200  # T-86: 01 별도 후보 예산 경로의 상하의 가지
+SEPARATE_ITEM_MAX_OUTFITS_PER_RUN = 200  # T-86: 기존 형태와 별도로 더할 형태
 MAX_OVERLAYS_PER_PAIR = 2      # 덧입기 · 이너 가지 (덧입기 없는 벌을 먼저 센다)
 MAX_OUTERS_PER_PAIR = 3        # 아우터 가지
 MAX_SHOES_PER_PAIR = 5         # 신발 가지 (T-18)
@@ -28,6 +69,12 @@ MAX_SHAPES_PER_PAIR = 8        # 한 조합에서 만들 형태 수
 MAX_OUTFITS_PER_RUN = 1200     # 색을 입힐 형태 수 전체
 MAX_COLORINGS_PER_SHAPE = 3    # 형태 하나에 입혀 볼 색 조합 수 (색 묶음이 서로 다른 것, T-17)
 MAX_COLOR_NODES_PER_SHAPE = 4000  # 색 찾기에서 훑을 가지 수 상한 (결과 고정용)
+
+# T-85: 현재 상하의를 유지하는 속 아우터 복구 가지. 기존 형태의 예산은 쓰지 않는다.
+INNER_LAYER_RECOVERY = True
+INNER_LAYER_RECOVERY_MAX_OUTERS_PER_PAIR = 3
+INNER_LAYER_RECOVERY_MAX_SHAPES_PER_PAIR = 15
+INNER_LAYER_RECOVERY_MAX_OUTFITS_PER_RUN = 200
 
 # ------------------------------------------------------- 칸 이름 (PRODUCT 8장)
 
@@ -152,6 +199,7 @@ SEARCH_COLOR_NAME = {
 }
 
 DISPLAY_NAME = {
+    # T-100: 01 표시 이름이 공란이거나 없는 이전 자료의 표시/검색 호환 값이다.
     "스타킹 · 타이츠": "스타킹",
     "기모 스타킹 · 타이츠": "기모 스타킹",
     # T-75: '가죽 스니커즈'는 뭘 가리키는지 떠오르지 않는다 (4차 검수 #142).
@@ -210,10 +258,15 @@ RANK_KEYS = (
     "basic",            # 기본템 수 (많을수록 앞 → 음수)
     "point",            # T-40: 포인트 색이 있으면 앞 (같은 조건이면) → 음수
     "warmth",           # T-30: 적당 0 < 조금 벗어남 1 — 다른 기준이 다 같을 때만
+    "outer_priority",   # T-107: 표의 카드/상하의 짝에 한정한 겉 아우터 동점 우선
     "warmth_fit",       # T-50: 목표 한가운데와의 거리 (같은 '적당'끼리 더 딱 맞는 쪽)
     "pair_priority",    # T-82: 표에 적힌 카드별 동점 우선순위 (다른 기준이 모두 같을 때)
     "id",               # 표의 ID (결과 고정용)
 )
+
+# T-102: 대표 선택 뒤 신발만 중복 회피한다. 옷/대안과 일반 정렬은 유지한다.
+SHOE_DIVERSITY_ENABLED = True
+SHOE_DIVERSITY_QUALITY_KEYS = tuple(k for k in RANK_KEYS if k not in ("basic", "id"))
 
 # D-18: **무난한 옷은 맞는 카드에만 앞세운다.** 여러 스타일에 걸친 아이템(= 무난한 옷)이
 # 모든 카드에서 1위로 올라오는 것을 막는다 — 카드 1위에서는 **스타일이 적게 붙은**
@@ -300,6 +353,11 @@ OUTER_TOP_ALLOW_WHEN_COLD = True
 # (01 '기온별 후보'의 '린넨 · 쿨 버전 후보' = `cool_extra_hotter` · `cool_show_at_or_above`).
 # 끄면 겨울 코디가 목표를 넘칠 때 린넨으로 바뀌어 -5℃에 '블랙 린넨 셔츠'가 나온다 (2차 검수 #116).
 COOL_SWAP_NEEDS_TEMP = True
+# T-88: 기존 단일 보정이 실패한 경우에만 아우터·여러 칸을 제한적으로 더 검사한다.
+COOL_RECOVERY_MAX_SWAPS = 2
+COOL_RECOVERY_MAX_VARIANTS = 32
+COOL_RECOVERY_SLOTS = ("top", "bottom", "dress", "outer")
+COOL_DISPLAY_LABEL = "린넨 · 쿨"  # 새 소재 표기 열이 없는 이전 자료와 호환
 
 # T-58: 덧입는 겉 상의(01 '겹쳐 입기'가 '위에')는 기온을 **속 상의 기준**으로 본다.
 # 최저는 속 상의를 따르고 최고는 둘 중 낮은 쪽. 끄면 T-45 그대로(겉 상의 기준)라

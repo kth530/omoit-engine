@@ -11,9 +11,10 @@ def t():
 
 
 def test_items_merged(t):
-    # T-74: 큐롯 · 치마바지(I81) · 겨울 바람막이(I82)를 더해 82개 (12/12 회의)
-    assert len(t.items) == 82
-    assert len(t.items_by_id) == 82
+    # T-96: 아이템을 더해도 원본 변환 데이터의 모든 ID·이름을 색인한다.
+    source = load._read('01_items')['items']
+    assert set(t.items) == {i['name'] for i in source.values()}
+    assert set(t.items_by_id) == set(source)
     mm = t.items["맨투맨"]
     assert mm.id == "I27"
     assert mm.slot == "상의" and mm.slot_code == "top"
@@ -23,6 +24,20 @@ def test_items_merged(t):
     # 히트텍은 스타일이 없다 (코디에 안 넣는다)
     assert t.items["히트텍 · 발열 내의"].styles == ()
     assert t.items["히트텍 · 발열 내의"].slot_code == "underwear"
+
+
+def test_hood_type_is_loaded_from_source(t):
+    """T-98: 분류한 후드와 미분류를 원본 값 그대로 색인한다."""
+    for row in load._read('01_items')['items'].values():
+        assert t.items[row['name']].hood_type == row.get('hood_type')
+
+
+def test_default_card_candidates_are_loaded_from_groups(t):
+    """T-89: 새 우선순위도 스타일 묶음 데이터에서 색인한다."""
+    raw = load._read('02_style_groups')['default_card_candidates']
+    assert t.default_card_candidates == {sex: tuple(cards) for sex, cards in raw.items()}
+    for sex, cards in t.default_card_candidates.items():
+        assert set(cards) <= set(t.cards_for_sex(sex))
 
 
 def test_display_name_and_search(t):
@@ -42,15 +57,96 @@ def test_display_name_and_search(t):
     assert t.items["기모 맨투맨"].search_text("검정") == "블랙 기모 맨투맨"
 
 
+def test_split_shoes_inherit_source_parent_without_new_supply(t):
+    """T-101: 묶음 분리는 원형 날씨/색/성별을 승계하고 선택 후 전용으로 남는다."""
+    parents = ('플랫 · 메리제인', '펌프스 · 뮬')
+    children = [i for i in t.items.values() if i.shoe_parent in parents]
+    assert children
+    for item in children:
+        parent = t.items[item.shoe_parent]
+        assert item.post_shoe_only and item.bundle == parent.name
+        for field in ('temp_min', 'temp_max', 'clo', 'sex', 'styles', 'main_colors',
+                      'sub_colors', 'basic', 'drop_when_wet'):
+            assert getattr(item, field) == getattr(parent, field)
+        assert t.shoes[item.name]['fit'] == t.shoes[parent.name]['fit']
+        assert item.display_label and item.shoe_form
+
+def test_source_display_preserves_internal_identity_and_search(t):
+    """T-100: 표시는 별도이며 원본 키·검색어·성별·묶음은 바꾸지 않는다."""
+    from dataclasses import replace
+
+    for key,row in load._read('01_items')['items'].items():
+        item = t.items_by_id[key]
+        assert item.display_label == row.get('display_label')
+        assert item.name == row['name']
+        assert item.display_name == (row.get('display_label') or
+                                     config.DISPLAY_NAME.get(item.name, item.name))
+        if row.get('display_label'):
+            assert item.search_text('검정') == '블랙 ' + row['search']
+    # 표시와 검색이 다른 원본 사례를 써서 성별 수식어가 검색에서 사라지지 않게 한다.
+    item = t.items_by_id['I92']
+    row = load._read('01_items')['items'][item.id]
+    assert item.display_name != item.search
+    assert item.sex == row['sex'] and item.shoe_parent == row['shoe_parent']
+    assert replace(item, display_label=None).display_name == item.name
+    # 기존 표시 예외도 명시적인 표의 검색어를 덮어쓰지 않아야 한다.
+    legacy = next(i for i in t.items.values() if i.name in config.DISPLAY_NAME
+                  and i.display_label)
+    changed = replace(legacy, search=item.search)
+    assert changed.search_text('검정') == '블랙 ' + item.search
+
+
+def test_missing_display_column_keeps_legacy_loader_behavior(monkeypatch, t):
+    """T-100: 이전 JSON에는 표시 필드가 없어도 기존 이름/표시 예외로 읽힌다."""
+    original = load._read
+
+    def legacy_read(name):
+        """이전 01 JSON처럼 표시 필드만 없는 입력을 돌려준다."""
+        value = original(name)
+        if name == '01_items':
+            value['items'] = {k: {f:v for f,v in i.items() if f != 'display_label'}
+                              for k,i in value['items'].items()}
+        return value
+
+    monkeypatch.setattr(load, '_read', legacy_read)
+    old = load.load.__wrapped__()
+    assert set(old.items) == set(t.items)
+    for item in old.items.values():
+        assert item.display_label is None
+        assert item.display_name == config.DISPLAY_NAME.get(item.name, item.name)
+        assert item.search_text('검정') == '블랙 ' + config.DISPLAY_NAME.get(item.name, item.search)
+
+
+def test_cool_queries_and_display_come_from_item_table(t):
+    """T-88: 여름 데님·냉감 운동복을 린넨으로 검색하지 않고 원본 소재 이름을 표시한다."""
+    from dataclasses import replace
+
+    for item in t.items.values():
+        if not item.has_cool:
+            assert not item.cool_search and not item.cool_label
+            continue
+        assert item.cool_search and item.cool_label
+        assert item.search_text('검정', cool=True) == ' '.join([
+            config.SEARCH_COLOR_NAME.get('검정', '검정'), item.cool_search])
+        assert item.display_for(cool=True) == f'{item.display_name} ({item.cool_label})'
+        assert item.display_for() == item.display_name
+    item = t.items['데님 팬츠']
+    assert item.cool_search != config.COOL_SEARCH_PREFIX + ' ' + item.search
+    legacy = replace(item, cool_search=None, cool_label=None)
+    assert legacy.search_text('네이비', cool=True) == '네이비 ' + config.COOL_SEARCH_PREFIX + ' ' + item.search
+    assert config.COOL_DISPLAY_LABEL in legacy.display_for(cool=True)
+
+
 def test_bands_and_params(t):
     assert len(t.bands) == 11
     assert t.band_for(3)["label"] == "0~4℃"
     assert t.band_for(-30)["label"] == "-12℃ 이하"
     assert t.band_for(40)["label"] == "35℃ 이상"
-    assert t.params["tier2_colder"] == 2
+    # T-111: 로더는 추운 쪽 폭을 고정하지 않고 변환된 표의 설정값 전체를 읽는다.
+    assert t.params == {key: row['value'] for key, row in load._read('01_params')['params'].items()}
     assert t.very_cold_gap_clo == 0.2
-    # M10 · M11 = 경계 기온 밖 · M12 = 일교차 (D-19 · T-67)
-    assert set(t.messages) == {f"M{i}" for i in range(1, 13)}
+    # T-97: M13 추가 후에도 안내 ID와 문구를 원본 변환 데이터 그대로 읽는다.
+    assert t.messages == {row['code']: row for row in load._read('01_messages')['messages']}
 
 
 def test_style_ok_uses_any_ok(t):
@@ -160,3 +256,99 @@ def test_bundle_blocks_similar_items(t):
     # 묶음으로 찾아도 '빼기' · X가 걸린다
     assert t.outer_top_grade("기모 후드 집업", "슬랙스") == "빼기"
     assert t.excluded_together(["기모 트레이닝 · 조거 팬츠", "롱부츠"]) == "X"
+
+
+def test_post_shoe_fields_and_parent_exclusions_are_loaded(t):
+    """T-99: 원형 이름/묶음의 금지와 하의 제한을 새 신발이 우회하지 않는다."""
+    source = load._read('01_items')['items']
+    for row in source.values():
+        item = t.items[row['name']]
+        assert item.post_shoe_only == row['post_shoe_only']
+        assert item.shoe_parent == row['shoe_parent']
+        if not item.post_shoe_only:
+            continue
+        parent = t.items[item.shoe_parent]
+        assert set(t.bundle_names(parent.name)) <= set(t.bundle_names(item.name))
+        for other in t.items:
+            if t.excluded_together([parent.name, other]) == 'X':
+                assert t.excluded_together([item.name, other]) == 'X'
+    assert t.shoe_refinements == tuple(load._read('02_shoe_refinements')['rows'])
+
+
+def test_final_shoe_candidates_and_preferences_load_in_source_order(t, monkeypatch, tmp_path):
+    """T-108: 후보/선호 순서는 표 그대로이며 없는 이전 자료는 빈 후보로 처리한다."""
+    import shutil
+
+    raw = load._read('02_shoe_choices')
+    assert t.shoe_choices == tuple(raw['candidates'])
+    assert t.shoe_preferences == tuple(raw['preferences'])
+    for path in load.BUILD.glob('*.json'):
+        if path.stem != '02_shoe_choices':
+            shutil.copy2(path, tmp_path / path.name)
+    monkeypatch.setattr(load, 'BUILD', tmp_path)
+    legacy = load.load.__wrapped__()
+    assert legacy.shoe_choices == legacy.shoe_preferences == ()
+    assert legacy.items == t.items
+
+
+def test_alternative_card_loads_from_source_and_defaults_for_legacy(t, monkeypatch):
+    """T-105: 전용 카드는 표 그대로 색인하고 이전 JSON은 일반 속성 기본값을 쓴다."""
+    import json
+    from pathlib import Path
+
+    raw = json.loads((Path(__file__).resolve().parents[1] / 'data/build/01_items.json').read_text())['items']
+    assert {i.id: i.alternative_card for i in t.items.values()} == {
+        key: row['alternative_card'] for key, row in raw.items()}
+    original = load._read
+
+    def legacy_read(name):
+        """전용 카드 열만 없던 이전 JSON을 재현한다."""
+        value = original(name)
+        if name == '01_items':
+            value['items'] = {key: {k: v for k, v in row.items() if k != 'alternative_card'}
+                              for key, row in value['items'].items()}
+        return value
+
+    monkeypatch.setattr(load, '_read', legacy_read)
+    legacy = load.load.__wrapped__()
+    assert all(i.alternative_card is None for i in legacy.items.values())
+
+
+def test_main_outer_card_reads_source_and_legacy_defaults(t,monkeypatch):
+    """T-107: 대표 보강은 원본 연결을 읽고 이전 JSON에서는 비활성이다."""
+    raw=load._read('01_items')['items']
+    assert {i.id:i.main_outer_card for i in t.items.values()}=={k:r['main_outer_card'] for k,r in raw.items()}
+    original=load._read
+    def legacy_read(name):
+        """새 연결 열이 없는 이전 자료를 반환한다."""
+        value=original(name)
+        if name=='01_items':value['items']={k:{f:v for f,v in r.items() if f!='main_outer_card'} for k,r in value['items'].items()}
+        return value
+    monkeypatch.setattr(load,'_read',legacy_read)
+    assert all(i.main_outer_card is None for i in load.load.__wrapped__().items.values())
+
+
+def test_summer_top_connections_load_source_and_legacy_defaults(t, monkeypatch):
+    """T-109: 카드·기온 하한·칸 목록은 표를 따르고 이전 자료에서는 비활성이다."""
+    from engine import config
+
+    raw = load._read('01_items')['items']
+    for item in t.items.values():
+        row = raw[item.id]
+        assert item.main_top_card == row['main_top_card']
+        assert item.main_top_min_temp == row['main_top_min_temp']
+        assert item.alternative_diversity_slots == tuple(config.SLOT_CODE[s] for s in row['alternative_diversity_slots'])
+    original = load._read
+
+    def legacy_read(name):
+        """T-109 열이 없는 기존 JSON을 재현한다."""
+        value = original(name)
+        if name == '01_items':
+            fields = {'main_top_card', 'main_top_min_temp', 'alternative_diversity_slots'}
+            value['items'] = {key: {k: v for k, v in row.items() if k not in fields}
+                              for key, row in value['items'].items()}
+        return value
+
+    monkeypatch.setattr(load, '_read', legacy_read)
+    assert all(i.main_top_card is None and i.main_top_min_temp is None
+               and not i.alternative_diversity_slots for i in load.load.__wrapped__().items.values())

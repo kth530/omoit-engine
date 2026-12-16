@@ -51,6 +51,206 @@ def test_rank_keys_match_config(t):
     assert len(s.sort_key) == len(config.RANK_KEYS)
 
 
+def test_pair_outer_priority_is_card_local_and_cannot_override_quality(t):
+    """T-107: 표의 카드/짝만 보온 중앙 거리보다 앞세우고 기존 품질은 먼저 지킨다."""
+    row = next(r for r in t.pairs.values() if r.get('priority_outers'))
+    card = row['outer_priority_cards'][0]
+    name = row['priority_outers'][0]
+    shape = fake(t, row['id'], pieces=[('top', row['top']), ('bottom', row['bottom']), ('outer', name)])
+    hit = scored(t, shape).with_style(card)
+    key = dict(hit.key, outer_priority=0, warmth_fit=0)
+    miss = replace(hit, key=key)
+    hit = replace(hit, key=dict(hit.key, warmth_fit=1))
+    assert hit.sort_key < miss.sort_key
+    worse = replace(hit, key=dict(hit.key, color_challenge=miss.key['color_challenge']+1))
+    assert miss.sort_key < worse.sort_key
+    other = next(c for c in t.card_styles if c not in row['outer_priority_cards'])
+    assert hit.with_style(other).key['outer_priority'] == 0
+    changed_pair = replace(shape, pair_id=next(r['id'] for r in t.pairs.values() if not r.get('priority_outers')))
+    assert scored(t,changed_pair).with_style(card).key['outer_priority'] == 0
+
+
+def test_default_slot_options_respect_table_weather_and_existing_cards(t):
+    """T-89: 순서는 표를 따르고 앞 카드·성별·한파 제한을 유지한다."""
+    from engine import candidates
+
+    for sex in t.default_card_candidates:
+        for temp in (-15, 24):
+            w = weather.read(t, temp_min=temp, temp_max=temp)
+            cands = candidates.collect_with_legwear(t, w, sex=sex)
+            base = rank.choose_slot_styles(t, cands, sex=sex, weather=w)
+            actual = rank.default_slot_options(t, base, sex=sex, weather=w)
+            expected = [card for card in t.default_card_candidates[sex]
+                        if card not in base[:-1] and card in t.cards_for_sex(sex)
+                        and w.temp_min >= config.CARD_MIN_MORNING.get(card, -99)]
+            assert [cards[-1] for cards in actual] == expected
+            assert all(cards[:-1] == base[:-1] for cards in actual)
+
+
+def test_default_card_quality_checks_do_not_force_unfit_replacement(t):
+    """T-89: 적당·태그·가능·아우터 금지 기준을 낮추면서 카드를 바꾸지 않는다."""
+    s = scored(t, fake(t, 'C009')).with_style(t.card_of('캐주얼'))
+    s = replace(s, warmth=replace(s.warmth, outdoor=warmth_mod.OK, indoor=warmth_mod.OK))
+    baseline = [s] * config.OUTFIT_COUNT
+    assert not rank.default_card_rejections(t, baseline, baseline)
+    bad = replace(s, warmth=replace(s.warmth, outdoor=warmth_mod.COLD))
+    assert any('적당' in r for r in rank.default_card_rejections(t, [bad, s, s], baseline))
+    other = next(card for card in t.card_styles
+                 if card not in t.cards_of_item(t.items['맨투맨']))
+    assert any('스타일' in r for r in rank.default_card_rejections(
+        t, [s, s, s.with_style(other)], baseline))
+    possible = replace(s, key=dict(s.key, pair_grade=s.key['pair_grade'] + 1))
+    assert any('가능' in r for r in rank.default_card_rejections(t, [s, s, possible], baseline))
+    blocked = replace(s, outer_top='빼기')
+    assert any('아우터 빼기' in r for r in rank.default_card_rejections(t, [s, s, blocked], baseline))
+
+
+@pytest.fixture
+def alternative_pair(t):
+    """T-86 표의 같은 기본 조거 짝을 T-87 품질·중복 검사에 쓴다."""
+    card = t.card_of("스포티")
+    main = scored(t, fake(t, "C193", pieces=[
+        ("top", t.pairs["C193"]["top"]), ("bottom", t.pairs["C193"]["bottom"])],
+        shoes="러닝화")).with_style(card)
+    other = scored(t, fake(t, "C045", pieces=[
+        ("top", t.pairs["C045"]["top"]), ("bottom", t.pairs["C045"]["bottom"])],
+        shoes="러닝화")).with_style(card)
+    assert main.warmth.outdoor == other.warmth.outdoor == warmth_mod.OK
+    return main, other
+
+
+def test_alternatives_keep_distinct_halfzip_and_collapse_fleece_color_cool(t, alternative_pair):
+    """T-87: 같은 금지용 묶음이어도 반지퍼는 별도 형태, 기모·색·쿨은 같은 상하의다."""
+    main, other = alternative_pair
+    assert main.outfit.by_slot("top")[0].item.bundle == other.outfit.by_slot("top")[0].item.bundle
+    assert rank.body_key(t, main.outfit) != rank.body_key(t, other.outfit)
+    row = t.pairs[other.outfit.pair_id]
+    fleece = next(t.items[name] for name in row["fleece_pairs"] if t.items[name].slot_code == "top")
+    pieces = tuple(replace(p, item=fleece, cool=True) if p.slot == "top" else p
+                   for p in other.outfit.pieces)
+    variant = replace(other, outfit=replace(other.outfit, pieces=pieces,
+                                            colors=tuple("검정" for _ in pieces)))
+    assert rank.body_key(t, variant.outfit) == rank.body_key(t, other.outfit)
+    got = rank.pick_alternatives(t, [main, other, variant], [main], limit=2)
+    assert len(got[0]) == 1
+    assert got[0][0].outfit == other.outfit
+    assert any("T-87" in r for r in got[0][0].reasons)
+
+
+@pytest.mark.parametrize("key", config.ALTERNATIVE_QUALITY_KEYS)
+def test_alternatives_do_not_relax_quality_to_fill_slots(t, alternative_pair, key):
+    """T-87: 2순위·등급·주의·색 도전·필요 아우터를 악화시켜 개수를 채우지 않는다."""
+    main, candidate = alternative_pair
+    assert rank.pick_alternatives(t, [candidate], [main], limit=2)[0]
+    worse = replace(candidate, key=dict(candidate.key, **{key: main.key[key] + 1}))
+    assert rank.pick_alternatives(t, [worse], [main], limit=2) == [[]]
+
+
+@pytest.fixture
+def basic_overlay_pair(t):
+    """T-94: 실제 S45와 C079 등급을 쓰는 카디건 대표·뷔스티에 대안이다."""
+    card = t.card_of("페미닌")
+    pair = t.pairs["C079"]
+    row = next(r for r in t.top_layer
+               if r["inner"] == pair["top"] and r["outer_item"] == "뷔스티에")
+    main = fake(t, pair["id"], grade=pair["grade"], pieces=[
+        ("top", pair["top"]), ("bottom", pair["bottom"]), ("outer", "카디건")],
+        shoes="가죽 스니커즈", colors=("아이보리", "검정", "차콜", "검정"))
+    layered = fake(t, pair["id"], grade=pair["grade"], pieces=[
+        ("top", pair["top"]), ("bottom", pair["bottom"]), ("top", row["outer_item"])],
+        shoes="플랫 · 메리제인", colors=("아이보리", "검정", "그레이", "검정"))
+    layered = replace(layered, top_layer_grade=row["grade"], pieces=tuple(
+        replace(p, role="top2") if p.item.name == row["outer_item"] else p
+        for p in layered.pieces))
+    return scored(t, main, temp=21).with_style(card), scored(t, layered, temp=21).with_style(card)
+
+
+def test_basic_overlay_alternative_keeps_actual_unrated_outer_key(t, basic_overlay_pair):
+    """T-94: 비교 대상만 제외하며 아우터 없음의 실제 판정·정렬 값은 바꾸지 않는다."""
+    main, candidate = basic_overlay_pair
+    key = dict(candidate.key)
+    assert candidate.outer_top is None and main.outer_top == "기본"
+    assert candidate.key["outer_top"] > main.key["outer_top"]
+    assert not rank.alternative_quality_rejections(candidate, main)
+    got = rank.pick_alternatives(t, [candidate], [main], limit=2)
+    assert got[0] and got[0][0].outfit == candidate.outfit
+    assert got[0][0].key == key == candidate.key
+    assert any("비교 대상 아님 (T-94)" in r for r in got[0][0].reasons)
+
+
+@pytest.mark.parametrize("key", [k for k in config.ALTERNATIVE_QUALITY_KEYS if k != "outer_top"])
+def test_basic_overlay_still_rejects_other_quality_drops(t, basic_overlay_pair, key):
+    """T-94: 기본 덧입기라도 등급·색·비·기온·필요 아우터 누락은 완화하지 않는다."""
+    main, candidate = basic_overlay_pair
+    worse = replace(candidate, key=dict(candidate.key, **{key: main.key[key] + 1}))
+    assert key in rank.alternative_quality_rejections(worse, main)
+    assert rank.pick_alternatives(t, [worse], [main], limit=2) == [[]]
+
+
+def test_outer_comparison_exception_is_limited_to_basic_overlay(t, basic_overlay_pair):
+    """T-94: 가능 덧입기·단독 상의·아우터 있는 미기재 조합에는 예외를 쓰지 않는다."""
+    main, candidate = basic_overlay_pair
+    with_outer = replace(candidate.outfit, pieces=candidate.outfit.pieces + (
+        outfit_mod.Piece(slot="outer", item=t.items["카디건"]),))
+    single = replace(candidate.outfit, top_layer_grade=None)
+    possible = replace(candidate.outfit, top_layer_grade="가능")
+    for changed in (with_outer, single, possible):
+        assert "outer_top" in rank.alternative_quality_rejections(
+            replace(candidate, outfit=changed), main)
+    assert "outer_top" in rank.alternative_quality_rejections(
+        replace(candidate, outer_top="가능"), main)
+    for changed in (replace(candidate, outer_top="빼기"),
+                    replace(candidate, warmth=replace(candidate.warmth, outdoor=warmth_mod.COLD)),
+                    replace(candidate, piece_cards=tuple(frozenset() for _ in candidate.piece_cards))):
+        assert rank.pick_alternatives(t, [changed], [main], limit=2) == [[]]
+
+
+def test_alternative_body_key_ignores_hidden_top_and_outer_changes(t, alternative_pair):
+    """T-87: 속 상의·겉옷만 바꿔 같은 상하의를 대안 두 개로 세지 않는다."""
+    _main, candidate = alternative_pair
+    top = candidate.outfit.by_slot("top")[0]
+    lower = candidate.outfit.by_slot("bottom")[0]
+    layered = replace(candidate.outfit, pieces=(
+        replace(top, role="top2"),
+        outfit_mod.Piece(slot="top", role="top", item=t.items["셔츠"]), lower))
+    with_outer = replace(layered, pieces=layered.pieces + (
+        outfit_mod.Piece(slot="outer", item=t.items["블레이저"]),))
+    assert rank.body_key(t, candidate.outfit) == rank.body_key(t, layered)
+    assert rank.body_key(t, layered) == rank.body_key(t, with_outer)
+
+
+def test_alternatives_reject_thermal_style_and_blocked_pairs(t, alternative_pair):
+    """T-87: 적당·카드·빼기 조건은 대표 추천의 완화 순서와 독립적으로 지킨다."""
+    main, candidate = alternative_pair
+    invalid = [replace(candidate, warmth=replace(candidate.warmth, outdoor=warmth_mod.COLD)),
+               replace(candidate, warmth=replace(candidate.warmth, indoor=warmth_mod.HOT)),
+               replace(candidate, outer_top="빼기"),
+               replace(candidate, piece_cards=tuple(frozenset() for _ in candidate.piece_cards))]
+    card = main.slot_style
+    wrong_inner = next(i for i in t.items.values()
+                       if i.slot_code == "outer" and card not in t.cards_of_item(i))
+    invalid.append(replace(candidate,
+                           outfit=replace(candidate.outfit, pieces=candidate.outfit.pieces + (
+                               outfit_mod.Piece(slot="outer", role="outer2", item=wrong_inner),)),
+                           piece_cards=candidate.piece_cards + (frozenset(t.cards_of_item(wrong_inner)),)))
+    for s in invalid:
+        assert rank.pick_alternatives(t, [s], [main], limit=2) == [[]]
+
+
+def test_alternatives_keep_first_card_layer_and_point_restrictions(t, alternative_pair, monkeypatch):
+    """T-87: 첫 카드의 멋 레이어드·포인트·두 겹 등급 제한을 대안에서도 양보하지 않는다."""
+    main, candidate = alternative_pair
+    monkeypatch.setattr(config, "STYLE_LAYER_NOT_FIRST", True)
+    monkeypatch.setattr(config, "POINT_WHERE", "tail")
+    variants = [replace(candidate, outfit=replace(candidate.outfit, style_layered=True)),
+                replace(candidate, outfit=replace(candidate.outfit, point_color=next(iter(t.colors)))),
+                replace(candidate, outfit=replace(candidate.outfit, top_layer_grade="가능"))]
+    for s in variants:
+        assert rank.pick_alternatives(t, [s], [main], limit=2) == [[]]
+        # 둘째 카드는 원래 첫 자리 전용 제한을 받지 않는다.
+        assert rank.pick_alternatives(t, [s], [main, main], limit=2)[1]
+
+
 def test_basic_beats_possible(t):
     a = scored(t, fake(t, "C009", grade="기본"))
     b = scored(t, fake(t, "C033", grade="가능"))
@@ -61,7 +261,7 @@ def test_basic_beats_possible(t):
 def test_warmth_is_the_last_rank_key(t):
     """T-28 · T-30 · T-50: 따뜻함은 먼저 거르는 조건이고, 정렬에서는 맨 뒤(ID 바로 앞)."""
     assert config.RANK_KEYS[0] == "pair_grade"
-    assert config.RANK_KEYS[-4:] == ("warmth", "warmth_fit", "pair_priority", "id")
+    assert config.RANK_KEYS[-5:] == ("warmth", "outer_priority", "warmth_fit", "pair_priority", "id")
     w_cold = weather.read(t, temp_min=5, temp_max=5)
     cold = rank.score(t, fake(t, "C009", grade="기본"),
                       warmth_mod.judge(t, w_cold, fake(t, "C009")), wet=False)
@@ -677,7 +877,11 @@ def test_claim_order_lets_scarce_styles_pick_first(t):
     from engine import candidates
     w = weather.read(t, temp_min=14, temp_max=18)
     cands = candidates.collect_with_legwear(t, w, sex="여성")
-    styles = (t.card_of("캐주얼"), "깔끔")
+    # T-111: 후보 폭이 바뀌면 특정 두 카드의 공급이 같아질 수 있어 표에서 차이가 있는 둘을 고른다.
+    by_style = {style: sum(style in t.cards_of_item(c.item) for c in cands['outer'])
+                for style in t.cards_for_sex('여성')}
+    available = {style: count for style, count in by_style.items() if count}
+    styles = (max(available, key=available.get), min(available, key=available.get))
     # 어느 쪽이 아우터가 적은지는 표에서 읽는다 (태그가 바뀌면 따라가게)
     supply = [sum(1 for c in cands["outer"] if style in t.cards_of_item(c.item))
               for style in styles]
@@ -781,3 +985,42 @@ def test_table_card_priority_only_breaks_complete_ties(t):
     assert not any("T-82" in reason for reason in wanted.with_style(another).reasons)
     worse = replace(wanted, key=dict(wanted.key, pair_grade=1))
     assert plain.sort_key < worse.sort_key
+
+
+def test_card_layer_extension_preserves_existing_order_and_other_cards(t, monkeypatch):
+    """T-104: 새 후보가 앞서도 기존 대안을 우선 보존하고 대상 카드 빈 자리만 채운다."""
+    w = weather.read(t, temp_min=14, temp_max=18)
+    pair_id = next(k for k, p in t.pairs.items()
+                   if p.get('top') == '셔츠' and p.get('bottom') == '코튼 팬츠 · 치노')
+
+    def scored(top, role=''):
+        """표의 상하의/기본 두 겹으로 검사할 코디를 만든다."""
+        parts = (outfit_mod.Piece('top', t.items['셔츠']),
+                 outfit_mod.Piece('top', t.items[top], role=role),
+                 outfit_mod.Piece('bottom', t.items['코튼 팬츠 · 치노']),
+                 outfit_mod.Piece('shoes', t.items['가죽 스니커즈']))
+        outfit = outfit_mod.Outfit(pair_id, parts, t.pairs[pair_id]['grade'],
+                                  colors=('흰색', '검정', '검정', '검정'))
+        return rank.score(t, outfit, warmth_mod.judge(t, w, outfit), wet=False,
+                          outer_need=w.outer_need).with_style(config.PREPPY_LAYER_CARD)
+
+    main = scored('카디건', 'top2')
+    existing = scored('두꺼운 니트', 'top2')
+    added = scored('니트 베스트', 'top2')
+    other = existing.with_style(t.card_of('캐주얼'))
+    groups = [[existing], [other]]
+
+    def ranked_new_first(*args, **kwargs):
+        """새 후보가 기존 후보보다 앞에 정렬되는 경우를 재현한다."""
+        return [[added, existing], [added, other]]
+
+    monkeypatch.setattr(rank, 'pick_alternatives', ranked_new_first)
+    after = rank.extend_card_alternatives(t, [], [added], [main, other], groups,
+                                          card=config.PREPPY_LAYER_CARD, limit=2)
+    assert after[0][0] is existing
+    assert after[0][1].outfit == added.outfit
+    assert after[1] == groups[1]
+    assert groups == [[existing], [other]]
+    full = rank.extend_card_alternatives(t, [], [added], [main, other], groups,
+                                         card=config.PREPPY_LAYER_CARD, limit=1)
+    assert full == groups
