@@ -14,8 +14,10 @@
 2. `docs/engine-design.md`: 엔진이 하는 일과 처리 순서
 3. `docs/DECISIONS.md`: 정해진 것. 엑셀 밖에서 정한 결정도 여기 있다
 4. `docs/OPEN_QUESTIONS.md`: 아직 안 정한 것
-5. `docs/NEXT.md`: 지금 상태 · 이어서 할 일 · 앞선 작업에서 알게 된 주의점
-6. `data/source/`의 엑셀 4개: 각 파일의 '안내' 시트를 먼저 읽는다
+5. `docs/NEXT.md`: 지금 상태 · 이어서 할 일
+   - **`NEXT.md`는 지금 상태와 다음 할 일만 짧게 유지하고, 끝난 기록은 지운다** (이력은 git · 결정은 `DECISIONS.md` · 걸렸던 것은 `docs/LESSONS.md`).
+6. `docs/LESSONS.md`: 작업하다 한 번 걸렸던 것 — 새 작업 전에 해당 묶음을 훑는다
+7. `data/source/`의 엑셀 4개: 각 파일의 '안내' 시트를 먼저 읽는다
 
 노션은 읽지 않는다. 필요한 내용은 `docs/`에 옮겨 두었고, 노션과 다르면 `docs/`가 최신이다.
 
