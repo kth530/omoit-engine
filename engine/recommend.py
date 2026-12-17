@@ -568,21 +568,29 @@ def _complete_base_tee(tables: Tables, request: Request, weather: weather_mod.We
         raise ValueError('기본 속티 외 색 구성이 기존 색 규칙을 충족하지 않는다')
     after = warmth_mod.judge(tables, weather, completed)
     allowed = warmth_mod.base_tee_heat_allowed(scored.warmth, after, added_clo)
-    if not allowed and not warmth_mod.wearable(after, weather):
-        raise ValueError('기본 속티 보완 후 착용 가능한 따뜻함 범위를 벗어났다')
+    # D-22: 표가 요구한 속티는 빼지 않는다. 그래서 더워지면 코디를 유지하고 **실제 판정과
+    # 안내**를 남긴다. 전에는 여기서 ValueError를 올려 추천 한 벌 때문에 요청 전체가 죽었다
+    # (`docs/d22-investigation.md` 실험 P8에서 재현). 추가분 이내의 좁은 예외(T-97)와는
+    # 구분해 기록한다 — 이쪽은 **속티 전에 이미 벗어나 있던 양까지 더해진** 경우다.
+    beyond_added = not allowed and not warmth_mod.wearable(after, weather)
     messages = after.messages
     if allowed:
         messages = tuple(m for m in messages if m != config.BASE_TEE_REPLACED_HEAT_MESSAGE)
         messages += (config.BASE_TEE_HEAT_MESSAGE,)
         after = replace(after, messages=messages)
+    elif beyond_added and config.BASE_TEE_HEAT_MESSAGE not in messages:
+        # 실제 더움 · 실내 더움 안내(M3 · M4)는 지우지 않고 속티 때문임을 덧붙인다.
+        after = replace(after, messages=messages + (config.BASE_TEE_HEAT_MESSAGE,))
     selection_key = dict(scored.key)
     key = dict(scored.key, color_challenge=checked[1],
                warmth=warmth_mod.warmth_rank(after, heattech_gap=tables.very_cold_gap_clo),
                warmth_fit=warmth_mod.warmth_fit(after))
     data = {
         'selection_rank_key': selection_key, 'added_clo': added_clo,
-        'heat_allowance': allowed,
-        'excess_clo': after.off_by if allowed else 0.0,
+        'heat_allowance': allowed or beyond_added,
+        'excess_clo': after.off_by if allowed or beyond_added else 0.0,
+        # T-97의 추가분 이내 예외인지, 그 범위를 넘어 유지한 것인지 (D-22)
+        'beyond_added_clo': beyond_added,
         'color_pc_exception': True,
     }
     reasons = tuple(r for r in scored.reasons if not r.startswith((
@@ -592,6 +600,9 @@ def _complete_base_tee(tables: Tables, request: Request, weather: weather_mod.We
         reasons += ("기본 속티 포함 야외 · 실내 따뜻함 모두 '적당' (T-97)",)
     if allowed:
         reasons += ('기본 속티 추가분 때문에만 야외 상한 초과: 실제 더움 판정·M13 안내로 보존 (T-97)',)
+    elif beyond_added:
+        reasons += ('표가 요구한 기본 속티를 유지하되 추가분 이내를 넘어섰다: '
+                    '실제 따뜻함 판정·안내를 그대로 남긴다 (D-22)',)
     return replace(scored, outfit=completed, warmth=after, key=key,
                    reasons=reasons, base_tee_completion=data)
 

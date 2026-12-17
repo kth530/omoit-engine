@@ -5,7 +5,7 @@ from dataclasses import replace
 import pytest
 
 from engine import config, load, outfit as outfit_mod, rank, warmth, weather
-from engine.recommend import Request, recommend, _refine_inner_layers
+from engine.recommend import Request, recommend, _complete_base_tee, _refine_inner_layers
 
 BANDS = [(-15, -10), (-5, 2), (2, 6), (6, 10), (10, 13), (14, 18),
          (18, 21), (21, 24), (24, 28), (29, 33), (36, 39)]
@@ -1313,3 +1313,116 @@ def test_sporty_bottom_keeps_existing_required_tee_heat_allowance(t, monkeypatch
         tee = next(p for p in outfit['items'] if p.get('role') == config.BASE_TEE_ROLE)
         assert tee['color'] == next(i.base_tee_color for i in t.items.values()
                                     if i.name in {p['item'] for p in outfit['items']} and i.base_tee)
+
+
+def _first_base_tee_overshoot(t):
+    """속티를 더하면 착용 가능한 범위를 벗어나는 첫 사례를 01 · 02 표에서 찾는다.
+
+    (조합 ID, 아침 최저)를 돌려준다. 손으로 적은 사례가 아니라 표에서 고른 것이라
+    기온 · clo가 바뀌면 다른 줄이 잡힌다.
+    """
+    hosts = {i.name: i for i in t.items.values()
+             if i.base_tee and i.base_tee_when == config.BASE_TEE_ALWAYS}
+    for pair in t.pairs.values():
+        host, bottom = hosts.get(pair['top']), t.items.get(pair['bottom'])
+        if host is None or bottom is None:
+            continue
+        for temp_min in range(-12, 34):
+            w = weather.read(t, temp_min=temp_min, temp_max=temp_min + 3)
+            model = outfit_mod.Outfit(pair['id'], (
+                outfit_mod.Piece('top', host), outfit_mod.Piece('bottom', bottom)),
+                pair['grade'], colors=(host.main_colors[0], bottom.main_colors[0]))
+            before = warmth.judge(t, w, model)
+            if not warmth.wearable(before, w):
+                continue                   # 애초에 못 입는 코디는 선택되지 않는다
+            completed, added = outfit_mod.add_base_tee(t, w, model, sex='공용')
+            if completed is model or not added:
+                continue
+            after = warmth.judge(t, w, completed)
+            if (not warmth.base_tee_heat_allowed(before, after, added)
+                    and not warmth.wearable(after, w)):
+                return model, w, added
+    raise AssertionError('표에 이 경로를 타는 사례가 없다 — 기온 · clo가 바뀌었는지 본다')
+
+
+def test_base_tee_overshoot_keeps_the_tee_and_reports_real_warmth(t):
+    """D-22: 속티를 더해 착용 가능한 범위를 벗어나도 속티를 붙인 채 유지하고 안내한다.
+
+    표가 '항상' 요구한 속티는 빼지 않는다. 전에는 여기서 ValueError가 올라와 추천
+    요청 전체가 죽었다 (`docs/d22-investigation.md` 실험 P8). 코디는 유지하고
+    **실제 따뜻함 판정**과 M13 안내를 남기며, T-97의 추가분 이내 예외와는 구분해 적는다.
+    """
+    model, w, added = _first_base_tee_overshoot(t)
+    scored = rank.score(t, model, warmth.judge(t, w, model), wet=False)
+    request = Request(int(w.temp_min), int(w.temp_max), '여성', '중간 피부', '모름')
+
+    kept = _complete_base_tee(t, request, w, scored)          # 예외가 나면 안 된다
+
+    host = next(p.item for p in model.pieces if p.item.base_tee)
+    tee = next(p for p in kept.outfit.pieces if p.role == config.BASE_TEE_ROLE)
+    assert tee.item.name == host.base_tee                     # 속티를 뺀 것이 아니다
+    assert tee.item.clo == added
+    assert kept.outfit.item_names != scored.outfit.item_names
+
+    # 판정은 실제 값 그대로 — 더움을 '적당'으로 덮지 않는다.
+    assert kept.warmth.outdoor == warmth.HOT
+    assert kept.warmth.outdoor_clo == round(scored.warmth.outdoor_clo + added, 4)
+    assert kept.warmth.off_by > added                         # 속티 추가분만으로는 설명 안 됨
+    assert config.BASE_TEE_HEAT_MESSAGE in kept.warmth.messages
+    assert config.BASE_TEE_REPLACED_HEAT_MESSAGE in kept.warmth.messages   # M3도 남는다
+
+    completion = kept.base_tee_completion
+    assert completion['beyond_added_clo'] and completion['heat_allowance']
+    assert completion['added_clo'] == added
+    assert completion['excess_clo'] == kept.warmth.off_by
+    assert completion['selection_rank_key'] == scored.key
+    assert kept.key['warmth'] == warmth.warmth_rank(
+        kept.warmth, heattech_gap=t.very_cold_gap_clo)
+    assert any('D-22' in reason for reason in kept.reasons)
+
+
+def test_base_tee_within_added_clo_stays_the_narrow_t97_exception(t):
+    """T-97: 추가분 이내로만 넘친 경우는 예전처럼 좁은 예외로 적고 M3를 M13으로 바꾼다."""
+    host = next(i for i in t.items.values()
+                if i.base_tee and i.base_tee_when == config.BASE_TEE_ALWAYS)
+    pair = next(row for row in t.pairs.values() if row['top'] == host.name)
+    bottom = t.items[pair['bottom']]
+    w = weather.read(t, temp_min=21, temp_max=24)
+    model = outfit_mod.Outfit(pair['id'], (
+        outfit_mod.Piece('top', host), outfit_mod.Piece('bottom', bottom)), pair['grade'],
+        colors=(host.main_colors[0], bottom.main_colors[0]))
+    scored = rank.score(t, model, warmth.judge(t, w, model), wet=False)
+    kept = _complete_base_tee(t, Request(21, 24, '여성', '중간 피부', '모름'), w, scored)
+    completion = kept.base_tee_completion
+    assert completion is not None and not completion['beyond_added_clo']
+    if completion['heat_allowance']:
+        assert config.BASE_TEE_REPLACED_HEAT_MESSAGE not in kept.warmth.messages
+        assert config.BASE_TEE_HEAT_MESSAGE in kept.warmth.messages
+        assert 0 < completion['excess_clo'] <= completion['added_clo']
+
+
+def test_hot_alternatives_do_not_break_the_whole_request(t, monkeypatch):
+    """T-97: 더운 대안이 들어와도 속티 보완이 요청 전체를 죽이지 않는다.
+
+    `docs/d22-investigation.md` 실험 P8의 재현 경로다. 7단계 대안 판정에서 따뜻함
+    조건만 빼면 더운 후보가 대안으로 뽑히고, 그 대안의 속티 보완이 착용 가능한 범위를
+    벗어난다. 전에는 그때 ValueError가 올라와 **추천 요청 전체가 죽었다.**
+    검수 상황 19 · 21(21~26℃ 여성)이 그 입력이다.
+    """
+    original = rank._alternative_allowed
+
+    def without_warmth_gate(tables, candidate, main, *, first):
+        """따뜻함만 '적당'으로 본 사본으로 기존 판정을 부른다 (다른 조건은 그대로)."""
+        judged = replace(candidate.warmth, outdoor=warmth.OK, indoor=warmth.OK)
+        return original(tables, replace(candidate, warmth=judged), main, first=first)
+
+    monkeypatch.setattr(rank, '_alternative_allowed', without_warmth_gate)
+    for request in (Request(21, 24, '여성', '밝은 피부', '모름', styles=(t.card_of('프레피'),)),
+                    Request(21, 26, '여성', '중간 피부', '모름',
+                            styles=(t.card_of('고프코어'),), wet=True)):
+        result = recommend(request, t,
+                           alternatives_per_card=config.MAX_ALTERNATIVES_PER_CARD)
+        assert len(result['outfits']) == config.OUTFIT_COUNT
+        assert len(result['alternatives']) == config.OUTFIT_COUNT
+        for outfit in result['outfits']:
+            assert outfit['warmth']['outdoor'] == outfit['warmth']['indoor'] == '적당'
