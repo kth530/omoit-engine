@@ -78,12 +78,17 @@ class Item:
         return self.cool_delta is not None
 
     def search_text(self, color: str, *, cool: bool = False) -> str:
-        """색 + 01의 소재별 검색어. 새 열이 없으면 기존 린넨 접두어로 호환 (T-10·T-88).
+        """무신사 검색어 = 표준 색 필터 + 소재별/기본 검색어. 린넨 · 쿨이면 소재별 검색어 또는 '린넨' (T-10 · T-58 ⑬ · T-86 · T-88).
 
-        색 이름은 검색할 때만 바꿔 쓴다 (`config.SEARCH_COLOR_NAME`, T-58 ⑬) —
-        표의 색 이름을 바꾸면 03 · 04 판정이 전부 따라 움직인다.
+        화면 표시(display · color)는 원본 37색명을 유지하고, 검색 쿼리만 MUSINSA_COLOR_MAP으로
+        매핑한다. 단 데님 아이템의 연청 · 중청 · 진청은 기존 검색어 표기를 유지한다.
         """
-        parts = [config.SEARCH_COLOR_NAME.get(color, color)]
+        if "데님" in self.name and color in config.DENIM_SEARCH_KEEP_COLORS:
+            query_color = color
+        else:
+            query_color = config.MUSINSA_COLOR_MAP.get(
+                color, config.SEARCH_COLOR_NAME.get(color, color))
+        parts = [query_color]
         if cool and self.cool_search:
             return " ".join(parts + [self.cool_search])
         if cool:
@@ -135,6 +140,7 @@ class Tables:
     pc_skin: dict[str, dict[str, str]]
     pc_rules: dict[str, str]
 
+    color_grade_by_context: dict[tuple[str, str], dict[frozenset, str]] = field(default_factory=dict)
     # T-66: 카드에 쓰는 스타일 묶음 (02 '스타일 묶음' · '묶음 궁합')
     card_styles: tuple[str, ...] = ()          # 묶음 7개 (표 순서)
     group_of: dict[str, str] = field(default_factory=dict)      # 스타일 13 → 묶음
@@ -148,7 +154,6 @@ class Tables:
     shoe_refinements: tuple[dict, ...] = ()  # T-99: 기준 신발＋카드의 선택 후 세분화 순서
     shoe_choices: tuple[dict, ...] = ()  # T-108: 최종 신발 복수 후보, 표 순서가 동점 순서
     shoe_preferences: tuple[dict, ...] = ()  # T-108: 카드/조건 칸/아이템·묶음 선호
-
     meta: dict = field(default_factory=dict)
 
     # -------------------------------------------------- 자주 쓰는 조회
@@ -209,16 +214,22 @@ class Tables:
         """카드 묶음끼리의 궁합 ('묶음 궁합' 7 × 7). 표에 없으면 None."""
         return (self.group_fit.get(a, {}) or {}).get(b)
 
-    def pair_grade(self, color_a: str, color_b: str) -> str | None:
+    def pair_grade(self, color_a: str, color_b: str, *,
+                   sex: str | None = None, season: str | None = None) -> str | None:
         """색 두 개의 짝 판정 (추천 · 도전 · 보류 · 금지). 판정이 없으면 None.
 
-        같은 색끼리는 03 '최종 조합표'의 대각선이 '—'라서 None이다 — 한 벌에 같은 색을
-        여러 칸에 쓰는 것은 R7(톤온톤)이 따로 판정한다.
+        T-86: sex · season 문맥이 넘어오고 03 by_context에 해당 문맥이 있으면
+        문맥 판정을 우선 조회하고, 없으면 기본 판정(color_grade)을 돌려준다.
         """
         if color_a == color_b:
             # 03 '최종 조합표'의 대각선은 '—' (판정 없음). R7이 따로 판정한다.
             return None
-        return self.color_grade.get(frozenset({color_a, color_b}))
+        pair_key = frozenset({color_a, color_b})
+        if sex and season:
+            ctx = self.color_grade_by_context.get((sex, season))
+            if ctx is not None and pair_key in ctx:
+                return ctx[pair_key]
+        return self.color_grade.get(pair_key)
 
     def style_ok(self, styles_a, styles_b) -> str | None:
         """두 아이템의 스타일 중 하나라도 OK로 이어지면 OK (D-03).
@@ -348,6 +359,17 @@ def load() -> Tables:
     for row in color_pairs["pairs"]:
         color_grade[frozenset({row["color_a"], row["color_b"]})] = row["grade"]
 
+    color_grade_by_context: dict[tuple[str, str], dict[frozenset, str]] = {}
+    for ctx_key, ctx_map in color_pairs.get("by_context", {}).items():
+        if "|" not in ctx_key:
+            continue
+        ctx_sex, ctx_season = ctx_key.split("|", 1)
+        bucket: dict[frozenset, str] = {}
+        for pair_str, grade in ctx_map.items():
+            a, b = pair_str.split("|", 1)
+            bucket[frozenset({a, b})] = grade
+        color_grade_by_context[(ctx_sex, ctx_season)] = bucket
+
     conditions = _read("03_conditions")["rows"]
     color_direction: dict[frozenset, dict | None] = {}
     for row in conditions:
@@ -404,6 +426,7 @@ def load() -> Tables:
         pc_season=_read("04_season")["grid"],
         pc_skin=_read("04_skin")["grid"],
         pc_rules={r["code"]: r["text"] for r in _read("04_rules")["rules"]},
+        color_grade_by_context=color_grade_by_context,
         bottom_shoes=tuple(_read("02_bottom_shoes")["rows"])
         if (BUILD / "02_bottom_shoes.json").exists() else (),
         additional_outfits=tuple(_read("02_additional_outfits")["rows"])

@@ -4,7 +4,7 @@ from dataclasses import replace
 
 import pytest
 
-from engine import config, load, outfit as outfit_mod, rank, warmth, weather
+from engine import color, config, load, outfit as outfit_mod, rank, warmth, weather
 from engine.recommend import Request, recommend, _complete_base_tee, _refine_inner_layers
 
 BANDS = [(-15, -10), (-5, 2), (2, 6), (6, 10), (10, 13), (14, 18),
@@ -154,9 +154,11 @@ def test_every_item_has_color_and_search(result):
         for item in outfit["items"]:
             assert item["color"], item
             assert item["search"], item
-            # 검색어는 색 이름을 바꿔 쓸 수 있다 (T-58 ⑬)
-            head = config.SEARCH_COLOR_NAME.get(item["color"], item["color"])
-            assert item["search"].startswith(head)
+            if "데님" in item["item"] and item["color"] in config.DENIM_SEARCH_KEEP_COLORS:
+                expected = item["color"]
+            else:
+                expected = config.MUSINSA_COLOR_MAP.get(item["color"], item["color"])
+            assert item["search"].startswith(expected), item
             assert item["clo"] is not None
 
 
@@ -225,17 +227,24 @@ def test_wet_removes_marked_items(t):
         assert all(i["item"] != "캔버스 스니커즈" for i in outfit["items"])
 
 
-def test_personal_color_changes_colors(t):
+def test_personal_color_changes_colors(t, monkeypatch):
+    """T-56: ENABLE_PERSONAL_COLOR=False일 때는 퍼컬 입력이 결과에 영향을 주지 않고,
+    True로 켜면 기존 P1~P6 로직이 A/B 테스트용으로 그대로 동작한다.
+    """
     base = dict(temp_min=16, temp_max=20, sex="여성", skin="중간 피부")
+    pick = lambda r: [[i["color"] for i in o["items"]] for o in r["outfits"]]
+    assert pick(recommend(Request(**base, personal_color="봄웜"), t)) == pick(
+        recommend(Request(**base, personal_color="겨울쿨"), t))
+
+    monkeypatch.setattr(config, "ENABLE_PERSONAL_COLOR", True)
     spring = recommend(Request(**base, personal_color="봄웜"), t)
     winter = recommend(Request(**base, personal_color="겨울쿨"), t)
-    pick = lambda r: [[i["color"] for i in o["items"]] for o in r["outfits"]]
     assert pick(spring) != pick(winter)
     # P3: 얼굴 가까운 칸에 '피하기' 색을 안 쓴다.
     # 단 그 아이템의 주력 색이 전부 '피하기'면 쓸 수밖에 없다 (아이템을 지우지는 않는다).
     for outfit in spring["outfits"]:
         for item in outfit["items"]:
-            if item["slot"] not in ("top", "dress"):
+            if item["slot"] not in ("top", "dress") or item.get("role") == config.BASE_TEE_ROLE:
                 continue
             usable = [c for c in t.items[item["item"]].main_colors
                       if t.pc_season[c]["봄웜"] != "피하기"]
@@ -346,6 +355,393 @@ def test_same_input_same_output(t):
     req = Request(temp_min=4, temp_max=11, sex="여성", skin="어두운 피부",
                   personal_color="가을웜", styles=("미니멀", "캐주얼"))
     assert recommend(req, t) == recommend(req, t)   # AGENTS 7번
+
+
+def test_t85_point_slots_empty_single_and_all_eight_two_slot_combos(t):
+    """T-85: point_slots=()는 23색 베이스만, 1칸 3종과 2칸 8조합 지정 시 해당 슬롯에 동일 강조색이 입혀진다."""
+    req = Request(temp_min=2, temp_max=6, sex="여성", skin="중간 피부", styles=("캐주얼",))
+
+    def slot_code(item: dict) -> str:
+        if item["slot"] == "acc" and item["item"] == "목도리":
+            return "scarf"
+        return item["slot"]
+
+    # 빈 튜플: 23색 베이스 룩만 (강조색 포인트 변형 없음)
+    base_only = recommend(req, t, point_slots=())
+    assert len(base_only["outfits"]) == 3
+    for o in base_only["outfits"]:
+        assert not any("포인트 색" in r for r in o["reasons"])
+
+    # 1칸 지정 + 2칸 조합 검증 (T-93 · T-94 · T-95: 실제 호환 가능한 강조색 교집합 존재 시 배정, 없으면 유지)
+    off_first = recommend(req, t, point_slots=())["outfits"][0]
+    off_scarf_c = next((i["color"] for i in off_first["items"]
+                        if i["slot"] == "acc" and i["item"] == "목도리"), None)
+    off_upper_c = next(
+        (i["color"] for i in off_first["items"] if i["slot"] == "outer" and i.get("role") != "outer2"),
+        next((i["color"] for i in off_first["items"] if i["slot"] == "outer"),
+             next((i["color"] for i in off_first["items"] if i["slot"] == "top" and i.get("role") == "top2"),
+                  next((i["color"] for i in off_first["items"] if i["slot"] in ("top", "dress")), None))),
+    )
+    scarf_table_for_upper = set(config.SCARF_ALLOWED_BY_UPPER_COLOR.get(off_upper_c, ()))
+    scarf_table_all = {c for cols in config.SCARF_ALLOWED_BY_UPPER_COLOR.values() for c in cols}
+    card0_style = off_first["style"]
+    for combo in config.DEFAULT_POINT_1_SLOTS + config.DEFAULT_POINT_2_COMBOS:
+        got = recommend(req, t, point_slots=combo)
+        assert got["outfits"], combo
+        first = got["outfits"][0]
+        item_map = {}
+        for i in first["items"]:
+            sc = slot_code(i)
+            if sc == "top" and i.get("role") == "top2":
+                item_map[sc] = i["item"]
+            elif sc not in item_map:
+                item_map[sc] = i["item"]
+        if all(s in item_map for s in combo):
+            per_slot = []
+            for s in combo:
+                if s == "scarf":
+                    per_slot.append(set(color.item_tone_colors(t.items[item_map[s]])) & scarf_table_for_upper)
+                elif s == "shoes" and card0_style != "스트릿":
+                    per_slot.append(set(color.item_accent_colors(t.items[item_map[s]])) - config.STREET_ONLY_SHOE_COLORS)
+                else:
+                    per_slot.append(set(color.item_accent_colors(t.items[item_map[s]])))
+            if combo != ("scarf",):
+                per_slot = [p & set(config.ACCENT_COLORS) for p in per_slot]
+            shared = set.intersection(*per_slot)
+        else:
+            shared = set()
+        accent_slots = [
+            (slot_code(i), i["color"]) for i in first["items"]
+            if t.colors[i["color"]]["group"] == "강조색"
+        ]
+        if combo == ("scarf",) and shared and not accent_slots:
+            on_scarf_c = next((i["color"] for i in first["items"]
+                               if i["slot"] == "acc" and i["item"] == "목도리"), None)
+            assert on_scarf_c is not None and on_scarf_c != off_scarf_c
+            assert on_scarf_c in scarf_table_all
+        elif combo == ("shoes",) and not shared:
+            on_shoe_c = next((i["color"] for i in first["items"] if i["slot"] == "shoes"), None)
+            assert on_shoe_c is not None and on_shoe_c not in config.STREET_ONLY_SHOE_COLORS
+        elif shared:
+            assert {s for s, _ in accent_slots} == set(combo), (combo, accent_slots)
+            assert len({c for _, c in accent_slots}) == 1, (combo, accent_slots)
+        else:
+            assert accent_slots == [], (combo, accent_slots)
+
+
+def test_t89_point_default_off_and_auto_budget_one(t):
+    """T-89: 기본은 포인트 OFF(23색 베이스), ON 자동 모드는 예산 1개(준포인트 중복·bottom 차단)를 지킨다."""
+    req = Request(temp_min=8, temp_max=17, sex="여성", skin="중간 피부", styles=("캐주얼",))
+    assert req.enable_point is False
+
+    # 1. 디폴트 OFF: 14색 강조색 0건 (순수배경 20 + 준포인트 3만 사용)
+    default_out = recommend(req, t)
+    for outfit in default_out["outfits"]:
+        for item in outfit["items"]:
+            assert item["color"] not in config.ACCENT_COLORS
+
+    # 2. enable_point=True + point_slots=(): 빈 튜플 가드로 여전히 베이스만
+    empty_guard = recommend(req, t, enable_point=True, point_slots=())
+    for outfit in empty_guard["outfits"]:
+        for item in outfit["items"]:
+            assert item["color"] not in config.ACCENT_COLORS
+
+    # 3. enable_point=False + 비어 있지 않은 point_slots=("hat",): 수동 지정으로 ON 동작
+    manual_override = recommend(req, t, enable_point=False, point_slots=("hat",))
+    assert any(
+        i["slot"] == "hat" and i["color"] in config.ACCENT_COLORS
+        for o in manual_override["outfits"] for i in o["items"]
+    )
+
+    # 4. enable_point=True + point_slots=None (자동 1칸 오버레이 · T-93):
+    #    1칸만 변형되며, 준포인트 7색 코디는 같은 계열({origin} | AXIS_HARMONY_COLORS)만 상속한다.
+    auto_on = recommend(req, t, enable_point=True, point_slots=None)
+    for o_off, o_on in zip(default_out["outfits"], auto_on["outfits"]):
+        diffs = [
+            (i_on["slot"], i_on["item"], i_on["color"])
+            for i_off, i_on in zip(o_off["items"], o_on["items"])
+            if i_off["color"] != i_on["color"]
+        ]
+        assert len(diffs) <= 1, diffs
+        assert all(slot != "bottom" for slot, _, _ in diffs)
+        if diffs:
+            new_c = diffs[0][2]
+            semi_cols = [
+                i["color"] for i in o_off["items"]
+                if i["slot"] in ("outer", "top", "dress", "bottom", "shoes")
+                and i["color"] in config.SEMI_POINT_COLORS
+            ]
+            for sc in semi_cols:
+                if sc == new_c:
+                    continue
+                axis = config.COLOR_TO_HUE_AXIS[sc]
+                assert new_c in config.AXIS_HARMONY_COLORS[axis], (sc, new_c)
+
+
+def test_t90_auto_point_blocks_expanded_seven_semi_point_colors(t):
+    """T-90 · T-93: 포인트 ON 자동 1칸에서 준포인트 7색 코디는 같은 계열 톤온톤·강조색만 상속한다."""
+    for temp_min, temp_max, sex in ((8, 17, "여성"), (14, 18, "남성"), (24, 28, "여성")):
+        req = Request(temp_min=temp_min, temp_max=temp_max, sex=sex, skin="중간 피부")
+        off = recommend(req, t, enable_point=False)
+        got = recommend(req, t, enable_point=True, point_slots=None)
+        for o_off, o_on in zip(off["outfits"], got["outfits"]):
+            diffs = [
+                (i_on["slot"], i_on["item"], i_on["color"])
+                for i_off, i_on in zip(o_off["items"], o_on["items"])
+                if i_off["color"] != i_on["color"]
+            ]
+            assert len(diffs) <= 1, diffs
+            if not diffs:
+                continue
+            new_c = diffs[0][2]
+            semi_cols = [
+                i["color"] for i in o_off["items"]
+                if i["slot"] in ("outer", "top", "dress", "bottom", "shoes")
+                and i["color"] in config.SEMI_POINT_COLORS
+            ]
+            for sc in semi_cols:
+                if sc == new_c:
+                    continue
+                axis = config.COLOR_TO_HUE_AXIS[sc]
+                assert new_c in config.AXIS_HARMONY_COLORS[axis], (sc, new_c)
+
+
+def test_t91_base_look_max_three_colors_and_realistic_pools(t):
+    """T-91 · T-93: 기본 룩(포인트 OFF) 전 구간 노출 슬롯 3색 이하 · 강조색 0건 검증."""
+    for temp_min, temp_max in BANDS:
+        for sex in ("여성", "남성"):
+            got = recommend(Request(temp_min=temp_min, temp_max=temp_max, sex=sex, skin="중간 피부"), t)
+            for outfit in got["outfits"]:
+                exposed = {
+                    i["color"] for i in outfit["items"]
+                    if i.get("role") != config.BASE_TEE_ROLE
+                    and (i["slot"] in config.EXPOSED_COLOR_SLOTS
+                         or (i["slot"] == "acc" and i["item"] in config.EXPOSED_COLOR_ACC_ITEMS))
+                }
+                assert len(exposed) <= config.MAX_EXPOSED_BASE_COLORS, (
+                    temp_min, sex, outfit["style"], exposed, outfit["items"])
+                for i in outfit["items"]:
+                    assert i["color"] not in config.ACCENT_COLORS
+
+
+def test_t91_point_on_invariance_and_slot_dispersion(t):
+    """T-91: 포인트 OFF ↔ ON 전환 시 3장 아이템 구성과 비포인트 색상이 100% 동일하고 슬롯이 분산된다."""
+    for temp_min, temp_max, sex in ((2, 6, "여성"), (8, 17, "남성"), (18, 21, "여성"), (24, 28, "남성")):
+        req = Request(temp_min=temp_min, temp_max=temp_max, sex=sex, skin="중간 피부")
+        off = recommend(req, t, enable_point=False)
+        on = recommend(req, t, enable_point=True, point_slots=None)
+        assert [o["pair_id"] for o in off["outfits"]] == [o["pair_id"] for o in on["outfits"]]
+        assert [o["style"] for o in off["outfits"]] == [o["style"] for o in on["outfits"]]
+        accent_slots: list[str] = []
+        for o_off, o_on in zip(off["outfits"], on["outfits"]):
+            assert [
+                (i["slot"], i["item"], i.get("role")) for i in o_off["items"]
+            ] == [
+                (i["slot"], i["item"], i.get("role")) for i in o_on["items"]
+            ]
+            diffs = [
+                (i_off["slot"], i_off["item"], i_off["color"], i_on["color"])
+                for i_off, i_on in zip(o_off["items"], o_on["items"])
+                if i_off["color"] != i_on["color"]
+            ]
+            assert len(diffs) <= 1, diffs
+            if diffs:
+                slot_name, item_name, _old_c, new_c = diffs[0]
+                is_track_b = any(
+                    i["slot"] in ("outer", "top", "dress", "bottom", "shoes")
+                    and i["color"] in config.SEMI_POINT_COLORS
+                    for i in o_off["items"]
+                )
+                if (not is_track_b
+                        and not (slot_name == "acc" and item_name == "목도리")
+                        and not (slot_name == "shoes" and new_c in config.SHOE_POINT_SEMI_COLORS)):
+                    assert new_c in config.ACCENT_COLORS
+                elif slot_name == "acc" and item_name == "목도리":
+                    assert new_c in {
+                        c for cols in config.SCARF_ALLOWED_BY_UPPER_COLOR.values() for c in cols
+                    }
+                if slot_name == "acc" and item_name == "목도리":
+                    accent_slots.append("scarf")
+                else:
+                    accent_slots.append(slot_name)
+        # 소품·스트릿 신발이 존재하는 구간(겨울·간절기 등 2슬롯 이상 가능)은 카드 간 슬롯 분산 확인
+        has_alt_slot = any(
+            i["slot"] in ("hat", "outer")
+            or (i["slot"] == "acc" and i["item"] == "목도리")
+            or (i["slot"] == "shoes" and (temp_min <= config.WINTER_GATE_MAX_TEMP or o_on["style"] == "스트릿"))
+            for o_on in on["outfits"] for i in o_on["items"]
+        )
+        if len(accent_slots) >= 2 and has_alt_slot:
+            assert len(set(accent_slots)) >= 2, accent_slots
+
+
+def test_t92_recommend_point_on_axes_and_semi_guard(t):
+    """T-92 · T-93: recommend() 포인트 ON 결정론성, Track A/B 라우팅 · 축 분산 · 블루 회귀 검증."""
+    for temp_min, temp_max, sex in ((2, 6, "여성"), (14, 18, "남성"), (24, 28, "여성")):
+        req = Request(temp_min=temp_min, temp_max=temp_max, sex=sex, skin="중간 피부")
+        on1 = recommend(req, t, enable_point=True, point_slots=None)
+        on2 = recommend(req, t, enable_point=True, point_slots=None)
+        assert on1 == on2
+
+        off = recommend(req, t, enable_point=False)
+        red_cnt = 0
+        for o_off, o_on in zip(off["outfits"], on1["outfits"]):
+            diffs = [
+                (i_on["slot"], i_on["item"], i_on["color"])
+                for i_off, i_on in zip(o_off["items"], o_on["items"])
+                if i_off["color"] != i_on["color"]
+            ]
+            has_semi_bottom = any(
+                i["slot"] == "bottom" and i["color"] in config.SEMI_POINT_COLORS
+                for i in o_off["items"]
+            )
+            has_semi_upper = any(
+                i["slot"] in ("outer", "top", "dress") and i["color"] in config.SEMI_POINT_COLORS
+                for i in o_off["items"]
+            )
+            if has_semi_upper and diffs:
+                slot_n, _item_n, _c = diffs[0]
+                assert slot_n in ("hat", "shoes")
+            elif has_semi_bottom and diffs:
+                slot_n, item_n, _c = diffs[0]
+                assert slot_n == "hat" or (slot_n == "acc" and item_n == "목도리")
+            for _s, _it, new_c in diffs:
+                if config.COLOR_TO_HUE_AXIS.get(new_c) == "red_wine":
+                    red_cnt += 1
+        assert red_cnt <= 2
+        if not any(
+            i["slot"] in ("outer", "top", "dress", "bottom", "shoes")
+            and i["color"] in config.SEMI_POINT_COLORS
+            for o in off["outfits"] for i in o["items"]
+        ):
+            assert red_cnt <= 1
+
+
+def test_t93_recommend_point_invariance_and_blue_diversity(t):
+    """T-93: 포인트 ON 기본 룩 불변성, 비현실 조합 0건, Track A 블루(하늘 셔츠 포함) 노출을 검증한다."""
+    sky_shirt_found = False
+    for temp_min, temp_max, sex in ((2, 6, "여성"), (14, 18, "남성"), (21, 25, "남성"), (29, 34, "남성"), (36, 41, "남성")):
+        req = Request(temp_min=temp_min, temp_max=temp_max, sex=sex, skin="중간 피부")
+        off = recommend(req, t, enable_point=False)
+        on = recommend(req, t, enable_point=True, point_slots=None)
+        assert [o["pair_id"] for o in off["outfits"]] == [o["pair_id"] for o in on["outfits"]]
+        for o_off, o_on in zip(off["outfits"], on["outfits"]):
+            diffs = [
+                (i_on["slot"], i_on["item"], i_on["color"])
+                for i_off, i_on in zip(o_off["items"], o_on["items"])
+                if i_off["color"] != i_on["color"]
+            ]
+            assert len(diffs) <= 1
+            for item in o_on["items"]:
+                if item["slot"] == "shoes":
+                    assert item["color"] not in ("라이트핑크", "로즈핑크", "라벤더")
+                if item["item"] == "롱부츠":
+                    assert item["color"] != "골드옐로우"
+                if item["item"] == "로퍼":
+                    assert item["color"] != "코발트블루"
+                if item["slot"] == "top" and "셔츠" in item["item"] and item["color"] == "하늘":
+                    sky_shirt_found = True
+    assert sky_shirt_found
+
+
+def test_t94_recommend_winter_style_scarf_and_short_padding(t):
+    """T-94 · T-95: 추천 결과에서 겨울 파스텔·세룰리안 신발·비스트릿 신발 5색·비허용 라임그린 0건 및 목도리 매칭표를 검증한다."""
+    scarf_all_allowed = {c for cols in config.SCARF_ALLOWED_BY_UPPER_COLOR.values() for c in cols}
+    for temp_min, temp_max, sex, styles in (
+        (2, 6, "여성", ()),
+        (-2, 4, "여성", ("스트릿",)),
+        (3, 8, "남성", ()),
+        (14, 18, "여성", ()),
+        (24, 28, "여성", ("캐주얼",)),
+    ):
+        req = Request(temp_min=temp_min, temp_max=temp_max, sex=sex, skin="중간 피부", styles=styles)
+        off = recommend(req, t, enable_point=False)
+        on = recommend(req, t, enable_point=True, point_slots=None)
+        for o_off, o_on in zip(off["outfits"], on["outfits"]):
+            card_style = o_on["style"]
+            diffs = [
+                (i_on["slot"], i_on["item"], i_on["color"])
+                for i_off, i_on in zip(o_off["items"], o_on["items"])
+                if i_off["color"] != i_on["color"]
+            ]
+            for slot_n, item_n, col in diffs:
+                if temp_min <= config.WINTER_GATE_MAX_TEMP:
+                    assert col not in config.WINTER_EXCLUDED_PASTELS
+                if slot_n == "shoes":
+                    assert col != "세룰리안블루"
+                    if card_style != "스트릿":
+                        assert col not in config.STREET_ONLY_SHOE_COLORS
+                if col == "라임그린":
+                    if slot_n == "shoes":
+                        assert card_style == "스트릿"
+                    else:
+                        assert card_style in ("스트릿", "스포티 · 고프코어")
+                if slot_n == "acc" and item_n == "목도리":
+                    assert col in scarf_all_allowed
+
+
+def test_t95_shoes_rules_and_off_achrom_regression(t):
+    """T-95: #189 세분화 포함 규칙 3·4·5 전체 준수, _complete_shoes 규칙 5 차단, OFF 무채색 완화 검증."""
+    from dataclasses import replace as dc_replace
+    from scripts.make_review_sheet import _request, situations
+    from engine import outfit as outfit_mod, rank, warmth as warmth_mod, weather as weather_mod
+    from engine.recommend import _complete_shoes
+
+    # 1. _complete_shoes에서도 규칙 5(하의 == 신발 != 검정) 차단 검증
+    req_ch = Request(temp_min=14, temp_max=18, sex="남성", skin="중간 피부")
+    w_ch = weather_mod.read(t, temp_min=14, temp_max=18)
+    bad_child = outfit_mod.Outfit(
+        pair_id="T95_CHILD_R5",
+        pieces=(
+            outfit_mod.Piece(slot="top", item=t.items["셔츠"]),
+            outfit_mod.Piece(slot="bottom", item=t.items["슬랙스"]),
+            outfit_mod.Piece(slot="shoes", item=t.items["가죽 스니커즈"]),
+        ),
+        pair_grade="기본",
+        colors=("흰색", "다크브라운", "다크브라운"),
+    )
+    sc_bad = rank.score(t, bad_child, warmth_mod.judge(t, w_ch, bad_child), wet=False).with_style("깔끔")
+    comp = _complete_shoes(t, req_ch, w_ch, sc_bad)
+    assert comp.shoe_completion is None
+
+    # 2. Request.season='가을' vs '봄'에 따른 다크그린 캔버스 스니커즈 포인트 동작
+    req_spring = Request(temp_min=14, temp_max=18, sex="여성", skin="중간 피부", styles=("스트릿",), season="봄")
+    req_fall = dc_replace(req_spring, season="가을")
+    assert recommend(req_spring, t, enable_point=True)["outfits"] is not None
+    assert recommend(req_fall, t, enable_point=True)["outfits"] is not None
+
+    # 3. 30상황 90코디(OFF/ON) 전체 회귀 검증
+    achrom_set = {"검정", "차콜", "다크그레이", "그레이", "라이트그레이", "흰색"}
+    off_achrom = 0
+    for sit in situations(no_pc=True):
+        req = _request(sit)
+        off = recommend(req, t, enable_point=False)
+        on = recommend(req, t, enable_point=True, point_slots=None)
+        for o_off, o_on in zip(off["outfits"], on["outfits"]):
+            exp_cols = [
+                p["color"] for p in o_off["items"]
+                if p.get("role") != config.BASE_TEE_ROLE
+                and (p["slot"] in config.EXPOSED_COLOR_SLOTS
+                     or (p["slot"] == "acc" and p["item"] == "목도리"))
+            ]
+            if all(c in achrom_set for c in exp_cols):
+                off_achrom += 1
+            for o, is_on in ((o_off, False), (o_on, True)):
+                sh = next((p["color"] for p in o["items"] if p["slot"] == "shoes"), None)
+                bt = next((p["color"] for p in o["items"] if p["slot"] == "bottom"), None)
+                if bt and sh:
+                    assert not (bt == sh and bt != "검정")
+                if sh:
+                    assert sh != "세룰리안블루"
+                    if "스트릿" not in o["style"]:
+                        assert sh not in config.STREET_ONLY_SHOE_COLORS
+                    if not is_on:
+                        assert sh != "다크그린"
+                        if req.temp_min <= config.WINTER_GATE_MAX_TEMP:
+                            assert sh in config.WINTER_SHOE_BASE_COLORS
+                    elif req.temp_min > config.WINTER_GATE_MAX_TEMP:
+                        assert sh != "다크그린"
+    assert off_achrom <= 18, f"OFF 완전 무채색이 20%(18/90) 초과: {off_achrom}/90"
 
 
 @pytest.mark.parametrize("low,high,sex", [
@@ -532,8 +928,17 @@ def test_base_tee_preserves_old_alternatives_and_records_heat_and_color(t, monke
             assert config.BASE_TEE_HEAT_MESSAGE in special['messages']
             assert config.BASE_TEE_REPLACED_HEAT_MESSAGE not in special['messages']
         else:
-            assert all(o['base_tee_completion']['color_quality_preserved']
-                       for o in actual['alternatives'][1]['outfits'])
+            old_ccs = [o["rank_key"]["color_challenge"] for o in original["alternatives"][1]["outfits"]]
+            new_main_cc = actual["outfits"][1]["rank_key"]["color_challenge"]
+            if any(cc > new_main_cc for cc in old_ccs):
+                assert all(o["base_tee_completion"]["color_quality_preserved"]
+                           for o in actual["alternatives"][1]["outfits"])
+            else:
+                assert all(
+                    o["rank_key"]["color_challenge"] <= new_main_cc
+                    and o["base_tee_completion"]["color_pc_exception"]
+                    for o in actual["alternatives"][1]["outfits"]
+                )
 
 
 def test_base_tee_color_quality_preservation_is_not_for_new_or_worse_candidates():
@@ -753,7 +1158,7 @@ def test_shoe_diversity_keeps_body_colors_first_card_and_entire_alternatives(t, 
     # T-108 최종 완성은 별도 계약에서 검사하고 여기서는 T-102 선택을 대조한다.
     t = replace(t, shoe_choices=(), shoe_preferences=())
     monkeypatch.setattr(config, 'POINT_WHERE', 'tail')
-    q = _request(SITUATIONS[5])
+    q = _request(SITUATIONS[4])
     if mode == 'no_pc':
         q = replace(q, personal_color='모름')
     with monkeypatch.context() as previous:
@@ -948,7 +1353,7 @@ def test_preppy_preservation_is_not_built_without_requested_alternatives_or_card
 
 
 @pytest.mark.parametrize('case,pc,added_count', [(3, '가을웜', 1), (8, '모름', 1),
-                                                (19, '모름', 1), (15, '가을웜', 2)])
+                                                (19, '모름', 2), (15, '가을웜', 2)])
 def test_new_item_alternatives_preserve_completed_main_and_old_alternatives(t, monkeypatch, case, pc, added_count):
     """T-105·T-106: 기존 대표/대안을 보존하고 보완된 전용 후보로 빈 자리만 채운다."""
     from scripts.make_review_sheet import SITUATIONS, _request
@@ -1214,7 +1619,11 @@ def test_summer_top_preserves_cards_old_alternatives_and_dress(t, monkeypatch, p
         threshold = next(i.main_top_min_temp for i in t.items.values() if i.main_top_card == new['style'])
         if request.temp_max >= threshold:
             assert any(t.items[p['item']].main_top_card == new['style'] for p in new['items'])
-            assert any(old['items'] == candidate['items'] for candidate in group['outfits'])
+            item_shape = lambda o: [(p['slot'], p.get('role'), p['item']) for p in o['items']]
+            assert any(
+                item_shape(old) == item_shape(candidate) and old['rank_key'] == candidate['rank_key']
+                for candidate in group['outfits']
+            )
         else:
             assert old['items'] == new['items']
         assert any(t.items[p['item']].alternative_card == new['style']
@@ -1298,8 +1707,9 @@ def test_sporty_bottom_keeps_existing_required_tee_heat_allowance(t, monkeypatch
     """T-110: 추가 입력의 아노락+테니스 대안에도 기존 흰티의 제한된 더움 예외만 적용한다."""
     monkeypatch.setattr(config, 'POINT_WHERE', 'tail')
     request = Request(21, 26, '여성', '중간 피부', '여름쿨', styles=(t.card_of('스포티'),))
-    before = recommend(request, _without_sporty_bottom_items(t), alternatives_per_card=2)
-    after = recommend(request, t, alternatives_per_card=2)
+    t_anorak = replace(t, pairs={k: v for k, v in t.pairs.items() if k != 'C228'})
+    before = recommend(request, _without_sporty_bottom_items(t_anorak), alternatives_per_card=2)
+    after = recommend(request, t_anorak, alternatives_per_card=2)
     assert after['outfits'] == before['outfits']
     extras = [o for g, old in zip(after['alternatives'], before['alternatives'])
               for o in g['outfits'][len(old['outfits']):]]

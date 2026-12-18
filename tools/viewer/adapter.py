@@ -82,9 +82,23 @@ def item_rows(no: int, result: dict, tables: Tables | None = None) -> list[dict]
     return rows
 
 
+def hex_map(tables: Tables) -> dict[str, str]:
+    """tables.colors에서 색 이름 → 원단 톤 HEX 맵을 뽑는다 (T-85 뷰어 동적 주입용)."""
+    return {
+        name: info["hex"]
+        for name, info in tables.colors.items()
+        if isinstance(info.get("hex"), str) and info["hex"]
+    }
+
+
 def to_page_data(entries: list[tuple[int, object, dict]], tables: Tables) -> dict:
-    """[(상황 번호, Request, recommend 결과)] → {'scen', 'outs', 'items'}"""
-    data: dict[str, list] = {"scen": [], "outs": [], "items": []}
+    """[(상황 번호, Request, recommend 결과)] → {'scen', 'outs', 'items', 'hex'}"""
+    data: dict[str, object] = {
+        "scen": [],
+        "outs": [],
+        "items": [],
+        "hex": hex_map(tables),
+    }
     for no, request, result in entries:
         data["scen"].append(scen_row(no, request, result["weather"], tables))
         data["outs"].extend(out_rows(no, result))

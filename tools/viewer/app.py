@@ -172,21 +172,36 @@ def tables():
     return load.load()
 
 
+POINT_SLOT_LABELS = {
+    "hat": "모자",
+    "scarf": "목도리",
+    "shoes": "신발",
+    "top": "상의",
+    "bottom": "하의",
+    "outer": "아우터",
+}
+
+
 @st.cache_data(show_spinner=False)
 def run(temp_min: int, temp_max: int, wet: bool, sex: str, skin: str,
         personal_color: str, styles: tuple[str, ...],
-        point_where: str = "tail", wear_hat: bool = True,
-        wear_scarf: bool = True) -> dict:
+        point_where: str = "always", wear_hat: bool = True,
+        wear_scarf: bool = True,
+        enable_point: bool = False,
+        point_slots: tuple[str, ...] | None = ()) -> dict:
     """같은 입력이면 같은 결과다 (AGENTS 7번) — 캐시해도 안전하다.
 
     `point_where`는 포인트 색을 어디에 넣을지다 (T-40, `config.POINT_WHERE`).
+    `enable_point` 및 `point_slots`는 포인트 사용 여부 및 위치 지정이다 (T-88 · T-89).
     엔진 설정이라 인자로 받아 **캐시 키에 들어가게** 한다 — 안 그러면 토글을 바꿔도
     예전 결과가 그대로 나온다.
     """
     config.POINT_WHERE = point_where.split('-')[0]
-    config.POINT_ENABLED = point_where.endswith('True')
+    config.POINT_ENABLED = True
     request = Request(temp_min=temp_min, temp_max=temp_max, wet=wet, sex=sex,
                       skin=skin, personal_color=personal_color, styles=styles,
+                      enable_point=enable_point,
+                      point_slots=point_slots,
                       wear_hat=wear_hat, wear_scarf=wear_scarf)
     return {"request": request, "result": recommend(
         request, tables(), alternatives_per_card=config.MAX_ALTERNATIVES_PER_CARD)}
@@ -365,20 +380,28 @@ def main() -> None:
         pc_tag = ""
         use_pc = False
         if mode == "검수 시트 상황 30개":
-            # 검수 순서: 먼저 퍼컬 없이 기본 코디를 보고, 문제 없으면 켜서 바뀐 곳만 본다.
-            # 끄기 = 퍼스널컬러를 '모름'으로 (색 규칙이 사라지는 게 아니라 04의 4계절 표
-            # 대신 피부 밝기 표를 쓴다 — P1 · P2 · D-05).
-            use_pc = st.toggle(
-                "퍼스널컬러 쓰기", value=False,
-                help="끄면 상황 30개의 퍼컬을 모두 '모름'으로 돌린다 "
-                     "(피부 밝기 표만 적용 — P1 · P2). 기본은 끄기.")
+            # T-86: ENABLE_PERSONAL_COLOR가 꺼져 있으면 퍼스널컬러 토글을 숨기고 모두 '모름'으로 돌린다.
+            if config.ENABLE_PERSONAL_COLOR:
+                use_pc = st.toggle(
+                    "퍼스널컬러 쓰기", value=False,
+                    help="끄면 상황 30개의 퍼컬을 모두 '모름'으로 돌린다 "
+                         "(피부 밝기 표만 적용 — P1 · P2). 기본은 끄기.")
+            else:
+                use_pc = False
             sits = situations(no_pc=not use_pc)
             pc_tag = "pc" if use_pc else "nopc"
-            labels = [
-                f"{i}. {s[2]} · 아침 {s[0]}℃ / 낮 {s[1]}℃ · {s[3]} · {s[4]}"
-                + (" · 비 · 눈" if s[6] else "")
-                for i, s in enumerate(sits, start=1)
-            ]
+            if config.ENABLE_PERSONAL_COLOR:
+                labels = [
+                    f"{i}. {s[2]} · 아침 {s[0]}℃ / 낮 {s[1]}℃ · {s[3]} · {s[4]}"
+                    + (" · 비 · 눈" if s[6] else "")
+                    for i, s in enumerate(sits, start=1)
+                ]
+            else:
+                labels = [
+                    f"{i}. {s[2]} · 아침 {s[0]}℃ / 낮 {s[1]}℃"
+                    + (" · 비 · 눈" if s[6] else "")
+                    for i, s in enumerate(sits, start=1)
+                ]
             # ← → 로 넘긴 값이 다음 리런에서도 남아야 하므로 session_state에 둔다.
             # (selectbox보다 먼저 고쳐야 widget 값으로 들어간다)
             st.session_state.setdefault("sit", 1)
@@ -393,8 +416,10 @@ def main() -> None:
             request = _request(situation)
             st.caption(f"고정 스타일: {' · '.join(situation[5]) or '없음'} "
                        "(나머지 자리는 엔진이 고른다 — T-59)")
-            if not use_pc:
+            if config.ENABLE_PERSONAL_COLOR and not use_pc:
                 st.caption("퍼스널컬러 끔 — 30개 모두 '모름' (피부 밝기 표만)")
+            elif not config.ENABLE_PERSONAL_COLOR:
+                st.caption("퍼스널컬러 기능 비활성화 상태 (T-86)")
         else:
             picked = 1
             temp_min = st.number_input("아침 최저 ℃", -30, 45, 8, 1)
@@ -404,8 +429,12 @@ def main() -> None:
                 temp_max = temp_min
             wet = st.toggle("비 · 눈")
             sex = st.radio("성별", ("여성", "남성"), horizontal=True)
-            skin = st.selectbox("피부 밝기", SKINS, index=1)
-            personal_color = st.selectbox("퍼스널컬러", SEASONS)
+            if config.ENABLE_PERSONAL_COLOR:
+                skin = st.selectbox("피부 밝기", SKINS, index=1)
+                personal_color = st.selectbox("퍼스널컬러", SEASONS)
+            else:
+                skin = "중간 피부"
+                personal_color = "모름"
             # T-59: 스타일 드롭다운은 없다 — 자리마다 스타일 하나를 엔진이 고른다
             request = Request(temp_min=int(temp_min), temp_max=int(temp_max), wet=wet,
                               sex=sex, skin=skin, personal_color=personal_color)
@@ -418,14 +447,51 @@ def main() -> None:
                                  help="끄면 목도리를 붙이지 않는다. 8℃ 이하에만 붙는 칸이다.")
 
         st.divider()
-        st.markdown("##### 포인트 색 (T-38 ~ T-41)")
-        point_where = st.radio(
-            "소품 한 칸에 색 주기", ("항상", "첫 자리 빼고", "끔"), index=0,
-            help="기본은 항상 — 첫 자리에도 포인트를 넣는다 (T-40, 회의 합의). "
-                 "'첫 자리 빼고'는 첫 자리를 무채색으로 두고, '끔'은 포인트 없이 본다.",
-            horizontal=True, key="point_where")
-        config.POINT_ENABLED = point_where != "끔"
-        point_mode = {"첫 자리 빼고": "tail", "항상": "always", "끔": "tail"}[point_where]
+        st.markdown("##### 포인트 색 (T-38 ~ T-41 · T-88 · T-89)")
+        enable_point = st.toggle(
+            "포인트 컬러 사용",
+            value=False,
+            help="기본 OFF: 23색 기본 룩 + 신발 4대 법칙만 사용합니다. "
+                 "ON 시 포인트 예산 1(자동 1칸) 또는 수동 슬롯에 14색 강조색을 적용합니다.",
+            key="enable_point",
+        )
+        if not enable_point:
+            point_where = "끔"
+            point_mode = "always"
+            selected_point_slots: tuple[str, ...] | None = ()
+            point_slot_desc = "없음 (23색 기본 룩 · 신발 4대 법칙)"
+        else:
+            point_where = st.radio(
+                "포인트 적용 자리", ("항상", "첫 자리 빼고"), index=0,
+                help="기본은 항상 — 첫 자리에도 포인트를 넣는다 (T-40). "
+                     "'첫 자리 빼고'는 2 · 3번째 자리만 포인트로 둔다.",
+                horizontal=True, key="point_where")
+            point_mode = {"첫 자리 빼고": "tail", "항상": "always"}[point_where]
+
+            point_slot_mode = st.selectbox(
+                "포인트 색 위치 선택 (T-88 · T-89)",
+                ("자동 1칸 (포인트 예산 1)", "1칸 지정", "2칸 조합 지정"),
+                index=0,
+            )
+            if point_slot_mode == "1칸 지정":
+                one_slot = st.selectbox(
+                    "포인트 1칸 슬롯",
+                    config.POINT_ALLOWED_SLOTS,
+                    format_func=lambda s: POINT_SLOT_LABELS.get(s, s),
+                )
+                selected_point_slots = (one_slot,)
+                point_slot_desc = f"1칸({POINT_SLOT_LABELS.get(one_slot, one_slot)})"
+            elif point_slot_mode == "2칸 조합 지정":
+                two_combo = st.selectbox(
+                    "포인트 2칸 호응 조합",
+                    config.DEFAULT_POINT_2_COMBOS,
+                    format_func=lambda c: " + ".join(POINT_SLOT_LABELS.get(s, s) for s in c),
+                )
+                selected_point_slots = tuple(two_combo)
+                point_slot_desc = "2칸(" + "+".join(POINT_SLOT_LABELS.get(s, s) for s in two_combo) + ")"
+            else:
+                selected_point_slots = None
+                point_slot_desc = "자동 1칸 (포인트 예산 1)"
 
         st.divider()
         st.caption(f"엔진 {config.ALGO_VERSION} · 자리 {config.OUTFIT_COUNT}개 · "
@@ -435,7 +501,8 @@ def main() -> None:
 
     got = run(request.temp_min, request.temp_max, request.wet, request.sex,
               request.skin, request.personal_color, tuple(request.styles),
-              f"{point_mode}-{config.POINT_ENABLED}", wear_hat, wear_scarf)
+              f"{point_mode}-{enable_point}", wear_hat, wear_scarf,
+              enable_point, selected_point_slots)
     request = got["request"]
     result = got["result"]
     view_mode = st.radio("보기 방식", ("대표·대안 비교", "세 카드 보기"), horizontal=True,
@@ -447,11 +514,14 @@ def main() -> None:
             each = _request(situation)
             one = run(each.temp_min, each.temp_max, each.wet, each.sex, each.skin,
                       each.personal_color, tuple(each.styles),
-                      f"{point_mode}-{config.POINT_ENABLED}", wear_hat, wear_scarf)
+                      f"{point_mode}-{enable_point}", wear_hat, wear_scarf,
+                      enable_point, selected_point_slots)
             entries.append((index, each, one["result"]))
+        pc_status = (" · 퍼스널컬러 미적용" if not config.ENABLE_PERSONAL_COLOR
+                     else (" · 퍼스널컬러 있음" if use_pc else " · 퍼스널컬러 끔(모두 '모름')"))
         subtitle = (f"상황 {picked} / {len(sits)}"
-                    + (" · 퍼스널컬러 있음" if use_pc else " · 퍼스널컬러 끔(모두 '모름')")
-                    + f" · 포인트 {point_where}"
+                    + pc_status
+                    + f" · 포인트 {point_where} ({point_slot_desc})"
                     + ". 상황은 **왼쪽 ← 이전 / 다음 →** 으로 넘기세요.")
         # 그림 안의 ← → 는 iframe 안에서만 돌아서 왼쪽 메모 칸이 따라오지 않는다
         # (상황 5를 보면서 상황 1에 메모가 달린다) — 넘기는 길을 왼쪽 하나로 둔다.

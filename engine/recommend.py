@@ -31,12 +31,15 @@ class Request:
     personal_color: str = "모름"   # 봄웜 · 여름쿨 · 가을웜 · 겨울쿨 · 모름
     styles: tuple[str, ...] = ()  # 자리에 앉힐 스타일 (가점, T-02 · T-59)
     wet: bool = False
+    enable_point: bool = config.POINT_DEFAULT_ENABLED  # T-89: 기본 포인트 OFF (23색 베이스 룩)
+    point_slots: tuple[str, ...] | None = None  # T-88 · T-89: None=자동(ON시), ()=없음, ("hat",)/("hat","shoes") 등 지정
     wear_hat: bool = config.WEAR_HAT_DEFAULT      # T-59: 모자를 쓸까
     wear_scarf: bool = config.WEAR_SCARF_DEFAULT  # T-59: 목도리를 할까
+    season: str | None = None                     # 선택 계절 명시 ("봄" · "여름" · "가을" · "겨울", T-95)
 
     def snapshot(self) -> dict:
         """로그 · 검수에 그대로 담을 수 있는 입력 스냅샷 (PRODUCT 6장 '로그 설계')."""
-        return {
+        snap = {
             "temp_min": self.temp_min,
             "temp_max": self.temp_max,
             "precip": "wet" if self.wet else "none",
@@ -47,14 +50,24 @@ class Request:
             "wear_hat": self.wear_hat,
             "wear_scarf": self.wear_scarf,
         }
+        if self.season is not None:
+            snap["season"] = self.season
+        return snap
+
+
+_UNSET = object()
 
 
 def recommend(request: Request, tables: Tables | None = None, *,
+              enable_point: bool | object = _UNSET,
+              point_slots: tuple[str, ...] | None | object = _UNSET,
               alternatives_per_card: int = 0) -> dict:
     """추천 1회 = 자리 3개 묶음 (engine-design 2장의 출력 모양).
 
     자리마다 스타일 하나를 맡는다 (T-59). 사용자가 고른 스타일이 앞자리에 앉고,
     남은 자리는 그날 후보가 많고 서로 먼 스타일로 채운다.
+    기본은 포인트 OFF(`enable_point=False`)이며, `enable_point=True` 또는 비어 있지 않은
+    `point_slots`를 주면 기본 룩 3장을 먼저 확정한 뒤 대상 슬롯에만 포인트 색을 덮어쓴다 (T-88 · T-89 · T-91).
     T-87: alternatives_per_card를 주면 대표를 유지하고 카드별 대안 묶음을 추가한다.
     """
     if (type(alternatives_per_card) is not int
@@ -78,6 +91,12 @@ def recommend(request: Request, tables: Tables | None = None, *,
     slot_styles = (rank.choose_slot_styles(tables, cands, sex=request.sex,
                                            picked=request.styles, weather=weather)
                    if config.STYLE_SLOTS else ())
+
+    eff_pc = request.personal_color if config.ENABLE_PERSONAL_COLOR else "모름"
+    season = color_mod.season_for_temp(weather.temp_min)
+    eff_enable_point = request.enable_point if enable_point is _UNSET else bool(enable_point)
+    eff_point_slots = request.point_slots if point_slots is _UNSET else point_slots
+    run_point = eff_point_slots != () and (eff_enable_point or bool(eff_point_slots))
 
     scored = _score_shapes(tables, request, weather, shapes)
 
@@ -145,6 +164,16 @@ def recommend(request: Request, tables: Tables | None = None, *,
     display_chosen = _diversify_shoes(tables, request, weather, [
         _complete_shoes(tables, request, weather, s) for s in completed_chosen])
     display_chosen = _choose_shoe_details(tables, request, weather, display_chosen)
+    # T-91 · T-94: 1단계 기본 룩 3장 확정 후, 포인트 ON(또는 수동 슬롯 지정)이면 비포인트 구성을 고정한 채 포인트만 오버레이
+    if run_point and display_chosen:
+        display_chosen = color_mod.apply_point_overlay(
+            tables, display_chosen,
+            skin=request.skin, personal_color=eff_pc,
+            sex=request.sex, season=season, temp_min=weather.temp_min,
+            styles=request.styles,
+            request_season=request.season,
+            point_slots=eff_point_slots,
+        )
     result = {
         "algo_version": config.ALGO_VERSION,
         "input": request.snapshot(),
@@ -435,6 +464,8 @@ def _score_shapes(tables: Tables, request: Request, weather: weather_mod.Weather
                   shapes: list[outfit_mod.Outfit]) -> list[rank.Scored]:
     """5~7단계 — 형태에 기존 색·따뜻함 규칙을 적용하고 비교 값을 돌려준다."""
     palettes = color_mod.slot_palettes(tables)
+    eff_pc = request.personal_color if config.ENABLE_PERSONAL_COLOR else "모름"
+    season = color_mod.season_for_temp(weather.temp_min)
     scored: list[rank.Scored] = []
     for shape in shapes:
         # T-98: 일반·속 아우터 복구·추가 코디가 공유하는 입구에서 확정 후드 둘을 막는다.
@@ -442,19 +473,16 @@ def _score_shapes(tables: Tables, request: Request, weather: weather_mod.Weather
             continue
         for colored in color_mod.apply(
                 tables, shape, skin=request.skin,
-                personal_color=request.personal_color, palettes=palettes,
-                limit=config.MAX_COLORINGS_PER_SHAPE):
-            # 포인트 색 변형(T-38)은 기본 코디를 밀어내지 않게 따로 더한다 (T-35).
-            for variant in [colored] + color_mod.point_variants(
-                    tables, colored, skin=request.skin,
-                    personal_color=request.personal_color):
-                fixed, warmth = warmth_mod.adjust(tables, weather, variant)
-                if not warmth_mod.wearable(warmth, weather):
-                    continue
-                scored.append(rank.score(
-                    tables, fixed, warmth, wet=request.wet,
-                    pref_styles=request.styles, outer_need=weather.outer_need,
-                    sex=request.sex, day_high=weather.temp_max))
+                personal_color=eff_pc, palettes=palettes,
+                limit=config.MAX_COLORINGS_PER_SHAPE,
+                sex=request.sex, season=season, temp_min=weather.temp_min):
+            fixed, warmth = warmth_mod.adjust(tables, weather, colored)
+            if not warmth_mod.wearable(warmth, weather):
+                continue
+            scored.append(rank.score(
+                tables, fixed, warmth, wet=request.wet,
+                pref_styles=request.styles, outer_need=weather.outer_need,
+                sex=request.sex, day_high=weather.temp_max))
     return scored
 
 
@@ -477,8 +505,13 @@ def _refine_inner_layers(tables: Tables, weather: weather_mod.Weather,
                  and s.warmth.indoor == warmth_mod.OK
                  and all(card in tables.cards_of_item(p.item)
                          for p in s.outfit.pieces if p.role == "outer2")]
+        selected_ok = (selected.warmth.outdoor == warmth_mod.OK
+                       and selected.warmth.indoor == warmth_mod.OK)
         pools[card] = ([s for s in scored
-                        if outfit_mod.layer_anchor(s.outfit) == anchor] + fresh
+                        if outfit_mod.layer_anchor(s.outfit) == anchor
+                        and (not selected_ok
+                             or (s.warmth.outdoor == warmth_mod.OK
+                                 and s.warmth.indoor == warmth_mod.OK))] + fresh
                        if fresh else [selected])
         changed = changed or bool(fresh)
     if not changed:
@@ -563,7 +596,11 @@ def _complete_base_tee(tables: Tables, request: Request, weather: weather_mod.We
     completed, added_clo = outfit_mod.add_base_tee(tables, weather, scored.outfit, sex=request.sex)
     if completed is scored.outfit:
         return scored
-    checked = color_mod.check_base_tee_colors(tables, completed)
+    season = color_mod.season_for_temp(weather.temp_min)
+    checked = color_mod.check_base_tee_colors(
+        tables, completed, sex=request.sex, season=season, temp_min=weather.temp_min,
+        styles=request.styles, slot_style=scored.slot_style, request_season=request.season,
+    )
     if checked is None:
         raise ValueError('기본 속티 외 색 구성이 기존 색 규칙을 충족하지 않는다')
     after = warmth_mod.judge(tables, weather, completed)
@@ -692,13 +729,21 @@ def _complete_shoes(tables: Tables, request: Request, weather: weather_mod.Weath
         if why:
             rejected.append(f"{rule['id']}: {why}")
             continue
+        season = color_mod.season_for_temp(weather.temp_min)
         if any(p.role == config.BASE_TEE_ROLE for p in proposed.pieces):
-            checked = color_mod.check_base_tee_colors(tables, proposed)
+            checked = color_mod.check_base_tee_colors(
+                tables, proposed, sex=request.sex, season=season, temp_min=weather.temp_min,
+                styles=request.styles, slot_style=scored.slot_style, request_season=request.season,
+            )
         else:
             point_index = next((i for i, p in enumerate(proposed.pieces)
                                 if p.slot in config.POINT_SLOTS
                                 and proposed.color_at(i) == proposed.point_color), None) if proposed.point_color else None
-            checked = color_mod.check_outfit_colors(tables, proposed, proposed.colors, point_index=point_index)
+            checked = color_mod.check_outfit_colors(
+                tables, proposed, proposed.colors,
+                point_index=point_index, sex=request.sex, season=season, temp_min=weather.temp_min,
+                styles=request.styles, slot_style=scored.slot_style, request_season=request.season,
+            )
         if checked is None or checked[1] > scored.key['color_challenge']:
             rejected.append(f"{rule['id']}: 색 판정 부적합/악화")
             continue
@@ -763,13 +808,21 @@ def _diversity_shoe_candidate(tables: Tables, request: Request, weather: weather
         return None
     if (proposed.outdoor_clo(), proposed.indoor_clo()) != (outfit.outdoor_clo(), outfit.indoor_clo()):
         return None
+    season = color_mod.season_for_temp(weather.temp_min)
     if any(p.role == config.BASE_TEE_ROLE for p in proposed.pieces):
-        checked = color_mod.check_base_tee_colors(tables, proposed)
+        checked = color_mod.check_base_tee_colors(
+            tables, proposed, sex=request.sex, season=season, temp_min=weather.temp_min,
+            styles=request.styles, slot_style=scored.slot_style, request_season=request.season,
+        )
     else:
         point_index = next((i for i, p in enumerate(proposed.pieces)
                             if p.slot in config.POINT_SLOTS
                             and proposed.color_at(i) == proposed.point_color), None) if proposed.point_color else None
-        checked = color_mod.check_outfit_colors(tables, proposed, proposed.colors, point_index=point_index)
+        checked = color_mod.check_outfit_colors(
+            tables, proposed, proposed.colors,
+            point_index=point_index, sex=request.sex, season=season, temp_min=weather.temp_min,
+            styles=request.styles, slot_style=scored.slot_style, request_season=request.season,
+        )
     if checked is None or checked[1] > scored.key['color_challenge']:
         return None
     proposed = replace(proposed, challenge_count=checked[1],

@@ -15,10 +15,12 @@ T-15 R6 · T-16 레그웨어)은 config에 있다.
 
 from __future__ import annotations
 
+import hashlib
+import math
 from dataclasses import replace
 
 from . import config
-from .load import Tables
+from .load import Item, Tables
 from .outfit import Outfit, Piece
 
 # 퍼스널컬러 판정
@@ -39,9 +41,21 @@ def is_denim_blue(item_name: str | None, chosen: str | None) -> bool:
             and chosen in config.DENIM_BLUE_COLORS)
 
 
+def season_for_temp(temp_min: float | None) -> str:
+    """아침 최저 기온 → 계절 문맥('겨울' · '봄·가을' · '여름') (T-86)."""
+    if temp_min is None:
+        return "봄·가을"
+    if temp_min <= config.COLD_SEASON_MAX_TEMP:
+        return "겨울"
+    if temp_min >= config.WARM_SEASON_MIN_TEMP:
+        return "여름"
+    return "봄·가을"
+
+
 def effective_grade(tables: Tables, color_a: str, item_a: str | None,
-                    color_b: str, item_b: str | None) -> str | None:
-    """색 짝 판정. 데님 팬츠의 청색 계열이면 한 단계 올려서 본다 (T-24).
+                    color_b: str, item_b: str | None, *,
+                    sex: str = "공용", season: str | None = None) -> str | None:
+    """색 짝 판정. 데님 팬츠 청색 계열 · 다크 무채색 톤온톤 승격 포함 (T-24 · T-86 · T-89).
 
     도전 → 추천 · 보류 → 도전 · 금지는 그대로. 03 색 짝 표는 색만 보고 판정해서
     '청바지는 청색'이라는 아이템 사정이 안 들어가 있다
@@ -50,9 +64,12 @@ def effective_grade(tables: Tables, color_a: str, item_a: str | None,
     짝이 반소매 · 긴소매 티셔츠면 올리지 않는다 — 03 '조건'의 흰색–연청 ·
     흰색–진청이 '흰티보다 셔츠로'라서, 티셔츠와의 쌍은 표 판정을 그대로 쓴다.
     """
-    grade = tables.pair_grade(color_a, color_b)
+    grade = tables.pair_grade(color_a, color_b, sex=sex, season=season)
     if grade is None or grade == "금지":
         return grade
+
+    if frozenset({color_a, color_b}) in config.DARK_TONAL_RECOMMEND_PAIRS and grade in ("도전", "보류"):
+        return "추천"
 
     bump_a = is_denim_blue(item_a, color_a)
     bump_b = is_denim_blue(item_b, color_b)
@@ -130,8 +147,91 @@ def slot_palettes(tables: Tables) -> dict[str, tuple[str, ...]]:
     return out
 
 
+def _is_shoe_item(item: Item) -> bool:
+    """원형·자식 구분 없이 신발 아이템 여부 (T-95)."""
+    return item.slot == "신발"
+
+
+def _merged_item_overrides(item: Item) -> dict[str, tuple[str, ...]]:
+    """T-95: #189 세분화 자식 신발(shoe_parent)이 원형 ITEM_COLOR_OVERRIDES를 보유 색 범위 내에서 상속한다."""
+    parent_ovr = config.ITEM_COLOR_OVERRIDES.get(item.shoe_parent, {}) if item.shoe_parent else {}
+    own_ovr = config.ITEM_COLOR_OVERRIDES.get(item.name, {})
+    if not parent_ovr:
+        return own_ovr
+    owned = set(item.main_colors) | set(item.sub_colors)
+    merged: dict[str, tuple[str, ...]] = {}
+    for key in ("exclude_base", "demote_base", "extra_base", "prefer_accent",
+                "exclude_accent", "exclude_tone", "extra_tone_colors"):
+        p_vals = list(parent_ovr.get(key, ()))
+        if key in ("extra_base", "extra_tone_colors"):
+            p_vals = [c for c in p_vals if c in owned]
+        o_vals = list(own_ovr.get(key, ()))
+        vals = tuple(dict.fromkeys(p_vals + o_vals))
+        if vals:
+            merged[key] = vals
+    return merged
+
+
+def item_base_colors(item: Item) -> tuple[str, ...]:
+    """T-93 · T-94 · T-95: 01_items.json 주력 색 + 상속 보정표 기반 순수 기본 허용 색."""
+    ovr = _merged_item_overrides(item)
+    exclude = set(ovr.get("exclude_base", ())) | set(config.ACCENT_COLORS)
+    demote = set(ovr.get("demote_base", ()))
+    combined = list(dict.fromkeys(list(item.main_colors) + list(ovr.get("extra_base", ()))))
+    kept = [c for c in combined if c not in exclude]
+    if demote:
+        kept = [c for c in kept if c not in demote] + [c for c in kept if c in demote]
+    return tuple(dict.fromkeys(kept))
+
+
+def item_accent_colors(item: Item) -> tuple[str, ...]:
+    """T-93 · T-94 · T-95: 01_items.json 주력·보조 색 중 강조색만 추린 Track A 포인트 허용 색."""
+    ovr = _merged_item_overrides(item)
+    prefer = list(ovr.get("prefer_accent", ()))
+    exclude = set(ovr.get("exclude_accent", ()))
+    if _is_shoe_item(item):
+        exclude |= config.SHOE_EXCLUDED_COLORS
+    combined = list(dict.fromkeys(list(item.main_colors) + list(item.sub_colors)))
+    accents = [c for c in combined if c in config.ACCENT_COLORS and c not in exclude]
+    if prefer:
+        accents = [c for c in prefer if c in accents] + [c for c in accents if c not in prefer]
+    return tuple(accents)
+
+
+def item_tone_colors(item: Item) -> tuple[str, ...]:
+    """T-93 · T-94 · T-95: Track B(준포인트 톤온톤)·신발 겨울 준포인트·목도리 매칭용 01_items.json 기반 허용 색."""
+    ovr = _merged_item_overrides(item)
+    exclude = set(ovr.get("exclude_base", ())) | set(ovr.get("exclude_tone", ()))
+    if _is_shoe_item(item):
+        exclude |= config.SHOE_EXCLUDED_COLORS
+    extra = list(ovr.get("extra_tone_colors", ()))
+    combined = list(dict.fromkeys(list(item.main_colors) + list(item.sub_colors) + extra))
+    return tuple(c for c in combined if c not in exclude)
+
+
+def bottom_shoe_same_color_conflict(bottom_color: str | None, shoe_color: str | None) -> bool:
+    """T-95 규칙 5: '검정'을 제외하고 하의와 신발이 완전히 같은 색이면 금지 (같은 계열 다른 톤은 허용)."""
+    return (
+        bottom_color is not None
+        and shoe_color is not None
+        and bottom_color == shoe_color
+        and bottom_color != config.BLACK_COLOR
+    )
+
+
+def _dark_green_shoe_allowed(*, temp_min: float | None = None,
+                             request_season: str | None = None) -> bool:
+    """T-95 규칙 4: 다크그린 신발은 포인트 ON에서도 가을·겨울만 허용 (봄 14℃·여름 차단)."""
+    if request_season is not None:
+        return (
+            request_season in config.SHOE_DARK_GREEN_ALLOWED_SEASONS
+            and (temp_min is None or temp_min < config.WARM_SEASON_MIN_TEMP)
+        )
+    return temp_min is not None and temp_min <= config.WINTER_GATE_MAX_TEMP
+
+
 def allowed_colors(tables: Tables, palettes, piece: Piece) -> tuple[str, ...]:
-    """R9: 그 아이템의 주력 색 ∩ 칸 허용 색. 너무 좁으면 주력 색 전체 (T-13).
+    """R9: 01_items.json 기반 `item_base_colors` ∩ 칸 허용 색. 너무 좁으면 주력 색 전체 (T-13 · T-93).
 
     고르는 순서는 **주력 색 순서**다 (T-23 · R9 · 01 '안내': 주력 색은 많이 팔리는
     색부터 = '이 색부터 추천'). 02 '색 배치' 하의의 '어두운 쪽 우선'은 쓰지 않는다.
@@ -141,13 +241,23 @@ def allowed_colors(tables: Tables, palettes, piece: Piece) -> tuple[str, ...]:
     narrowed = tuple(c for c in main if c in palette)
     if len(narrowed) <= config.SLOT_COLOR_MIN_CHOICES:
         return main
+    base = item_base_colors(piece.item)
+    if base:
+        if piece.slot == "shoes":
+            return base
+        pooled = tuple(c for c in base if not palette or c in palette)
+        if pooled:
+            return pooled
+        return base
     return narrowed
 
 
 # ------------------------------------------------------------- 퍼스널컬러
 
 def pc_grade(tables: Tables, color: str, *, skin: str, personal_color: str) -> str:
-    """P1 · P2: 둘 다 있으면 4계절 표만, 모르면 피부 밝기 표."""
+    """P1 · P2: ENABLE_PERSONAL_COLOR가 꺼져 있으면 모두 '무난'(T-86), 켜져 있으면 4계절/피부 표."""
+    if not config.ENABLE_PERSONAL_COLOR:
+        return PC_NEUTRAL
     if personal_color and personal_color != "모름":
         return tables.pc_season.get(color, {}).get(personal_color, PC_NEUTRAL)
     return tables.pc_skin.get(color, {}).get(skin, PC_NEUTRAL)
@@ -213,84 +323,480 @@ def _sky_only_inner(tables: Tables, slot: str, color: str) -> bool:
     return slot in ("inner", "top")
 
 
+def _is_hidden_inner(outfit: Outfit | None, slot: str, color: str, *,
+                     piece_role: str = "", temp_min: float | None = None) -> bool:
+    """안쪽 흰 옷 계절 분기 (T-65 · T-87).
+
+    INNER_EXEMPT_COLORS(흰색 · 아이보리 · 오트밀)는 추운 계절(temp_min <= 9)에
+    top2 안에 받쳐 입는 속 상의(또는 inner 슬롯)일 때만 숨겨진 이너로 보아 색 수 ·
+    색 짝 검사에서 제외하고, 그 외 계절(temp_min >= 10)에는 보이는 피스로 판정한다.
+    (temp_min이 생략된 레거시 단위 테스트는 T-65/T-15 기준 숨김 예외로 유지.)
+    """
+    if color not in config.INNER_EXEMPT_COLORS:
+        return False
+    if slot == "inner":
+        return temp_min is None or temp_min <= config.HIDDEN_INNER_MAX_TEMP
+    if slot == "top" and outfit is not None:
+        has_top2 = any(p.slot == "top" and p.role == "top2" for p in outfit.pieces)
+        if has_top2 and piece_role != "top2":
+            return temp_min is None or temp_min <= config.HIDDEN_INNER_MAX_TEMP
+    return False
+
+
+def _color_metrics(tables: Tables, color: str) -> tuple[float, float, float] | None:
+    """tables.colors의 OKLCH 좌표 (L_norm, C, H)를 꺼낸다."""
+    oklch = tables.colors.get(color, {}).get("oklch")
+    if not isinstance(oklch, dict):
+        return None
+    L_norm = oklch.get("L_norm")
+    C = oklch.get("C")
+    H = oklch.get("H")
+    if L_norm is None or C is None or H is None:
+        return None
+    return float(L_norm), float(C), float(H)
+
+
+def _hue_diff(h1: float, h2: float) -> float:
+    d = abs(h1 - h2) % 360.0
+    return min(d, 360.0 - d)
+
+
+def hue_axis_of(color: str) -> str | None:
+    """색 이름의 5개 색상 축('red_wine' · 'warm_earth' · 'green' · 'blue' · 'pink_purple') (T-90)."""
+    return config.COLOR_TO_HUE_AXIS.get(color)
+
+
+def harmony_colors_for(color: str) -> tuple[str, ...]:
+    """축 잠금 시 뒤따르는 포인트2 호응 허용 색 목록 (T-90)."""
+    axis = hue_axis_of(color)
+    if axis is None:
+        return ()
+    return config.AXIS_HARMONY_COLORS.get(axis, ())
+
+
+def _oklab_coords(tables: Tables, color: str) -> tuple[float, float, float] | None:
+    """tables.colors의 OKLCH 좌표에서 OKLab (L, a, b)를 계산한다 (T-89)."""
+    oklch = tables.colors.get(color, {}).get("oklch")
+    if not isinstance(oklch, dict):
+        return None
+    L = oklch.get("L")
+    C = oklch.get("C")
+    H = oklch.get("H")
+    if L is None or C is None or H is None:
+        return None
+    rad = math.radians(float(H))
+    return float(L), float(C) * math.cos(rad), float(C) * math.sin(rad)
+
+
+def oklab_distance(tables: Tables, color_a: str, color_b: str) -> float | None:
+    """두 색의 OKLab 유클리드 거리 (T-89 신발 4대 법칙용)."""
+    if color_a == color_b:
+        return 0.0
+    ca = _oklab_coords(tables, color_a)
+    cb = _oklab_coords(tables, color_b)
+    if ca is None or cb is None:
+        return None
+    return math.sqrt((ca[0] - cb[0]) ** 2 + (ca[1] - cb[1]) ** 2 + (ca[2] - cb[2]) ** 2)
+
+
+def shoe_rule(tables: Tables, shoe_color: str, *,
+              bottom_color: str | None = None,
+              upper_colors: tuple[str, ...] = (),
+              shoe_name: str | None = None) -> str | None:
+    """신발 4대 배색 법칙 판별: bottom_ext · sandwich · dark_anchor · light_breaker (T-89)."""
+    if bottom_color:
+        if shoe_color == bottom_color:
+            return "bottom_ext"
+        dist_b = oklab_distance(tables, shoe_color, bottom_color)
+        if dist_b is not None and dist_b <= config.SHOE_OKLAB_MATCH_DIST:
+            return "bottom_ext"
+
+    for uc in upper_colors:
+        if shoe_color == uc:
+            return "sandwich"
+        dist_u = oklab_distance(tables, shoe_color, uc)
+        if dist_u is not None and dist_u <= config.SHOE_OKLAB_MATCH_DIST:
+            return "sandwich"
+
+    core_cols = ([bottom_color] if bottom_color else []) + [c for c in upper_colors if c]
+    core_labs = [_oklab_coords(tables, c) for c in core_cols]
+    both_dark = (
+        bool(core_labs)
+        and all(lab is not None and lab[0] < config.SHOE_BOTH_DARK_L_MAX for lab in core_labs)
+    )
+    if both_dark:
+        is_sneaker = (shoe_name is None
+                      or shoe_name in config.SHOE_SNEAKER_ITEMS
+                      or "스니커즈" in shoe_name
+                      or "러닝화" in shoe_name)
+        if is_sneaker and shoe_color in config.SHOE_LIGHT_BREAKER_COLORS:
+            return "light_breaker"
+        return None
+
+    if shoe_color in config.SHOE_DARK_ANCHOR_COLORS:
+        return "dark_anchor"
+    return None
+
+
+def _is_floating_bright_shoe(tables: Tables, shoe_color: str, rule: str | None) -> bool:
+    """4대 법칙에 속하지 않는 붕 뜨는 밝은 신발 여부 (T-89)."""
+    if rule is not None:
+        return False
+    if tables.colors.get(shoe_color, {}).get("lightness") == "밝음":
+        return True
+    lab = _oklab_coords(tables, shoe_color)
+    return lab is not None and lab[0] >= 0.78
+
+
+def _extract_upper_bottom(outfit: Outfit, colors: tuple[str | None, ...]) -> tuple[tuple[str, ...], str | None]:
+    """착장에서 겉 상의·겉 아우터 색 목록과 하의 색을 꺼낸다 (T-89)."""
+    outer_col: str | None = None
+    top_col: str | None = None
+    bottom_col: str | None = None
+    for i, piece in enumerate(outfit.pieces):
+        c = colors[i] if i < len(colors) else None
+        if c is None:
+            continue
+        if piece.slot == "outer":
+            if outer_col is None or piece.role != "outer2":
+                outer_col = c
+        elif piece.slot in ("top", "dress"):
+            if top_col is None or piece.role == "top2":
+                top_col = c
+        elif piece.slot == "bottom":
+            bottom_col = c
+    uppers = tuple(dict.fromkeys(c for c in (outer_col, top_col) if c))
+    return uppers, bottom_col
+
+
+def _shoe_rule_of_outfit(tables: Tables, outfit: Outfit,
+                         colors: tuple[str | None, ...]) -> tuple[str | None, bool]:
+    """완성 착장의 신발에 대해 (4대 법칙 이름, 붕 뜨는 밝은 신발 여부)를 반환한다."""
+    uppers, bottom_col = _extract_upper_bottom(outfit, colors)
+    for i, piece in enumerate(outfit.pieces):
+        if piece.slot != "shoes":
+            continue
+        sc = colors[i] if i < len(colors) else None
+        if sc is None:
+            continue
+        if _is_point(tables, sc):
+            return "point", False
+        rule = shoe_rule(tables, sc, bottom_color=bottom_col,
+                         upper_colors=uppers, shoe_name=piece.item.name)
+        return rule, _is_floating_bright_shoe(tables, sc, rule)
+    return None, False
+
+
+def _base_axis_rank(tables: Tables, outfit: Outfit, colors: tuple[str | None, ...]) -> int:
+    """기본 룩 양대 대비 축 우선순위 (0=고대비 dL_norm>=0.40 · 1=다크/무채 톤온톤 · 2=기타, T-89)."""
+    uppers, bottom_col = _extract_upper_bottom(outfit, colors)
+    if not uppers or not bottom_col:
+        return 1
+    b_m = _color_metrics(tables, bottom_col)
+    if b_m is None:
+        return 2
+    for uc in uppers:
+        u_m = _color_metrics(tables, uc)
+        if u_m is not None and abs(u_m[0] - b_m[0]) >= 0.40:
+            return 0
+    for uc in uppers:
+        if frozenset({uc, bottom_col}) in config.DARK_TONAL_RECOMMEND_PAIRS:
+            return 1
+        u_m = _color_metrics(tables, uc)
+        if u_m is not None and uc != bottom_col and u_m[0] <= 0.60 and b_m[0] <= 0.60:
+            if 0.08 <= abs(u_m[0] - b_m[0]) <= 0.35:
+                return 1
+    return 2
+
+
+def _khaki_direction_penalty(outfit: Outfit, colors: tuple[str | None, ...]) -> int:
+    """카키 + 네이비·연청 조합 시 카키가 상의/아우터 쪽이면 0, 하의 쪽이면 1 (T-89)."""
+    upper_slots = {"outer", "top", "dress"}
+    khaki_slots = {outfit.pieces[i].slot for i, c in enumerate(colors) if c == "카키"}
+    partner_slots = {outfit.pieces[i].slot for i, c in enumerate(colors)
+                     if c in ("네이비", "연청")}
+    if not khaki_slots or not partner_slots:
+        return 0
+    if "bottom" in khaki_slots and (partner_slots & upper_slots):
+        return 1
+    return 0
+
+
+def _gloves_ordered_colors(outfit: Outfit, chosen: list[str | None],
+                           raw: list[str], is_warm: bool) -> list[str]:
+    """T-93: 장갑은 노출 의류 가중 비중 최다 색을 상속하고, 풀 밖이면 차순위·톤 폴백."""
+    weights: dict[str, float] = {}
+    for p_idx, p_obj in enumerate(outfit.pieces):
+        p_col = chosen[p_idx] if p_idx < len(chosen) else None
+        if p_col is None:
+            continue
+        if p_obj.slot == "outer" and p_obj.role != "outer2":
+            w_val = 3.0
+        elif p_obj.slot in ("bottom", "dress"):
+            w_val = 2.0
+        elif (p_obj.slot == "outer" and p_obj.role == "outer2") or p_obj.slot == "top":
+            w_val = 1.5
+        elif (p_obj.slot in ("shoes", "hat")
+              or (p_obj.slot == "acc" and p_obj.item.name == config.SCARF_NAME)):
+            w_val = 1.0
+        else:
+            continue
+        weights[p_col] = weights.get(p_col, 0.0) + w_val
+    fallback = config.GLOVES_WARM_COLORS if is_warm else config.GLOVES_COOL_COLORS
+    raw_idx = {c: idx for idx, c in enumerate(raw)}
+    return sorted(
+        raw,
+        key=lambda c: (
+            -weights.get(c, 0.0),
+            0 if c in fallback else 1,
+            fallback.index(c) if c in fallback else 99,
+            raw_idx[c],
+        ),
+    )
+
+
+def _white_inner_bonus(outfit: Outfit, colors: tuple[str | None, ...]) -> int:
+    """아우터 안 이너/속 상의에 흰색이 들어간 코디를 우선한다 (웜·다크시크 예외 허용, T-89 · T-93)."""
+    tops = [i for i, p in enumerate(outfit.pieces) if p.slot == "top"]
+    has_top2 = any(outfit.pieces[i].role == "top2" for i in tops)
+    inner_indices = [i for i, p in enumerate(outfit.pieces)
+                     if p.slot == "inner" or (has_top2 and p.slot == "top" and p.role != "top2")]
+    if outfit.has_outer and tops and not has_top2:
+        inner_indices = tops
+    if not inner_indices:
+        return 0
+    chosen_inner = [colors[i] for i in inner_indices if i < len(colors) and colors[i] is not None]
+    if "흰색" in chosen_inner:
+        return 0
+    if outfit.has_outer and tops:
+        outer1_idx = next((i for i, p in enumerate(outfit.pieces)
+                           if p.slot == "outer" and p.role != "outer2"), None)
+        bottom_idx = next((i for i, p in enumerate(outfit.pieces) if p.slot == "bottom"), None)
+        outer_c = colors[outer1_idx] if outer1_idx is not None and outer1_idx < len(colors) else None
+        bottom_c = colors[bottom_idx] if bottom_idx is not None and bottom_idx < len(colors) else None
+        if outer_c in config.WARM_TONE_BASE_COLORS or bottom_c in config.WARM_TONE_BASE_COLORS:
+            if any(c in ("아이보리", "오트밀", "크림") for c in chosen_inner):
+                return 1
+        if outer_c in ("검정", "차콜") and bottom_c in ("검정", "차콜"):
+            if any(c in ("검정", "차콜") for c in chosen_inner):
+                return 1
+    return 2
+
+
+def _color_count_ok(tables: Tables, counted: set[str]) -> bool:
+    """R6 색 수 판정 (T-87): 기본 3색 이하, 조화 만족 시 최대 5색까지 허용.
+
+    3색 초과(4~5색)는 ① 무채색 중심 + 유채색 1색 이하, 또는 ② 모든 유채색 쌍이
+    톤온톤(dH <= 30)이나 톤인톤(dC <= 0.035, dL_norm <= 0.15) 조화를 이룰 때만 통과.
+    """
+    if len(counted) <= config.MAX_BASE_COLORS:
+        return True
+    if len(counted) > config.MAX_RELAXED_COLORS:
+        return False
+    chromatic = sorted(c for c in counted if not _is_neutral(tables, c))
+    if len(chromatic) <= 1:
+        return True
+    for i, c1 in enumerate(chromatic):
+        m1 = _color_metrics(tables, c1)
+        if m1 is None:
+            return False
+        for c2 in chromatic[i + 1:]:
+            m2 = _color_metrics(tables, c2)
+            if m2 is None:
+                return False
+            tone_on_tone = _hue_diff(m1[2], m2[2]) <= config.TONE_ON_TONE_DH
+            tone_in_tone = (abs(m1[1] - m2[1]) <= config.TONE_IN_TONE_DC
+                            and abs(m1[0] - m2[0]) <= config.TONE_IN_TONE_DL)
+            if not (tone_on_tone or tone_in_tone):
+                return False
+    return True
+
+
+def _basic_families_ok(tables: Tables, core_basic_colors: set[str]) -> bool:
+    """23색 베이스 유채 기본색 계열 제한 (T-88).
+
+    핵심 의류(outer · top · dress · bottom) 내 유채 기본색 계열(브라운 · 그린 · 파랑 계열)은
+    최대 1개 계열로 제한한다. 단, 파랑/데님 계열(네이비·연청·중청·진청·흑청) +
+    밝은 브라운 계열(크림·베이지·카멜)의 클래식 2계열 대비만 예외로 허용한다.
+    """
+    families = {
+        tables.colors[c].get("family")
+        for c in core_basic_colors
+        if tables.colors.get(c, {}).get("family")
+    }
+    if len(families) <= config.MAX_BASE_CHROMATIC_FAMILIES:
+        return True
+    if families == {"파랑 계열", "브라운 계열"}:
+        blue_cols = {c for c in core_basic_colors
+                     if tables.colors[c].get("family") == "파랑 계열"}
+        brown_cols = {c for c in core_basic_colors
+                      if tables.colors[c].get("family") == "브라운 계열"}
+        return (blue_cols <= set(config.CLASSIC_PAIR_BLUE_COLORS)
+                and brown_cols <= set(config.CLASSIC_PAIR_LIGHT_BROWN_COLORS))
+    return False
+
+
 def check_outfit_colors(tables: Tables, outfit: Outfit,
                         colors: tuple[str | None, ...], *,
-                        point_index: int | None = None) -> tuple[list[str], int] | None:
-    """R1 ~ R8을 확인한다. 통과하면 (이유 목록, '도전' 쌍 수), 걸리면 None.
+                        point_index: int | None = None,
+                        point_indices: tuple[int, ...] | None = None,
+                        sex: str = "공용",
+                        season: str | None = None,
+                        temp_min: float | None = None,
+                        styles: tuple[str, ...] = (),
+                        slot_style: str | None = None,
+                        request_season: str | None = None) -> tuple[list[str], int] | None:
+    """R1 ~ R8 · T-88을 확인한다. 통과하면 (이유 목록, '도전' 쌍 수), 걸리면 None.
 
-    colors는 outfit.pieces와 같은 순서다 (T-22).
-    '도전' 수는 **서로 다른 색 쌍**으로 센다 (T-32). 03 색조합표가 판정하는 건
-    색 쌍이지 아이템 쌍이 아니다 — 아이템 쌍마다 세면 겹쳐 입을수록 같은 색 조합이
-    중복으로 벌점을 받아 두 겹 · 덧입기 코디가 체계적으로 불리해진다.
-
-    `point_index`는 포인트 색을 넣은 조각 자리다. 그 자리와 묶이는 쌍에는 R3(방향)을
-    적용하지 않는다 (T-39) — 03 '조건'의 방향은 상의 · 하의 · 아우터를 보고 쓴 것이라
-    소품에 그대로 걸면 늘 막힌다.
+    `point_indices`(또는 `point_index`)로 의도된 14색 강조색 포인트 자리들이 넘어오면:
+    - 2칸 동일 강조색 반복은 허용(단, 3칸 이상 및 서로 다른 강조색 중복은 금지).
+    - 베이스–포인트 호환 게이트를 통과한 포인트 색 짝의 '도전'(및 무채색 고대비 '보류')은
+      `challenge_count`에 감점 누적하지 않는다(단, '금지' 쌍은 엄격 차단, R5/R8 포인트 예외).
+    - 베이스 색끼리의 '도전' · '금지' · 방향 조건 · 유채 기본색 계열 제한은 엄격히 유지한다.
     """
     reasons: list[str] = []
     challenge_pairs: set[frozenset] = set()
-    worn = [(p.slot, colors[i], p.item.name) for i, p in enumerate(outfit.pieces)
-            if i < len(colors) and colors[i] is not None]
-    point_color = (colors[point_index] if point_index is not None
-                   and point_index < len(colors) else None)
+    pt_set = (set(point_indices) if point_indices is not None
+              else ({point_index} if point_index is not None else set()))
+    pt_color = next((colors[idx] for idx in sorted(pt_set)
+                     if idx < len(colors) and colors[idx] is not None), None)
 
-    # R5
-    for slot, chosen, _name in worn:
-        if not _sky_only_inner(tables, slot, chosen):
+    active_worn = [
+        (idx, p.slot, colors[idx], p.item.name, p.role)
+        for idx, p in enumerate(outfit.pieces)
+        if idx < len(colors) and colors[idx] is not None
+        and not _is_hidden_inner(outfit, p.slot, colors[idx],
+                                 piece_role=p.role, temp_min=temp_min)
+    ]
+
+    # R5: 베이스 칸의 하늘색 제한 (의도적 포인트 슬롯은 T-88로 허용)
+    for idx, slot, chosen, _name, _role in active_worn:
+        if idx not in pt_set and not _sky_only_inner(tables, slot, chosen):
             return None
 
-    # R1 · R2 · R3 — 메인 칸끼리 (신발 · 레그웨어는 R8 · T-16으로 따로)
-    main = [row for row in worn if row[0] not in COLOR_COUNT_EXEMPT]
-    for i, (slot_a, color_a, item_a) in enumerate(main):
-        for slot_b, color_b, item_b in main[i + 1:]:
+    # R1 · R2 · R3 · R7 — 메인 칸 + 포인트 신발 포함 검사 (비포인트 신발/레그웨어는 제외)
+    pair_checked = [
+        row for row in active_worn
+        if row[1] not in COLOR_COUNT_EXEMPT or row[0] in pt_set
+    ]
+    for i, (idx_a, slot_a, color_a, item_a, _) in enumerate(pair_checked):
+        for idx_b, slot_b, color_b, item_b, _ in pair_checked[i + 1:]:
+            is_point_pair = idx_a in pt_set or idx_b in pt_set
             if color_a == color_b:
-                # R7: 같은 색은 무채색만 (03 조합표 대각선은 판정이 없다)
+                # T-88: 2칸 포인트의 동일 강조색 호응은 R7 예외로 허용
+                if idx_a in pt_set and idx_b in pt_set and _is_point(tables, color_a):
+                    continue
                 upper, lower = ("top", "dress", "outer"), ("bottom",)
                 if ((slot_a in upper and slot_b in lower)
                         or (slot_b in upper and slot_a in lower)):
                     if not _is_neutral(tables, color_a):
                         return None
                 continue
-            table_grade = tables.pair_grade(color_a, color_b)
-            grade = effective_grade(tables, color_a, item_a, color_b, item_b)
-            if grade is None or grade not in USABLE_GRADES:
+
+            table_grade = tables.pair_grade(color_a, color_b, sex=sex, season=season)
+            grade = effective_grade(tables, color_a, item_a, color_b, item_b,
+                                    sex=sex, season=season)
+            if grade is None or grade == "금지":
                 return None
-            skip_direction = (config.POINT_SKIP_DIRECTION and point_color is not None
-                              and point_color in (color_a, color_b))
-            if not skip_direction and not direction_ok(tables, color_a, slot_a,
-                                                       color_b, slot_b):
-                return None
-            if grade == "도전":
-                challenge_pairs.add(frozenset({color_a, color_b}))
+
+            if is_point_pair:
+                pt_c = color_a if idx_a in pt_set else color_b
+                pt_item = item_a if idx_a in pt_set else item_b
+                pt_slot = slot_a if idx_a in pt_set else slot_b
+                # T-88 · T-94 · T-95: 호환 게이트를 통과한 포인트 색 / 목도리 / 겨울 준포인트 신발의 '도전'·'보류'는 감점 미누적
+                if (_is_point(tables, pt_c)
+                        or pt_item == "목도리"
+                        or (pt_slot == "shoes" and pt_c in config.SHOE_POINT_SEMI_COLORS)):
+                    if grade != table_grade:
+                        reasons.append(f"색 짝 {color_a}–{color_b}: 표 {table_grade} → "
+                                       f"{grade} (데님 청색 계열이라 한 단계 올림, T-24)")
+                    else:
+                        reasons.append(f"색 짝 {color_a}–{color_b} '{grade}' (포인트 조화)")
+                    continue
+                if grade not in USABLE_GRADES:
+                    return None
+                if not config.POINT_SKIP_DIRECTION and not direction_ok(
+                        tables, color_a, slot_a, color_b, slot_b):
+                    return None
+            else:
+                if grade not in USABLE_GRADES:
+                    return None
+                if not direction_ok(tables, color_a, slot_a, color_b, slot_b):
+                    return None
+                if grade == "도전":
+                    challenge_pairs.add(frozenset({color_a, color_b}))
+
             if grade != table_grade:
-                reasons.append(f"색 짝 {color_a}–{color_b}: 표 {table_grade} → "
-                               f"{grade} (데님 청색 계열이라 한 단계 올림, T-24)")
+                if frozenset({color_a, color_b}) in config.DARK_TONAL_RECOMMEND_PAIRS:
+                    reasons.append(f"색 짝 {color_a}–{color_b}: 표 {table_grade} → "
+                                   f"{grade} (다크·무채색 톤온톤, T-89)")
+                else:
+                    reasons.append(f"색 짝 {color_a}–{color_b}: 표 {table_grade} → "
+                                   f"{grade} (데님 청색 계열이라 한 단계 올림, T-24)")
             else:
                 reasons.append(f"색 짝 {color_a}–{color_b} '{grade}'")
 
-    # R4: 포인트 색은 한 칸만
-    if sum(1 for _, c, _ in main if _is_point(tables, c)) > 1:
+    # R4 · T-88: 강조색은 1종류만 허용, 최대 2칸(2칸 모두 포인트 슬롯일 때만 동일 강조색 호응)
+    accent_hits = [
+        (idx, color)
+        for idx, slot, color, _name, _role in active_worn
+        if (slot not in COLOR_COUNT_EXEMPT or idx in pt_set) and _is_point(tables, color)
+    ]
+    if len({c for _, c in accent_hits}) > 1:
+        return None
+    if len(accent_hits) > config.POINT_PER_OUTFIT:
+        return None
+    if len(accent_hits) == 2 and not ({idx for idx, _ in accent_hits} <= pt_set):
         return None
 
-    # R6: 신발 전부 + 이너 흰색을 빼고 3색 이하 (T-15).
-    # 포인트 색도 뺀다 (T-41) — 안 빼면 이미 3색인 코디에 포인트를 넣을 수 없다.
-    inner_name = inner_top_name(outfit)
-    counted = {c for slot, c, name in worn
-               if slot not in COLOR_COUNT_EXEMPT
-               and _color_counts(slot, name, c, inner_name)}
-    if config.POINT_EXEMPT_FROM_COLOR_COUNT and point_color is not None:
-        counted -= {point_color}
-    if len(counted) > 3:
+    # T-88: 베이스 핵심 의류(포인트 칸 제외) 유채 기본색 계열 제한 (1계열 + 파랑/밝은브라운 예외)
+    core_basic = {
+        color for idx, slot, color, _name, _role in active_worn
+        if idx not in pt_set
+        and slot in ("outer", "top", "dress", "bottom")
+        and tables.colors.get(color, {}).get("group") == "기본색"
+    }
+    if not _basic_families_ok(tables, core_basic):
         return None
 
-    # R8: 신발은 하의 · 아우터와 같은 색이거나 기본 신발 색 (D-08 · T-07)
-    base_colors = {c for slot, c, _ in worn if slot in ("bottom", "outer")}
+    # R6: 신발(비포인트) + 추운 계절 숨겨진 이너 + 포인트 색을 빼고 조화 조건 내 최대 5색
+    counted = {
+        color for idx, slot, color, _name, _role in active_worn
+        if slot not in COLOR_COUNT_EXEMPT and idx not in pt_set
+    }
+    if not config.POINT_EXEMPT_FROM_COLOR_COUNT and pt_color is not None:
+        counted.add(pt_color)
+    if not _color_count_ok(tables, counted):
+        return None
+
+    # R8 + T-95 규칙 3·4·5: 신발 기본색·세룰리안블루·비스트릿 5강조색·겨울 4계열·다크그린·하의 동색 금지
+    base_colors = {c for _idx, slot, c, _name, _role in active_worn if slot in ("bottom", "outer")}
+    bottom_color = next((c for _idx, slot, c, _name, _role in active_worn if slot == "bottom"), None)
+    style_known = bool(styles or slot_style)
+    style_tags = _effective_style_tags(tables, styles=styles, slot_style=slot_style) if style_known else set()
+    is_winter = temp_min is not None and temp_min <= config.WINTER_GATE_MAX_TEMP
     for i, piece in enumerate(outfit.pieces):
         if piece.slot != "shoes" or i >= len(colors) or colors[i] is None:
             continue
-        if colors[i] in config.SHOE_BASE_COLORS or colors[i] in base_colors:
-            continue
-        return None
+        sc = colors[i]
+        if sc in config.SHOE_EXCLUDED_COLORS:
+            return None
+        if bottom_shoe_same_color_conflict(bottom_color, sc):
+            return None
+        if style_known and sc in config.STREET_ONLY_SHOE_COLORS and "스트릿" not in style_tags:
+            return None
+        if i in pt_set:
+            if sc == "다크그린" and not _dark_green_shoe_allowed(
+                temp_min=temp_min, request_season=request_season,
+            ):
+                return None
+        else:
+            if sc == "다크그린":
+                return None
+            if is_winter and sc not in config.WINTER_SHOE_BASE_COLORS:
+                return None
+            if sc not in config.SHOE_BASE_COLORS and sc not in base_colors:
+                return None
 
     return reasons, len(challenge_pairs)
 
@@ -358,17 +864,10 @@ def inner_top_name(outfit: Outfit) -> str | None:
     return inner[0].item.name if inner else None
 
 
-def _color_counts(slot: str, item_name: str, color: str,
-                  inner_name: str | None) -> bool:
-    """이 조각 색을 R6의 '3색 이하'에 세나 (T-15 · T-65)."""
-    if color != "흰색":
-        return True
-    return not (slot == "inner" or (inner_name is not None and item_name == inner_name))
-
-
 def _can_add(tables: Tables, slot: str, chosen_color: str, item_name: str,
-             placed: list[tuple[str, str, str]],
-             inner_name: str | None = None) -> bool:
+             placed: list[tuple], *, outfit: Outfit | None = None,
+             piece_role: str = "", sex: str = "공용",
+             season: str | None = None, temp_min: float | None = None) -> bool:
     """색 하나를 더 놓아도 R1~R7이 아직 살아 있나 (가지치기용).
 
     잎에서만 검사하면 경우의 수가 너무 커진다 — 놓을 때마다 확인한다.
@@ -376,22 +875,58 @@ def _can_add(tables: Tables, slot: str, chosen_color: str, item_name: str,
     """
     if not _sky_only_inner(tables, slot, chosen_color):
         return False
+    # T-95 규칙 4·5: 비포인트 신발 세룰리안블루·다크그린·겨울 4계열 제한 및 바지==신발(!=검정) 동색 금지
+    is_winter = temp_min is not None and temp_min <= config.WINTER_GATE_MAX_TEMP
+    if slot == "shoes":
+        if chosen_color in config.SHOE_EXCLUDED_COLORS or chosen_color == "다크그린":
+            return False
+        if is_winter and chosen_color not in config.WINTER_SHOE_BASE_COLORS:
+            return False
+        for row in placed:
+            if row[0] == "bottom" and bottom_shoe_same_color_conflict(row[1], chosen_color):
+                return False
+    elif slot == "bottom":
+        for row in placed:
+            if row[0] == "shoes" and bottom_shoe_same_color_conflict(chosen_color, row[1]):
+                return False
     if slot in COLOR_COUNT_EXEMPT:
         return True
+    if _is_hidden_inner(outfit, slot, chosen_color, piece_role=piece_role,
+                         temp_min=temp_min):
+        return True
 
-    main = [(s, c, n) for s, c, n in placed if s not in COLOR_COUNT_EXEMPT]
+    main = []
+    for row in placed:
+        s, c, n = row[0], row[1], row[2]
+        r = row[3] if len(row) > 3 else ""
+        if s in COLOR_COUNT_EXEMPT:
+            continue
+        if _is_hidden_inner(outfit, s, c, piece_role=r, temp_min=temp_min):
+            continue
+        main.append((s, c, n))
 
     # R4: 포인트 색은 한 칸만
     if _is_point(tables, chosen_color):
         if any(_is_point(tables, c) for _, c, _ in main):
             return False
 
-    # R6: 신발 전부 + 이너 · 안쪽 상의 흰색을 뺀 색 수가 3색 이하 (T-15 · T-65)
-    counted = {c for s, c, n in main if _color_counts(s, n, c, inner_name)}
-    if _color_counts(slot, item_name, chosen_color, inner_name):
-        counted.add(chosen_color)
-    if len(counted) > 3:
+    # R6: 신발 · 추운 계절 숨겨진 이너를 뺀 색 수가 조화 조건 내 최대 5색 이하 (T-87)
+    counted = {c for _s, c, _n in main}
+    counted.add(chosen_color)
+    if not _color_count_ok(tables, counted):
         return False
+
+    # T-88: 베이스 핵심 의류 유채 기본색 계열 제한 (1계열 + 파랑/밝은브라운 예외)
+    if slot in ("outer", "top", "dress", "bottom"):
+        core_basic = {
+            c for s, c, _n in main
+            if s in ("outer", "top", "dress", "bottom")
+            and tables.colors.get(c, {}).get("group") == "기본색"
+        }
+        if tables.colors.get(chosen_color, {}).get("group") == "기본색":
+            core_basic.add(chosen_color)
+        if not _basic_families_ok(tables, core_basic):
+            return False
 
     # R1 · R2 · R3 · R7
     for other_slot, other_color, other_item in main:
@@ -403,7 +938,7 @@ def _can_add(tables: Tables, slot: str, chosen_color: str, item_name: str,
                     return False
             continue
         grade = effective_grade(tables, chosen_color, item_name,
-                                other_color, other_item)
+                                other_color, other_item, sex=sex, season=season)
         if grade not in USABLE_GRADES:
             return False
         if not direction_ok(tables, chosen_color, slot, other_color, other_slot):
@@ -430,63 +965,782 @@ def point_colors(tables: Tables, piece: Piece) -> tuple[str, ...]:
     return tuple(sorted(picked, key=lambda c: groups.index(tables.colors[c]["group"])))
 
 
-def point_variants(tables: Tables, outfit: Outfit, *, skin: str, personal_color: str,
-                   limit: int | None = None) -> list[Outfit]:
-    """색을 다 입힌 코디에 **포인트 색 한 칸**을 넣은 변형들 (T-38 ~ T-40).
+def _find_topmost_upper_index(outfit: Outfit) -> int | None:
+    """코디에서 상체 최상단 레이어드 인덱스 (겉아우터 → 속아우터 → 단독/겉 상의 → 원피스, T-93)."""
+    outer1 = next((i for i, p in enumerate(outfit.pieces)
+                   if p.slot == "outer" and p.role != "outer2"), None)
+    if outer1 is not None:
+        return outer1
+    outer2 = next((i for i, p in enumerate(outfit.pieces) if p.slot == "outer"), None)
+    if outer2 is not None:
+        return outer2
+    top2 = next((i for i, p in enumerate(outfit.pieces)
+                 if p.slot == "top" and p.role == "top2"), None)
+    if top2 is not None:
+        return top2
+    top1 = next((i for i, p in enumerate(outfit.pieces) if p.slot == "top"), None)
+    if top1 is not None:
+        return top1
+    return next((i for i, p in enumerate(outfit.pieces) if p.slot == "dress"), None)
 
-    기본 코디는 그대로 두고 변형을 따로 만든다 — 기존 후보를 밀어내지 않게
-    (T-35에서 배운 것). 7단계가 `point_color`를 보고 1순위에 올릴지 정한다.
 
-    고르는 순서: 강조색(버건디 · 하늘) 먼저, 그다음 얼굴에 가까운 칸부터
-    (`POINT_ITEMS` 순서 = 목도리 · 비니 · 볼캡).
+def _find_point_slot_index(outfit: Outfit, slot_name: str) -> int | None:
+    """포인트 슬롯 코드('hat' · 'scarf' · 'top' · 'bottom' · 'shoes' · 'outer') → pieces 인덱스 (T-88 · T-93)."""
+    if slot_name == "outer":
+        return _find_topmost_upper_index(outfit)
+    if slot_name == "hat":
+        return next((i for i, p in enumerate(outfit.pieces) if p.slot == "hat"), None)
+    if slot_name == "scarf":
+        return next((i for i, p in enumerate(outfit.pieces)
+                     if p.slot == "acc" and p.item.name == "목도리"), None)
+    if slot_name == "top":
+        top2 = next((i for i, p in enumerate(outfit.pieces)
+                     if p.slot == "top" and p.role == "top2"), None)
+        if top2 is not None:
+            return top2
+        return next((i for i, p in enumerate(outfit.pieces) if p.slot == "top"), None)
+    if slot_name == "bottom":
+        return next((i for i, p in enumerate(outfit.pieces)
+                     if p.slot == "bottom" and "레깅스" not in p.item.name), None)
+    if slot_name == "shoes":
+        return next((i for i, p in enumerate(outfit.pieces) if p.slot == "shoes"), None)
+    return None
+
+
+def _is_scarf_piece(piece: Piece) -> bool:
+    """목도리 소품 조각 여부 (T-94)."""
+    return piece.slot == "acc" and piece.item.name == "목도리"
+
+
+def _scarf_allowed_colors(outfit: Outfit) -> tuple[str, ...]:
+    """코디 최상단 상의 색 기준 허용 목도리 색 목록 (SCARF_ALLOWED_BY_UPPER_COLOR, T-94)."""
+    topmost_idx = _find_topmost_upper_index(outfit)
+    if topmost_idx is None or topmost_idx >= len(outfit.colors):
+        return ()
+    u_color = outfit.colors[topmost_idx]
+    if u_color is None:
+        return ()
+    return config.SCARF_ALLOWED_BY_UPPER_COLOR.get(u_color, ())
+
+
+def _effective_style_tags(tables: Tables, *, styles: tuple[str, ...] = (),
+                          slot_style: str | None = None) -> set[str]:
+    """카드 스타일명과 요청 스타일을 합쳐 스트릿·스포티 게이트 판정용 태그 집합을 만든다 (T-94)."""
+    tags: set[str] = set()
+    if slot_style:
+        tags.add(slot_style)
+        for part in slot_style.split(" · "):
+            part = part.strip()
+            if part:
+                tags.add(part)
+        return tags
+    for s in styles:
+        tags.add(s)
+        card = tables.card_of(s)
+        if card:
+            tags.add(card)
+            for part in card.split(" · "):
+                part = part.strip()
+                if part:
+                    tags.add(part)
+    return tags
+
+
+def _accent_compatible(tables: Tables, outfit: Outfit, combo_indices: tuple[int, ...],
+                       color: str, *, sex: str, season: str | None,
+                       temp_min: float | None = None,
+                       styles: tuple[str, ...] = (),
+                       slot_style: str | None = None,
+                       request_season: str | None = None,
+                       is_track_b: bool = False) -> bool:
+    """베이스–포인트 호환 게이트 (성별 · 겨울/스타일/신발 · 목도리 매칭표 · 동색 금지 · SSOT, T-88 · T-93 · T-94 · T-95)."""
+    # 1. 성별 필터 (남성은 파스텔 제외)
+    if sex == "남성" and color in config.MALE_POINT_EXCLUDED_COLORS:
+        return False
+
+    # 2. T-94 · T-95 겨울 · 스타일 · 신발 · 목도리/비니 게이트
+    is_winter = temp_min is not None and temp_min <= config.WINTER_GATE_MAX_TEMP
+    style_tags = _effective_style_tags(tables, styles=styles, slot_style=slot_style)
+    is_street = "스트릿" in style_tags
+    is_lime_ok = bool(style_tags & config.LIME_GREEN_ALLOWED_STYLES)
+    if color in config.WINTER_EXCLUDED_PASTELS:
+        if is_winter:
+            return False
+        if any(outfit.pieces[idx].item.name in config.SCARF_BEANIE_ITEMS for idx in combo_indices):
+            return False
+    has_shoe_target = any(outfit.pieces[idx].slot == "shoes" for idx in combo_indices)
+    if color == "라임그린" and not has_shoe_target and not is_lime_ok:
+        return False
+    bottom_color = outfit.color_of_slot("bottom")
+    shoe_color = outfit.color_of_slot("shoes")
+    for idx in combo_indices:
+        piece = outfit.pieces[idx]
+        if piece.slot == "shoes":
+            if color in config.SHOE_EXCLUDED_COLORS:
+                return False
+            if color in config.STREET_ONLY_SHOE_COLORS and not is_street:
+                return False
+            if color == "다크그린" and not _dark_green_shoe_allowed(
+                temp_min=temp_min, request_season=request_season,
+            ):
+                return False
+            if bottom_shoe_same_color_conflict(bottom_color, color):
+                return False
+        elif piece.slot == "bottom":
+            if bottom_shoe_same_color_conflict(color, shoe_color):
+                return False
+
+    target_all_scarf = bool(combo_indices) and all(
+        _is_scarf_piece(outfit.pieces[idx]) for idx in combo_indices
+    )
+    is_shoe_semi_point = (
+        len(combo_indices) == 1
+        and outfit.pieces[combo_indices[0]].slot == "shoes"
+        and color in config.SHOE_POINT_SEMI_COLORS
+    )
+
+    # 3. 베이스 색 목록 (포인트 슬롯 · 비포인트 신발/레그웨어 제외)
+    base_colors = [
+        outfit.colors[i]
+        for i, p in enumerate(outfit.pieces)
+        if i not in combo_indices and i < len(outfit.colors) and outfit.colors[i] is not None
+        and p.slot not in COLOR_COUNT_EXEMPT
+    ]
+
+    # 4. 베이스 톤 궁합 (Track B · 목도리 · 겨울/가을 준포인트 신발 3색은 제외, T-93 · T-94 · T-95)
+    if not is_track_b and not target_all_scarf and not is_shoe_semi_point:
+        warm_triggers = [c for c in base_colors if c in config.WARM_BASE_TRIGGER_COLORS]
+        has_warm = bool(warm_triggers)
+        has_cool = any(c in config.COOL_DENIM_TRIGGER_COLORS for c in base_colors)
+        # T-93: 무채·데님·네이비 중심이거나 웜 베이스가 1칸뿐이면 블루 3색 허용
+        blue_relaxed = (
+            color in config.BLUE_POINT_ACCENTS
+            and len(warm_triggers) <= 1
+            and not any(c in config.SEMI_POINT_COLORS for c in warm_triggers)
+        )
+        if not blue_relaxed:
+            if has_warm and has_cool:
+                if color not in (set(config.WARM_POINT_ACCENTS) & set(config.COOL_DENIM_POINT_ACCENTS)):
+                    return False
+            elif has_warm:
+                if color not in config.WARM_POINT_ACCENTS:
+                    return False
+            elif has_cool:
+                if color not in config.COOL_DENIM_POINT_ACCENTS:
+                    return False
+
+    # 5. 기존 '금지' 쌍 차단
+    for b_col in base_colors:
+        if (tables.pair_grade(color, b_col, sex=sex, season=season) == "금지"
+                or tables.pair_grade(color, b_col) == "금지"):
+            return False
+
+    # 6. 아이템 SSOT 허용 색 · 목도리 화이트리스트 · 하의 포인트 금지 색 차단
+    scarf_allowed = set(_scarf_allowed_colors(outfit)) if any(
+        _is_scarf_piece(outfit.pieces[idx]) for idx in combo_indices
+    ) else set()
+    for idx in combo_indices:
+        piece = outfit.pieces[idx]
+        if _is_scarf_piece(piece):
+            cur_c = outfit.colors[idx] if idx < len(outfit.colors) else None
+            if color not in item_tone_colors(piece.item) or color not in scarf_allowed:
+                return False
+            if cur_c is not None and color == cur_c:
+                return False
+        elif piece.slot == "shoes" and not is_track_b:
+            shoe_point_cols = set(item_accent_colors(piece.item))
+            if (is_winter or request_season == "가을") and color in config.SHOE_POINT_SEMI_COLORS:
+                shoe_point_cols |= (set(item_tone_colors(piece.item)) & set(config.SHOE_POINT_SEMI_COLORS))
+            if color not in shoe_point_cols:
+                return False
+        else:
+            allowed_item_cols = (item_tone_colors(piece.item) if is_track_b
+                                 else item_accent_colors(piece.item))
+            if color not in allowed_item_cols:
+                return False
+        if piece.slot == "bottom" and color in config.BOTTOM_POINT_DISALLOWED_ACCENTS:
+            return False
+
+    return True
+
+
+def _find_visible_top_index(outfit: Outfit, *, temp_min: float | None = None) -> int | None:
+    """포인트 오버레이용 '보이는 겉 상의(top_visible)' 인덱스 (T-91).
+
+    원피스는 제외하며, 아우터가 없거나 겉으로 보이는 상의(니트·가디건·맨투맨·후드·셔츠 등)만
+    허용한다. 겨울(9℃ 이하) 아우터 속 숨긴 이너 티셔츠는 제외한다.
     """
-    if not config.POINT_ENABLED or outfit.point_color:
+    tops = [(i, p) for i, p in enumerate(outfit.pieces) if p.slot == "top"]
+    if not tops:
+        return None
+    top2 = next(((i, p) for i, p in tops if p.role == "top2"), None)
+    target_idx, target_piece = top2 if top2 is not None else tops[0]
+    is_cold = temp_min is not None and temp_min <= config.HIDDEN_INNER_MAX_TEMP
+    if outfit.has_outer and is_cold and target_piece.item.name in config.TOP_VISIBLE_EXCLUDED_IN_COLD:
+        return None
+    return target_idx
+
+
+def _overlay_slot_candidates(outfit: Outfit, combo_indices: tuple[int, ...], *,
+                             is_track_b: bool = False,
+                             allowed_family: set[str] | None = None,
+                             temp_min: float | None = None,
+                             request_season: str | None = None) -> tuple[str, ...]:
+    """아이템 SSOT · 목도리 매칭표 · 겨울/가을 준포인트 신발 기반 포인트 후보 목록 (T-93 ~ T-95)."""
+    if not combo_indices:
+        return ()
+    is_winter = temp_min is not None and temp_min <= config.WINTER_GATE_MAX_TEMP
+    if len(combo_indices) == 1:
+        idx = combo_indices[0]
+        piece = outfit.pieces[idx]
+        item = piece.item
+        if _is_scarf_piece(piece):
+            table_allowed = _scarf_allowed_colors(outfit)
+            if not table_allowed:
+                return ()
+            tone_ok = set(item_tone_colors(item))
+            cur_color = outfit.colors[idx] if idx < len(outfit.colors) else None
+            return tuple(
+                c for c in table_allowed
+                if c in tone_ok
+                and c != cur_color
+                and c not in config.WINTER_EXCLUDED_PASTELS
+                and (not is_track_b or allowed_family is None or c in allowed_family)
+            )
+        if is_track_b:
+            return tuple(
+                c for c in item_tone_colors(item)
+                if allowed_family is None or c in allowed_family
+            )
+        accents = list(item_accent_colors(item))
+        if piece.slot == "shoes" and (is_winter or request_season == "가을"):
+            tone_set = set(item_tone_colors(item))
+            for sc in config.SHOE_POINT_SEMI_COLORS:
+                if sc in tone_set and sc not in accents:
+                    accents.append(sc)
+        return tuple(accents)
+
+    scarf_table = set(_scarf_allowed_colors(outfit))
+    pools: list[set[str]] = []
+    for idx in combo_indices:
+        piece = outfit.pieces[idx]
+        if _is_scarf_piece(piece):
+            cur_color = outfit.colors[idx] if idx < len(outfit.colors) else None
+            p_set = (set(item_tone_colors(piece.item)) & scarf_table) - config.WINTER_EXCLUDED_PASTELS
+            if cur_color is not None:
+                p_set.discard(cur_color)
+            pools.append(p_set)
+        elif is_track_b:
+            pools.append(set(item_tone_colors(piece.item)))
+        else:
+            pools.append(set(item_accent_colors(piece.item)))
+    shared = set.intersection(*pools) if pools else set()
+    if is_track_b and allowed_family is not None:
+        shared &= allowed_family
+    if not shared:
+        return ()
+    first_piece = outfit.pieces[combo_indices[0]]
+    if _is_scarf_piece(first_piece):
+        base_order = _scarf_allowed_colors(outfit)
+    elif is_track_b:
+        base_order = item_tone_colors(first_piece.item)
+    else:
+        base_order = item_accent_colors(first_piece.item)
+    return tuple(c for c in base_order if c in shared)
+
+
+def _semi_trigger_info(outfit: Outfit) -> tuple[str | None, str | None, set[int], set[str] | None]:
+    """코디 내 준포인트(7색) 출발 칸 · 출발 색 · 트리거 인덱스 · 허용 계열 색 집합 (T-90 · T-93).
+
+    다크브라운은 순수배경 17색이므로 Track A로 두고 SEMI_POINT_COLORS 7색만 탐지한다.
+    """
+    trigger_indices = {
+        idx for idx, (piece, color) in enumerate(outfit.colored_pieces())
+        if color is not None
+        and piece.slot in ("outer", "top", "dress", "bottom", "shoes")
+        and color in config.SEMI_POINT_COLORS
+    }
+    if not trigger_indices:
+        return None, None, set(), None
+
+    semi_origin: str | None = None
+    origin_color: str | None = None
+
+    topmost_idx = _find_topmost_upper_index(outfit)
+    if topmost_idx is not None and topmost_idx in trigger_indices:
+        semi_origin = "topmost_upper"
+        origin_color = outfit.colors[topmost_idx]
+    else:
+        bottom_idx = _find_point_slot_index(outfit, "bottom")
+        if bottom_idx is not None and bottom_idx in trigger_indices:
+            semi_origin = "bottom"
+            origin_color = outfit.colors[bottom_idx]
+        else:
+            shoes_idx = _find_point_slot_index(outfit, "shoes")
+            if shoes_idx is not None and shoes_idx in trigger_indices:
+                semi_origin = "shoes"
+                origin_color = outfit.colors[shoes_idx]
+            else:
+                first_idx = min(trigger_indices)
+                semi_origin = "topmost_upper"
+                origin_color = outfit.colors[first_idx]
+
+    if origin_color is None:
+        return None, None, set(), None
+    axis = hue_axis_of(origin_color)
+    allowed_family = {origin_color} | (
+        set(config.AXIS_HARMONY_COLORS.get(axis, ())) if axis else set()
+    )
+    return semi_origin, origin_color, trigger_indices, allowed_family
+
+
+def _deterministic_rotate(items: list[str], seed_text: str) -> list[str]:
+    """해시시드 변동이 없는 blake2b 기반 결정론적 후보 회전 (T-92)."""
+    if len(items) <= 1:
+        return list(items)
+    digest = hashlib.blake2b(seed_text.encode("utf-8"), digest_size=4).digest()
+    rot = int.from_bytes(digest, "big") % len(items)
+    return items[rot:] + items[:rot]
+
+
+def _pick_overlay_candidate(tables: Tables, outfit: Outfit, slots: tuple[str, ...],
+                            combo_indices: tuple[int, ...], raw_cands: list[str], *,
+                            card_idx: int, skin: str, personal_color: str,
+                            sex: str, season: str | None, temp_min: float | None,
+                            styles: tuple[str, ...] = (),
+                            slot_style: str | None = None,
+                            request_season: str | None = None,
+                            origin_color: str | None = None,
+                            used_axes: set[str], used_accents: set[str],
+                            reserved_axes: set[str] | None = None,
+                            is_track_b: bool,
+                            strong: set[str]) -> tuple[str, tuple[list[str], int]] | None:
+    """호환 후보 전체 수집 → blake2b 결정론적 회전 → Track A/B 정렬 (T-92 ~ T-95)."""
+    if not raw_cands:
+        return None
+    seed = (
+        f"{outfit.pair_id}|{'/'.join(outfit.item_names)}|"
+        f"{'/'.join(str(c) for c in outfit.colors)}|{'+'.join(slots)}|{card_idx}"
+    )
+    rotated = _deterministic_rotate(raw_cands, seed)
+    first_item = outfit.pieces[combo_indices[0]].item
+    prefer_accents = set(_merged_item_overrides(first_item).get("prefer_accent", ()))
+    target_cur = outfit.colors[combo_indices[0]] if combo_indices[0] < len(outfit.colors) else None
+    style_tags = _effective_style_tags(tables, styles=styles, slot_style=slot_style)
+    is_street = "스트릿" in style_tags
+    origin_axis = hue_axis_of(origin_color) if origin_color else None
+
+    valid: list[tuple[tuple, str, tuple[list[str], int]]] = []
+    for rot_idx, color in enumerate(rotated):
+        if not _accent_compatible(tables, outfit, combo_indices, color,
+                                  sex=sex, season=season, temp_min=temp_min,
+                                  styles=styles, slot_style=slot_style,
+                                  request_season=request_season,
+                                  is_track_b=is_track_b):
+            continue
+        if (config.ENABLE_PERSONAL_COLOR and config.POINT_PC_DROP_AVOID_ONLY
+                and any(outfit.pieces[idx].slot in strong for idx in combo_indices)
+                and pc_grade(tables, color, skin=skin,
+                             personal_color=personal_color) == PC_AVOID):
+            continue
+        new_colors = tuple(color if i in combo_indices else c
+                           for i, c in enumerate(outfit.colors))
+        checked = check_outfit_colors(
+            tables, outfit, new_colors,
+            point_indices=combo_indices,
+            sex=sex, season=season, temp_min=temp_min,
+            styles=styles, slot_style=slot_style,
+            request_season=request_season,
+        )
+        if checked is None:
+            continue
+        if is_track_b:
+            # T-93 · T-94: 대상 슬롯 동일 색 후순위, green 축 비-스트릿은 다크그린·카키·머스타드를 라임그린보다 우선
+            green_tier = (
+                (0 if color in config.GREEN_TRACK_B_PRIORITY else (2 if color == "라임그린" else 1))
+                if (origin_axis == "green" and not is_street) else 0
+            )
+            rank = (
+                1 if color == target_cur else 0,
+                green_tier,
+                1 if color in used_accents else 0,
+                0 if color in prefer_accents else 1,
+                rot_idx,
+            )
+        else:
+            axis = hue_axis_of(color)
+            rank = (
+                1 if (axis is not None and axis in used_axes) else 0,
+                1 if (axis is not None and reserved_axes and axis in reserved_axes) else 0,
+                1 if color in used_accents else 0,
+                0 if color in prefer_accents else 1,
+                rot_idx,
+            )
+        valid.append((rank, color, checked))
+    if not valid:
+        return None
+    valid.sort(key=lambda row: row[0])
+    _, best_color, best_checked = valid[0]
+    return best_color, best_checked
+
+
+def apply_point_overlay(tables: Tables, chosen_scored: list, *,
+                        skin: str, personal_color: str,
+                        sex: str = "공용", season: str | None = None,
+                        temp_min: float | None = None,
+                        styles: tuple[str, ...] = (),
+                        request_season: str | None = None,
+                        point_slots: tuple[str, ...] | None = None) -> list:
+    """확정된 기본 룩 3장의 아이템 · 비포인트 색상을 고정한 채 SSOT 범위 내에서 Track A/B 포인트를 덮어쓴다 (T-91 ~ T-94)."""
+    if not config.POINT_ENABLED or point_slots == ():
+        return list(chosen_scored)
+
+    slot_korean = {
+        "hat": "모자", "scarf": "목도리", "top": "상의",
+        "top_visible": "상의", "bottom": "하의", "shoes": "신발", "outer": "아우터",
+    }
+    used_slots: set[str] = set()
+    used_accents: set[str] = set()
+    used_axes: set[str] = set()
+    out: list = []
+
+    def _track_a_prio(target_outfit: Outfit) -> tuple[str, ...]:
+        has_scarf = _find_point_slot_index(target_outfit, "scarf") is not None
+        has_hat = _find_point_slot_index(target_outfit, "hat") is not None
+        if has_scarf or has_hat:
+            return ("scarf", "hat", "shoes")
+        if target_outfit.has_outer:
+            return ("shoes", "outer")
+        return ("top", "shoes")
+
+    # 뒤 카드가 단일 색상 축(예: 로퍼=red_wine)에만 갇혀 있으면 앞 카드가 그 축을 비켜 준다.
+    axes_by_card: list[set[str]] = [set() for _ in chosen_scored]
+    if point_slots is None:
+        for idx_c, sc in enumerate(chosen_scored):
+            if config.POINT_WHERE == "tail" and idx_c == 0:
+                continue
+            o_c = sc.outfit
+            if o_c.point_color or _semi_trigger_info(o_c)[0] is not None:
+                continue
+            ss_c = getattr(sc, "slot_style", None)
+            st_c = pc_strong_slots(o_c)
+            axes_c: set[str] = set()
+            for sk in _track_a_prio(o_c):
+                p_idx = _find_point_slot_index(o_c, sk)
+                if p_idx is None:
+                    continue
+                for cand in _overlay_slot_candidates(
+                        o_c, (p_idx,), is_track_b=False,
+                        temp_min=temp_min, request_season=request_season):
+                    if not _accent_compatible(tables, o_c, (p_idx,), cand,
+                                              sex=sex, season=season, temp_min=temp_min,
+                                              styles=styles, slot_style=ss_c,
+                                              request_season=request_season,
+                                              is_track_b=False):
+                        continue
+                    if (config.ENABLE_PERSONAL_COLOR and config.POINT_PC_DROP_AVOID_ONLY
+                            and o_c.pieces[p_idx].slot in st_c
+                            and pc_grade(tables, cand, skin=skin, personal_color=personal_color) == PC_AVOID):
+                        continue
+                    ax = hue_axis_of(cand)
+                    if ax is not None:
+                        axes_c.add(ax)
+            axes_by_card[idx_c] = axes_c
+
+    for card_idx, scored in enumerate(chosen_scored):
+        outfit = scored.outfit
+        slot_style = getattr(scored, "slot_style", None)
+        if outfit.point_color:
+            out.append(scored)
+            continue
+
+        if point_slots is None and config.POINT_WHERE == "tail" and card_idx == 0:
+            out.append(scored)
+            continue
+
+        semi_origin, _origin_color, trigger_indices, allowed_family = _semi_trigger_info(outfit)
+        is_track_b = semi_origin is not None
+        strong = pc_strong_slots(outfit)
+        overlaid = None
+
+        if point_slots is not None:
+            slots = tuple(point_slots)
+            if (1 <= len(slots) <= 2
+                    and len(set(slots)) == len(slots)
+                    and all(s in config.POINT_ALLOWED_SLOTS for s in slots)):
+                indices = tuple(_find_point_slot_index(outfit, s) for s in slots)
+                if all(idx is not None for idx in indices):
+                    combo_indices = tuple(idx for idx in indices if idx is not None)
+                    cands = list(_overlay_slot_candidates(
+                        outfit, combo_indices,
+                        is_track_b=is_track_b, allowed_family=allowed_family,
+                        temp_min=temp_min, request_season=request_season,
+                    ))
+                    picked = _pick_overlay_candidate(
+                        tables, outfit, slots, combo_indices, cands,
+                        card_idx=card_idx, skin=skin, personal_color=personal_color,
+                        sex=sex, season=season, temp_min=temp_min,
+                        styles=styles, slot_style=slot_style,
+                        request_season=request_season,
+                        origin_color=_origin_color,
+                        used_axes=used_axes, used_accents=used_accents,
+                        is_track_b=is_track_b, strong=strong,
+                    )
+                    if picked is not None:
+                        color, checked = picked
+                        overlaid = (slots, combo_indices, color, checked)
+        else:
+            if is_track_b:
+                # T-93: Track B 출발 칸(semi_origin)별 도착 슬롯 라우팅
+                if semi_origin == "topmost_upper":
+                    prio: tuple[str, ...] = ("hat", "shoes")
+                elif semi_origin == "bottom":
+                    prio = ("hat", "scarf")
+                else:  # semi_origin == "shoes"
+                    prio = ("hat", "scarf", "outer")
+            else:
+                # T-93: Track A 소품/아우터 유무별 라우팅
+                prio = _track_a_prio(outfit)
+
+            ordered_prio = (
+                tuple(s for s in prio if s not in used_slots)
+                + tuple(s for s in prio if s in used_slots)
+            )
+            reserved_axes = {
+                ax for j in range(card_idx + 1, len(chosen_scored))
+                if len(axes_by_card[j]) == 1
+                for ax in axes_by_card[j]
+            } - used_axes
+            track_a_choices: list[tuple[tuple[int, int, int, int], tuple[tuple[str, ...], tuple[int, ...], str, tuple[list[str], int]]]] = []
+            for prio_pos, slot_key in enumerate(ordered_prio):
+                idx = _find_point_slot_index(outfit, slot_key)
+                if idx is None or idx in trigger_indices:
+                    continue
+                cands = list(_overlay_slot_candidates(
+                    outfit, (idx,),
+                    is_track_b=is_track_b, allowed_family=allowed_family,
+                    temp_min=temp_min, request_season=request_season,
+                ))
+                if not cands:
+                    continue
+                picked = _pick_overlay_candidate(
+                    tables, outfit, (slot_key,), (idx,), cands,
+                    card_idx=card_idx, skin=skin, personal_color=personal_color,
+                    sex=sex, season=season, temp_min=temp_min,
+                    styles=styles, slot_style=slot_style,
+                    request_season=request_season,
+                    origin_color=_origin_color,
+                    used_axes=used_axes, used_accents=used_accents,
+                    reserved_axes=reserved_axes,
+                    is_track_b=is_track_b, strong=strong,
+                )
+                if picked is not None:
+                    color, checked = picked
+                    candidate_overlaid = ((slot_key,), (idx,), color, checked)
+                    if is_track_b:
+                        overlaid = candidate_overlaid
+                        break
+                    # T-94: Track A에서는 미사용 슬롯 최우선, 그다음 축 비겹침·예약축 회피 순
+                    c_axis = hue_axis_of(color)
+                    slot_rank = (
+                        1 if slot_key in used_slots else 0,
+                        1 if (c_axis is not None and c_axis in used_axes) else 0,
+                        1 if (c_axis is not None and c_axis in reserved_axes) else 0,
+                        prio_pos,
+                    )
+                    track_a_choices.append((slot_rank, candidate_overlaid))
+            if overlaid is None and track_a_choices:
+                track_a_choices.sort(key=lambda row: row[0])
+                overlaid = track_a_choices[0][1]
+
+        if overlaid is None:
+            out.append(scored)
+            continue
+
+        slots, combo_indices, accent_color, (pair_reasons, challenges) = overlaid
+        new_colors = tuple(accent_color if i in combo_indices else c
+                           for i, c in enumerate(outfit.colors))
+        kept = [r for r in pair_reasons if accent_color in r]
+        slot_desc = " + ".join(slot_korean.get(s, s) for s in slots)
+        if len(slots) == 2:
+            mode_tag = "2칸 포인트 · T-88"
+        elif is_track_b and accent_color not in config.ACCENT_COLORS:
+            mode_tag = "준포인트 톤온톤 · T-93"
+        elif slots == ("scarf",) and accent_color not in config.ACCENT_COLORS:
+            mode_tag = "목도리 매칭포인트 · T-94"
+        else:
+            mode_tag = "1칸 포인트 오버레이 · T-93"
+        tag = f"{slot_desc}에 포인트 색 {accent_color} ({mode_tag})"
+        new_outfit = replace(
+            outfit,
+            colors=new_colors,
+            challenge_count=challenges,
+            pc_recommend_count=count_pc_hits(
+                tables, outfit, new_colors, strong,
+                skin=skin, personal_color=personal_color,
+            ),
+            point_color=accent_color,
+            reasons=outfit.reasons + tuple(dict.fromkeys(kept)) + (tag,),
+        )
+        point_rank_val = -2 if accent_color in config.ACCENT_COLORS else -1
+        new_key = dict(scored.key, color_challenge=challenges, point=point_rank_val)
+        new_reasons = tuple(dict.fromkeys(list(scored.reasons) + kept + [tag]))
+        out.append(replace(scored, outfit=new_outfit, key=new_key, reasons=new_reasons))
+        for s in slots:
+            used_slots.add(s)
+        used_accents.add(accent_color)
+        accent_axis = hue_axis_of(accent_color)
+        if accent_axis is not None:
+            used_axes.add(accent_axis)
+
+    return out
+
+
+def point_variants(tables: Tables, outfit: Outfit, *, skin: str, personal_color: str,
+                   limit: int | None = None,
+                   sex: str = "공용", season: str | None = None,
+                   temp_min: float | None = None,
+                   styles: tuple[str, ...] = (),
+                   slot_style: str | None = None,
+                   request_season: str | None = None,
+                   enable_point: bool | None = None,
+                   point_slots: tuple[str, ...] | None = None) -> list[Outfit]:
+    """색을 다 입힌 코디에 14개 강조색 포인트 변형을 만든다 (T-38 ~ T-41 · T-88 ~ T-90).
+
+    - `point_slots=()` 또는 (`enable_point=False`이고 `not point_slots`): 포인트 변형 없음 (23색 베이스 룩만).
+    - `point_slots=("hat",)` / `("hat", "shoes")` 등 비어 있지 않은 수동 지정: `enable_point=True`처럼 동작.
+    - `enable_point=True` 및 `point_slots=None`(자동 1칸 · 포인트 예산 1):
+      1. 이미 강조색(14) 또는 아우터·상의·신발에 준포인트 7색(`카멜·브라운·올리브·카키·다크그린·더스티블루·버건디`)이 있으면 추가 포인트 차단.
+      2. 상의(원피스)·하의가 모두 `PURE_BACKGROUND_COLORS`(17색)인 베이스 코디에만 1칸 배정.
+      3. 자동 후보 슬롯 우선순위: `("shoes",)`, `("hat",)`, `("scarf",)` (하의·이너 제외).
+    """
+    if not config.POINT_ENABLED or outfit.point_color or point_slots == ():
+        return []
+    if enable_point is False and not point_slots:
         return []
     limit = config.MAX_POINT_VARIANTS_PER_OUTFIT if limit is None else limit
     strong = pc_strong_slots(outfit)
 
-    # 이미 옷에 쓰인 색은 포인트가 아니다 (아우터가 브라운인데 목도리도 브라운이면
-    # 톤온톤이지 포인트가 아니다). 신발 · 레그웨어 색은 R8 · T-16으로 따로 보니 뺀다.
-    worn = {c for i, c in enumerate(outfit.colors)
-            if c is not None and i < len(outfit.pieces)
-            and outfit.pieces[i].slot not in COLOR_COUNT_EXEMPT}
+    # 사용할 슬롯 조합 결정
+    combos_to_try: list[tuple[tuple[str, ...], tuple[int, ...]]] = []
+    if point_slots is not None:
+        slots = tuple(point_slots)
+        if not (1 <= len(slots) <= 2) or len(set(slots)) != len(slots):
+            return []
+        if any(s not in config.POINT_ALLOWED_SLOTS for s in slots):
+            return []
+        indices = tuple(_find_point_slot_index(outfit, s) for s in slots)
+        if any(idx is None for idx in indices):
+            return []
+        combos_to_try.append((slots, tuple(idx for idx in indices if idx is not None)))
+    else:
+        # T-89 · T-90: 포인트 예산 1 규칙 — 이미 강조색이나 아우터·상의·신발 준포인트(7색)가 있으면 추가 차단
+        if any(c in config.ACCENT_COLORS for c in outfit.colors if c is not None):
+            return []
+        if any(
+            p.slot in config.SEMI_POINT_BUDGET_SLOTS and c in config.SEMI_POINT_COLORS
+            for p, c in outfit.colored_pieces() if c is not None
+        ):
+            return []
+        # 상의(원피스 포함)·하의가 모두 순수배경 17색인 베이스 코디에만 1칸 배정
+        tb_colors = [
+            c for p, c in outfit.colored_pieces()
+            if p.slot in ("top", "dress", "bottom") and c is not None
+        ]
+        if not tb_colors or not all(c in config.PURE_BACKGROUND_COLORS for c in tb_colors):
+            return []
+        # 자동 1칸 기본 후보 우선순위: shoes → hat → scarf (bottom · inner 제외)
+        for s_combo in config.AUTO_POINT_1_SLOTS:
+            idxs = tuple(_find_point_slot_index(outfit, s) for s in s_combo)
+            if all(idx is not None for idx in idxs):
+                combos_to_try.append((s_combo, tuple(idx for idx in idxs if idx is not None)))
 
-    tries: list[tuple[int, int, int, str]] = []
-    for index, piece in enumerate(outfit.pieces):
-        if piece.slot not in config.POINT_SLOTS:
+    if not combos_to_try:
+        return []
+
+    color_seed = sum(ord(ch) for ch in outfit.pair_id) + sum(
+        sum(ord(ch) for ch in c) for c in outfit.colors if c
+    )
+    slot_korean = {"hat": "모자", "scarf": "목도리", "top": "상의", "bottom": "하의", "shoes": "신발", "outer": "아우터"}
+
+    per_combo_buckets: list[list[Outfit]] = []
+    for c_idx, (combo_names, combo_indices) in enumerate(combos_to_try):
+        # T-93 · T-95: 레거시 point_variants()도 반드시 아이템 SSOT(및 겨울 준포인트 신발) 내에서만 순회
+        accent_names = list(_overlay_slot_candidates(
+            outfit, combo_indices, is_track_b=False,
+            temp_min=temp_min, request_season=request_season,
+        ))
+        if not accent_names:
             continue
-        for color in point_colors(tables, piece):
-            if color == outfit.color_at(index) or color in worn:
+        # 이미 조합 바깥에 다른 강조색이 입혀져 있으면 포인트 중복/충돌 방지
+        outside_accents = {
+            outfit.colors[i] for i, p in enumerate(outfit.pieces)
+            if i not in combo_indices and i < len(outfit.colors) and outfit.colors[i] is not None
+            and p.slot not in COLOR_COUNT_EXEMPT and _is_point(tables, outfit.colors[i])
+        }
+        rot = (color_seed + c_idx * 3) % len(accent_names)
+        rotated_accents = accent_names[rot:] + accent_names[:rot]
+        bucket: list[Outfit] = []
+        for color in rotated_accents:
+            if outside_accents and color not in outside_accents:
                 continue
-            # 목도리는 퍼스널컬러 칸이다 (T-06) — '피하기' 색만 뺀다 (T-39)
-            if (config.POINT_PC_DROP_AVOID_ONLY and piece.slot in strong
+            if outside_accents and len(combo_indices) >= 2:
+                continue
+            if not _accent_compatible(tables, outfit, combo_indices, color,
+                                      sex=sex, season=season,
+                                      temp_min=temp_min, styles=styles,
+                                      slot_style=slot_style,
+                                      request_season=request_season):
+                continue
+            if (config.ENABLE_PERSONAL_COLOR and config.POINT_PC_DROP_AVOID_ONLY
+                    and any(outfit.pieces[idx].slot in strong for idx in combo_indices)
                     and pc_grade(tables, color, skin=skin,
                                  personal_color=personal_color) == PC_AVOID):
                 continue
-            group = config.POINT_COLOR_GROUPS.index(tables.colors[color]["group"])
-            tries.append((group, config.POINT_ITEMS.index(piece.item.name), index, color))
-    tries.sort()
+            new_colors = tuple(color if i in combo_indices else c
+                               for i, c in enumerate(outfit.colors))
+            checked = check_outfit_colors(tables, outfit, new_colors,
+                                          point_indices=combo_indices,
+                                          sex=sex, season=season, temp_min=temp_min,
+                                          styles=styles, slot_style=slot_style,
+                                          request_season=request_season)
+            if checked is None:
+                continue
+            reasons, challenges = checked
+            kept = [r for r in reasons if color in r]
+            slot_desc = " + ".join(slot_korean.get(s, s) for s in combo_names)
+            tag = (f"{slot_desc}에 동일 포인트 색 {color} 호응 (2칸 포인트 · T-88)"
+                   if len(combo_names) == 2
+                   else f"{slot_desc}에 포인트 색 {color} (1칸 포인트 · T-88)")
+            bucket.append(replace(
+                outfit,
+                colors=new_colors,
+                challenge_count=challenges,
+                pc_recommend_count=count_pc_hits(tables, outfit, new_colors, strong,
+                                                 skin=skin, personal_color=personal_color),
+                point_color=color,
+                reasons=outfit.reasons + tuple(dict.fromkeys(kept)) + (tag,),
+            ))
+            # 명시 지정이면 여러 강조색 변형을 남기고, 자동 모드면 조합별 최대 2색씩 채워 다양화
+            max_per_combo = limit if point_slots is not None else 2
+            if len(bucket) >= max_per_combo:
+                break
+        if bucket:
+            per_combo_buckets.append(bucket)
 
     out: list[Outfit] = []
-    for _group, _slot_rank, index, color in tries:
-        piece = outfit.pieces[index]
-        colors = tuple(color if i == index else c for i, c in enumerate(outfit.colors))
-        checked = check_outfit_colors(tables, outfit, colors, point_index=index)
-        if checked is None:
-            continue
-        reasons, challenges = checked
-        kept = [r for r in reasons if color in r]        # 포인트 색이 든 색 짝만
-        out.append(replace(
-            outfit,
-            colors=colors,
-            challenge_count=challenges,
-            pc_recommend_count=count_pc_hits(tables, outfit, colors, strong,
-                                             skin=skin, personal_color=personal_color),
-            point_color=color,
-            reasons=outfit.reasons + tuple(dict.fromkeys(kept)) + (
-                f"{piece.item.display_name}에 포인트 색 {color} (소품 한 칸만 · T-38)",)))
-        if len(out) >= limit:
+    round_i = 0
+    while len(out) < limit and per_combo_buckets:
+        added = False
+        for bucket in per_combo_buckets:
+            if round_i < len(bucket):
+                out.append(bucket[round_i])
+                added = True
+                if len(out) >= limit:
+                    break
+        if not added:
             break
+        round_i += 1
     return out
 
 
@@ -512,26 +1766,219 @@ def count_pc_hits(tables: Tables, outfit: Outfit, colors, strong: set[str], *,
     return len(hits)
 
 
-def apply(tables: Tables, outfit: Outfit, *, skin: str, personal_color: str,
-          palettes=None, limit: int = 4) -> list[Outfit]:
-    """한 벌 하나에 색을 입힌 결과들 (앞쪽이 더 나은 색). 못 입히면 빈 목록.
+def _outer_top_pair(outfit: Outfit, colors: tuple[str | None, ...]) -> tuple[str | None, str | None]:
+    """(겉 아우터 색, 겉 상의 색) 쌍을 뽑는다 (T-87)."""
+    outer_color: str | None = None
+    top_color: str | None = None
+    for i, piece in enumerate(outfit.pieces):
+        c = colors[i] if i < len(colors) else None
+        if piece.slot == "outer":
+            if outer_color is None or piece.role != "outer2":
+                outer_color = c
+        elif piece.slot in ("top", "dress"):
+            if top_color is None or piece.role == "top2":
+                top_color = c
+    return outer_color, top_color
 
-    T-17 · A1-ⓐ: 변형은 **색 묶음(아우터 · 상의 · 하의)이 서로 다른 것**만 남긴다.
-    그전에는 깊이 우선 탐색이 마지막 칸부터 되짚어서 변형 N개가 신발 · 모자 색만
-    달랐고, 하의 색이 한 번도 안 바뀌었다.
-    """
+
+def _classify_archetype(tables: Tables, outfit: Outfit, colors: tuple[str | None, ...]) -> str:
+    """착장 핵심 색 조합의 배색 아키타입(포인트 · 톤온톤 · 톤인톤 · 대비형 · 무채색)을 분류한다 (T-87)."""
+    core = []
+    for i, piece in enumerate(outfit.pieces):
+        c = colors[i] if i < len(colors) else None
+        if c and piece.slot in ("outer", "top", "dress", "bottom"):
+            core.append(c)
+    if any(_is_point(tables, c) for c in core):
+        return "포인트"
+    unique_core = list(dict.fromkeys(core))
+    chromatic = [c for c in unique_core if not _is_neutral(tables, c)]
+    if len(chromatic) >= 2:
+        metrics = [_color_metrics(tables, c) for c in chromatic]
+        if all(m is not None for m in metrics):
+            if all(_hue_diff(metrics[i][2], metrics[j][2]) <= config.TONE_ON_TONE_DH
+                   for i in range(len(metrics)) for j in range(i + 1, len(metrics))):
+                return "톤온톤"
+    all_metrics = [m for m in (_color_metrics(tables, c) for c in unique_core) if m is not None]
+    if chromatic and len(all_metrics) >= 2:
+        if any(abs(all_metrics[i][1] - all_metrics[j][1]) <= config.TONE_IN_TONE_DC
+               and abs(all_metrics[i][0] - all_metrics[j][0]) <= config.TONE_IN_TONE_DL
+               for i in range(len(all_metrics)) for j in range(i + 1, len(all_metrics))):
+            return "톤인톤"
+        l_vals = [m[0] for m in all_metrics]
+        if max(l_vals) - min(l_vals) >= 0.40:
+            return "대비형"
+        return "톤인톤"
+    if len(all_metrics) >= 2:
+        l_vals = [m[0] for m in all_metrics]
+        if max(l_vals) - min(l_vals) >= 0.40:
+            return "대비형"
+    return "무채색"
+
+
+def _select_diverse_pool(tables: Tables, outfit: Outfit, pool: list[Outfit], limit: int) -> list[Outfit]:
+    """수집된 후보 풀에서 (겉 아우터, 겉 상의) 중복 · 검정 편중을 피하며 아키타입별로 고르게 뽑는다 (T-87)."""
+    if len(pool) <= limit:
+        return pool[:limit]
+
+    picked: list[Outfit] = []
+    picked_ids: set[int] = set()
+    used_ot: set[tuple[str | None, str | None]] = set()
+    used_bottoms: set[str | None] = set()
+    used_shoe_colors: set[str | None] = set()
+
+    achrom_only = frozenset({"검정", "차콜", "다크그레이", "그레이", "라이트그레이", "흰색"})
+
+    def candidate_key(idx: int, cand: Outfit):
+        ot = _outer_top_pair(outfit, cand.colors)
+        outer1_col = ot[0]
+        bottom = cand.color_of_slot("bottom")
+        shoe_col = cand.color_of_slot("shoes")
+        s_rule, floating_bright = _shoe_rule_of_outfit(tables, outfit, cand.colors)
+        shoe_rank = 0 if s_rule is not None else (2 if floating_bright else 1)
+        exp_cols = [
+            cand.colors[i] for i, p in enumerate(outfit.pieces)
+            if i < len(cand.colors) and cand.colors[i] is not None and _is_exposed_piece(p)
+        ]
+        all_achrom = 1 if exp_cols and all(c in achrom_only for c in exp_cols) else 0
+        return (
+            1 if ot in used_ot else 0,
+            same_color_hits(outfit, cand.colors),
+            cand.challenge_count,
+            shoe_rank,
+            _khaki_direction_penalty(outfit, cand.colors),
+            _white_inner_bonus(outfit, cand.colors),
+            1 if outer1_col == config.DARK_BROWN_COLOR else 0,
+            _base_axis_rank(tables, outfit, cand.colors),
+            all_achrom,
+            1 if shoe_col in used_shoe_colors else 0,
+            1 if bottom in used_bottoms else 0,
+            idx,
+        )
+
+    # 1차: 아키타입(대비형 · 톤온톤 · 톤인톤 · 포인트 · 무채색)별 1개씩 순환 선택
+    by_arch: dict[str, list[tuple[int, Outfit]]] = {}
+    for idx, cand in enumerate(pool):
+        arch = _classify_archetype(tables, outfit, cand.colors)
+        by_arch.setdefault(arch, []).append((idx, cand))
+
+    for arch in ("대비형", "톤온톤", "톤인톤", "포인트", "무채색"):
+        if len(picked) >= limit:
+            break
+        group = by_arch.get(arch)
+        if not group:
+            continue
+        best_idx, best = min(group, key=lambda pair: candidate_key(pair[0], pair[1]))
+        picked.append(best)
+        picked_ids.add(best_idx)
+        used_ot.add(_outer_top_pair(outfit, best.colors))
+        used_bottoms.add(best.color_of_slot("bottom"))
+        used_shoe_colors.add(best.color_of_slot("shoes"))
+
+    # 2차: 남는 자리는 (겉 아우터, 겉 상의) · 신발 색 · 하의 색이 덜 겹치는 순으로 채움
+    while len(picked) < limit:
+        remaining = [(idx, cand) for idx, cand in enumerate(pool) if idx not in picked_ids]
+        if not remaining:
+            break
+        best_idx, best = min(remaining, key=lambda pair: candidate_key(pair[0], pair[1]))
+        picked.append(best)
+        picked_ids.add(best_idx)
+        used_ot.add(_outer_top_pair(outfit, best.colors))
+        used_bottoms.add(best.color_of_slot("bottom"))
+        used_shoe_colors.add(best.color_of_slot("shoes"))
+
+    return picked
+
+
+def _is_exposed_piece(piece: Piece) -> bool:
+    """T-91: 노출 색상 상한(3색 이하) 검사 대상 슬롯 여부."""
+    if piece.slot in config.EXPOSED_COLOR_SLOTS:
+        return True
+    return piece.slot == "acc" and piece.item.name in config.EXPOSED_COLOR_ACC_ITEMS
+
+
+def _exposed_color_set(outfit: Outfit, chosen: list[str | None]) -> set[str]:
+    """현재까지 채워진 노출 슬롯의 고유 색상 집합 (T-91)."""
+    return {
+        chosen[i]
+        for i, p in enumerate(outfit.pieces)
+        if i < len(chosen) and chosen[i] is not None and _is_exposed_piece(p)
+    }
+
+
+def _base_slot_role(outfit: Outfit, piece: Piece, top_has_top2: bool) -> str:
+    """T-91: 핵심 2색(primary/secondary) · 내부 레이어 · 신발 · 소품 역할 분류."""
+    if piece.slot == "outer" and piece.role != "outer2":
+        return "core_primary"
+    if not outfit.has_outer:
+        if piece.slot == "dress":
+            return "core_primary"
+        if piece.slot == "top" and (not top_has_top2 or piece.role == "top2"):
+            return "core_primary"
+    if piece.slot == "bottom":
+        return "core_secondary"
+    if piece.slot in ("outer", "top", "inner"):
+        return "layer"
+    if piece.slot == "shoes":
+        return "shoes"
+    if piece.slot == "acc" and piece.item.name == config.SCARF_NAME:
+        return "scarf"
+    if piece.slot == "acc" and piece.item.name == "장갑":
+        return "gloves"
+    if piece.slot == "hat":
+        return "hat"
+    return "other"
+
+
+def apply(tables: Tables, outfit: Outfit, *, skin: str, personal_color: str,
+          palettes=None, limit: int = 4,
+          sex: str = "공용", season: str | None = None,
+          temp_min: float | None = None) -> list[Outfit]:
+    """한 벌 하나에 색을 입힌 결과들 (3색 팔레트 잠금 · 소품 복제 · 아키타입 다양화, T-17 · T-87 · T-91)."""
     palettes = palettes or slot_palettes(tables)
     strong = pc_strong_slots(outfit)
+    pool_limit = max(limit, config.MAX_COLOR_POOL_PER_SHAPE)
+    top_has_top2 = any(p.slot == "top" and p.role == "top2" for p in outfit.pieces)
+    role_of = [_base_slot_role(outfit, p, top_has_top2) for p in outfit.pieces]
 
-    # 칸 순서: 얼굴 가까운 칸부터 (P3 · P5)
-    order = sorted(
-        range(len(outfit.pieces)),
-        key=lambda i: (0 if outfit.pieces[i].slot in strong else 1,
-                       ("outer", "top", "dress", "acc", "inner", "bottom",
-                        "hat", "legwear", "shoes").index(outfit.pieces[i].slot)))
+    # 칸 순서: 퍼컬 켜짐이면 얼굴 가까운 칸 우선, 꺼짐이면 핵심 2색 → 내부 레이어 → 신발 → 소품/모자
+    if config.ENABLE_PERSONAL_COLOR:
+        slot_rank = ("outer", "top", "dress", "acc", "inner", "bottom",
+                     "hat", "legwear", "shoes")
+        order = sorted(
+            range(len(outfit.pieces)),
+            key=lambda i: (0 if outfit.pieces[i].slot in strong else 1,
+                           slot_rank.index(outfit.pieces[i].slot)))
+    else:
+        role_rank = {
+            "core_primary": 0,
+            "core_secondary": 1,
+            "layer": 2,
+            "shoes": 3,
+            "scarf": 4,
+            "hat": 5,
+            "gloves": 6,
+            "other": 7,
+        }
+
+        def _layer_subrank(p: Piece) -> int:
+            if p.slot == "top" and p.role == "top2":
+                return 0
+            if p.slot == "top" and not top_has_top2 and outfit.has_outer:
+                return 0
+            if p.slot == "outer":
+                return 1
+            if p.slot == "top":
+                return 2
+            return 3
+
+        order = sorted(
+            range(len(outfit.pieces)),
+            key=lambda i: (role_rank[role_of[i]], _layer_subrank(outfit.pieces[i]), i),
+        )
+
+    pair_seed = sum(ord(ch) for ch in outfit.pair_id)
 
     # T-65: 상의 두 겹의 **안쪽** 상의 (겉 상의가 따로 있는 경우)
-    inner_name = inner_top_name(outfit)
     inner_tops = set()
     if config.TOP_LAYER_INNER_PREFERS_LIGHT:
         tops = [i for i, p in enumerate(outfit.pieces) if p.slot == "top"]
@@ -539,51 +1986,108 @@ def apply(tables: Tables, outfit: Outfit, *, skin: str, personal_color: str,
             inner_tops = {i for i in tops if outfit.pieces[i].role != "top2"}
 
     def options(piece: Piece, index: int = -1) -> list[str]:
-        """그 자리에 쓸 수 있는 색을 고를 순서대로 (얼굴 가까운 칸은 퍼컬 먼저)."""
+        """그 자리에 쓸 수 있는 색을 고를 순서대로 (23색 베이스 · 겨울 신발 4계열 · 회전)."""
         colors = list(allowed_colors(tables, palettes, piece))
-        if index in inner_tops:
-            # T-65: 밝은 색을 앞으로 (같은 진하기 안에서는 주력 색 순서 그대로)
-            colors.sort(key=lambda c: 0 if tables.colors.get(c, {}).get(
-                "lightness") == "밝음" else 1)
-        if piece.slot in strong:
+        if not config.ENABLE_PERSONAL_COLOR:
+            non_accent = [c for c in colors if c not in config.ACCENT_COLORS]
+            if non_accent:
+                colors = non_accent
+        if piece.slot == "shoes":
+            colors = [c for c in colors if c not in config.SHOE_EXCLUDED_COLORS and c != "다크그린"]
+            if temp_min is not None and temp_min <= config.WINTER_GATE_MAX_TEMP:
+                colors = [c for c in colors if c in config.WINTER_SHOE_BASE_COLORS] or colors
+        if index in inner_tops or piece.slot == "inner":
+            # T-65 · T-89: 레이어드 이너는 흰색 1순위, 그다음 밝은 색 우선
+            colors.sort(key=lambda c: (
+                0 if c == "흰색" else (
+                    1 if tables.colors.get(c, {}).get("lightness") == "밝음" else 2
+                )
+            ))
+        if config.ENABLE_PERSONAL_COLOR and piece.slot in strong:
             # P3: '피하기'는 빼고 '추천'을 먼저 (같은 판정 안에서는 주력 색 순서 그대로)
             colors = [c for c in colors
                       if pc_grade(tables, c, skin=skin,
                                   personal_color=personal_color) != PC_AVOID] or colors
             colors.sort(key=lambda c: _pc_order(tables, c, skin=skin,
                                                 personal_color=personal_color))
+        elif (index not in inner_tops
+              and piece.slot in ("outer", "top", "dress", "bottom", "shoes")
+              and len(colors) >= 2):
+            # T-87 · T-88 · T-91 · T-95: 아우터/상의/하의/신발 결정론적 회전 (신발 검정 과집중 해소 포함)
+            slot_off = {"outer": 0, "top": 1, "dress": 1, "bottom": 2, "shoes": 3}[piece.slot]
+            rot = (pair_seed + slot_off) % len(colors)
+            colors = colors[rot:] + colors[:rot]
+            if piece.slot == "outer" and config.DARK_BROWN_COLOR in colors:
+                colors = ([c for c in colors if c != config.DARK_BROWN_COLOR]
+                          + [config.DARK_BROWN_COLOR])
         return colors
 
     choices = [options(outfit.pieces[i], i) for i in order]
+    core_indices = tuple(i for i, r in enumerate(role_of)
+                         if r in ("core_primary", "core_secondary"))
+    layer_indices = tuple(i for i, r in enumerate(role_of) if r == "layer")
+    outer1_idx = next((i for i, p in enumerate(outfit.pieces)
+                       if p.slot == "outer" and p.role != "outer2"),
+                      next((i for i, p in enumerate(outfit.pieces)
+                            if p.slot == "outer"), None))
+    top_outer_idx = next((i for i, p in enumerate(outfit.pieces)
+                          if p.slot == "top" and p.role == "top2"),
+                         next((i for i, p in enumerate(outfit.pieces)
+                               if p.slot in ("top", "dress")), None))
+    topmost_upper_idx = _find_topmost_upper_index(outfit)
+    scarf_excluded_off = config.WINTER_EXCLUDED_PASTELS | {"머스타드"}
     chosen: list[str | None] = [None] * len(outfit.pieces)
-    placed: list[tuple[str, str, str]] = []
+    placed: list[tuple[str, str, str, str]] = []
     results: list[Outfit] = []
     seen_signatures: set[tuple] = set()
+    seen_outer_top: set[tuple[str | None, str | None]] = set()
+    outer_counts: dict[str | None, int] = {}
+    slot_color_counts: dict[str, dict[str, int]] = {}
+    strict_ot = [True]
+    base_lock = [not config.ENABLE_PERSONAL_COLOR]
     nodes = [0]
+    visits = [0]
 
     avoid_same = [False]      # True면 같은 색이 겹친 변형을 버린다 (T-53 — 1차 시도)
 
     def walk(step: int) -> None:
-        """칸을 하나씩 채워 가며 R1~R9를 다 지키는 색 조합을 모은다 (깊이 우선).
-
-        색 묶음(T-17)이 이미 나온 것과 같으면 버린다 — 그러지 않으면 변형 N개가
-        신발 · 모자 색만 다르게 나온다. 가지 수는 MAX_COLOR_NODES_PER_SHAPE로 막는다.
-        """
-        if len(results) >= limit or nodes[0] >= config.MAX_COLOR_NODES_PER_SHAPE:
+        """칸을 하나씩 채워 가며 R1~R9 · 3색 팔레트 잠금을 지키는 색 조합 풀을 모은다."""
+        if (len(results) >= pool_limit
+                or nodes[0] >= config.MAX_COLOR_NODES_PER_SHAPE
+                or visits[0] >= config.MAX_COLOR_VISITS_PER_SHAPE):
             return
+        visits[0] += 1
+        # T-87: (겉 아우터 색, 겉 상의 색)이 이미 결정됐고 중복이면 하위 가지를 즉시 조기 가지치기
+        if strict_ot[0]:
+            cur_o1 = chosen[outer1_idx] if outer1_idx is not None else None
+            cur_t = chosen[top_outer_idx] if top_outer_idx is not None else None
+            o_ready = outer1_idx is None or cur_o1 is not None
+            t_ready = top_outer_idx is None or cur_t is not None
+            if o_ready and t_ready and (cur_o1, cur_t) in seen_outer_top:
+                return
         if step == len(order):
             nodes[0] += 1
             colors = tuple(chosen)
             sig = signature(outfit, colors)
             if sig in seen_signatures:
                 return                      # 색 묶음이 같은 변형은 버린다 (T-17)
+            ot_pair = _outer_top_pair(outfit, colors)
+            if strict_ot[0] and ot_pair in seen_outer_top:
+                return
             if avoid_same[0] and same_color_hits(outfit, colors):
                 return                      # T-53: 먼저 색을 바꿔 본다
-            checked = check_outfit_colors(tables, outfit, colors)
+            checked = check_outfit_colors(tables, outfit, colors,
+                                          sex=sex, season=season, temp_min=temp_min)
             if checked is None:
                 return
             reasons, challenges = checked
             seen_signatures.add(sig)
+            seen_outer_top.add(ot_pair)
+            outer_counts[ot_pair[0]] = outer_counts.get(ot_pair[0], 0) + 1
+            for piece_i, col_i in zip(outfit.pieces, colors):
+                if col_i is not None and piece_i.slot in ("outer", "top", "dress", "bottom", "shoes"):
+                    sc = slot_color_counts.setdefault(piece_i.slot, {})
+                    sc[col_i] = sc.get(col_i, 0) + 1
             pc_hits = count_pc_hits(tables, outfit, colors, strong,
                                     skin=skin, personal_color=personal_color)
             results.append(replace(
@@ -597,30 +2101,210 @@ def apply(tables: Tables, outfit: Outfit, *, skin: str, personal_color: str,
 
         index = order[step]
         piece = outfit.pieces[index]
-        for color in choices[step]:
+        role_kind = role_of[index]
+        used_in_outfit = {c for _, c, _, _ in placed}
+        raw = ([c for c in choices[step] if c not in scarf_excluded_off]
+               if role_kind == "scarf" else choices[step])
+
+        core_colors = {chosen[i] for i in core_indices if chosen[i] is not None}
+        layer_colors = {chosen[i] for i in layer_indices if chosen[i] is not None}
+        core_and_layer = core_colors | layer_colors
+        is_warm = any(c in config.WARM_TONE_BASE_COLORS for c in core_and_layer)
+        bridge_list = config.WARM_BRIDGE_NEUTRALS if is_warm else config.COOL_BRIDGE_NEUTRALS
+        scarf_hat_fallbacks = (config.SCARF_HAT_WARM_FALLBACKS if is_warm
+                               else config.SCARF_HAT_COOL_FALLBACKS)
+        gloves_ok = config.GLOVES_WARM_COLORS if is_warm else config.GLOVES_COOL_COLORS
+
+        if base_lock[0]:
+            cur_exposed = _exposed_color_set(outfit, chosen)
+            bridges_used = {
+                chosen[i] for i in layer_indices
+                if chosen[i] is not None and chosen[i] not in core_colors
+            }
+            filtered_raw: list[str] = []
+            for c in raw:
+                if (_is_exposed_piece(piece)
+                        and c not in cur_exposed
+                        and len(cur_exposed) >= config.MAX_EXPOSED_BASE_COLORS):
+                    continue
+                if role_kind == "layer":
+                    if c not in core_colors:
+                        if c not in bridge_list:
+                            continue
+                        if c not in bridges_used and len(bridges_used) >= 1:
+                            continue
+                elif role_kind in ("scarf", "hat"):
+                    if c not in core_and_layer and c not in scarf_hat_fallbacks:
+                        continue
+                elif role_kind == "gloves":
+                    pass  # T-93: 장갑은 item_base_colors 범위 내에서 최다 비중 색을 상속
+                elif role_kind == "shoes":
+                    if c not in core_and_layer and c not in config.SHOE_BASE_STABLE_COLORS:
+                        continue
+                filtered_raw.append(c)
+            raw = filtered_raw
+
+        # T-87 · T-91 · T-93: 아우터 안 이너 top 흰색 최우선, 장갑 최다 비중 색 상속, 소품 복제 우선
+        sc_map = slot_color_counts.get(piece.slot)
+        is_inner_under_outer = (
+            outfit.has_outer
+            and piece.slot == "top"
+            and (not top_has_top2 or piece.role != "top2")
+            and not config.ENABLE_PERSONAL_COLOR
+        )
+        if is_inner_under_outer:
+            avoid_match = {
+                chosen[i] for i in (outer1_idx, top_outer_idx)
+                if i is not None and chosen[i] is not None and i != index
+            }
+            outer_c = chosen[outer1_idx] if outer1_idx is not None else None
+            bottom_c = next(
+                (chosen[i] for i in core_indices
+                 if outfit.pieces[i].slot == "bottom" and chosen[i] is not None),
+                None,
+            )
+            is_warm_ob = (
+                outer_c in config.WARM_TONE_BASE_COLORS
+                or bottom_c in config.WARM_TONE_BASE_COLORS
+            )
+            is_dark_chic = outer_c in ("검정", "차콜") and bottom_c in ("검정", "차콜")
+
+            def _inner_top_key(c: str) -> tuple:
+                same_pen = 1 if c in avoid_match else 0
+                if is_warm_ob:
+                    tone_p = 0 if c == "흰색" else (1 if c in ("아이보리", "오트밀", "크림") else 2)
+                elif is_dark_chic:
+                    tone_p = 0 if c == "흰색" else (1 if c in ("검정", "차콜") else 2)
+                else:
+                    tone_p = 0 if c == "흰색" else 1
+                bridge_p = (0, bridge_list.index(c)) if c in bridge_list else (1, 0)
+                seen_p = 1 if sc_map and sc_map.get(c, 0) > 0 else 0
+                return (same_pen, tone_p, seen_p, bridge_p)
+
+            ordered_choices = sorted(raw, key=_inner_top_key)
+        elif role_kind == "gloves":
+            ordered_choices = _gloves_ordered_colors(outfit, chosen, raw, is_warm)
+        elif base_lock[0] and role_kind == "layer":
+            avoid_match = {
+                chosen[i] for i in (outer1_idx, top_outer_idx)
+                if i is not None and chosen[i] is not None and i != index
+            }
+            ordered_choices = sorted(
+                raw,
+                key=lambda c: (
+                    1 if c in avoid_match else 0,
+                    (0, bridge_list.index(c)) if c in bridge_list else (1, 0),
+                    1 if sc_map and sc_map.get(c, 0) > 0 else 0,
+                ),
+            )
+        elif base_lock[0] and role_kind == "scarf":
+            topmost_c = chosen[topmost_upper_idx] if topmost_upper_idx is not None else None
+            scarf_table_ok = set(config.SCARF_ALLOWED_BY_UPPER_COLOR.get(topmost_c, ())) | {"검정", "차콜"}
+            ordered_choices = sorted(
+                raw,
+                key=lambda c: (
+                    0 if (c in core_and_layer and c in scarf_table_ok)
+                    else (1 if c in core_and_layer else 2),
+                    0 if c in scarf_table_ok else 1,
+                    scarf_hat_fallbacks.index(c) if c in scarf_hat_fallbacks else 99,
+                ),
+            )
+        elif base_lock[0] and role_kind in ("hat", "other"):
+            ordered_choices = sorted(
+                raw,
+                key=lambda c: (
+                    0 if c in core_and_layer else 1,
+                    scarf_hat_fallbacks.index(c)
+                    if role_kind == "hat" and c in scarf_hat_fallbacks else 99,
+                ),
+            )
+        else:
+            unused_fresh = []
+            unused_seen = []
+            reused = []
+            for c in raw:
+                hidden = (
+                    c in config.INNER_EXEMPT_COLORS
+                    and ((piece.slot == "inner" and (temp_min is None or temp_min <= config.HIDDEN_INNER_MAX_TEMP))
+                         or (piece.slot == "top" and top_has_top2 and piece.role != "top2"
+                             and temp_min is not None and temp_min <= config.HIDDEN_INNER_MAX_TEMP))
+                )
+                if not hidden and c in used_in_outfit:
+                    reused.append(c)
+                elif sc_map and sc_map.get(c, 0) > 0:
+                    unused_seen.append(c)
+                else:
+                    unused_fresh.append(c)
+            ordered_choices = unused_fresh + unused_seen + reused
+
+        # T-89 · T-95: 신발 4대 배색 법칙 + 미출현 신발 색 우선 회전(겨울 검정 과집중 해소)
+        if piece.slot == "shoes":
+            cur_uppers, cur_bottom = _extract_upper_bottom(outfit, tuple(chosen))
+            tier_ext: list[str] = []
+            tier_anchor: list[str] = []
+            tier_mid: list[str] = []
+            tier_bright: list[str] = []
+            for sc_name in ordered_choices:
+                s_rule = shoe_rule(tables, sc_name, bottom_color=cur_bottom,
+                                   upper_colors=cur_uppers, shoe_name=piece.item.name)
+                if s_rule in ("bottom_ext", "sandwich"):
+                    tier_ext.append(sc_name)
+                elif s_rule in ("dark_anchor", "light_breaker"):
+                    tier_anchor.append(sc_name)
+                elif _is_floating_bright_shoe(tables, sc_name, s_rule):
+                    tier_bright.append(sc_name)
+                else:
+                    tier_mid.append(sc_name)
+            main_shoes = tier_ext + tier_anchor + tier_mid
+            if sc_map:
+                main_shoes = (
+                    [c for c in main_shoes if sc_map.get(c, 0) == 0]
+                    + [c for c in main_shoes if sc_map.get(c, 0) > 0]
+                )
+            ordered_choices = main_shoes + tier_bright
+
+        for color in ordered_choices:
+            if (strict_ot[0] and piece.slot == "outer" and piece.role != "outer2"
+                    and outer_counts.get(color, 0) >= 2):
+                continue
             if not _can_add(tables, piece.slot, color, piece.item.name, placed,
-                            inner_name):
+                            outfit=outfit, piece_role=piece.role,
+                            sex=sex, season=season, temp_min=temp_min):
                 continue
             chosen[index] = color
-            placed.append((piece.slot, color, piece.item.name))
+            placed.append((piece.slot, color, piece.item.name, piece.role))
             walk(step + 1)
             placed.pop()
             chosen[index] = None
-            if len(results) >= limit or nodes[0] >= config.MAX_COLOR_NODES_PER_SHAPE:
+            if (len(results) >= pool_limit
+                    or nodes[0] >= config.MAX_COLOR_NODES_PER_SHAPE
+                    or visits[0] >= config.MAX_COLOR_VISITS_PER_SHAPE):
                 return
 
-    # T-53: 같은 색이 겹치지 않는 색 조합을 **먼저** 찾는다. 하나도 없으면
-    # (한파처럼 쓸 색이 적은 날) 그때만 같은 색인 채로 둔다 — 그래야 코디 자체가
-    # 밀려나지 않고 색만 바뀐다 (상황 4 · 11 검수).
-    for avoid in ((True, False) if config.SAME_COLOR_PREFER_RECOLOR else (False,)):
-        avoid_same[0] = avoid
-        results.clear()
-        seen_signatures.clear()
-        nodes[0] = 0
-        walk(0)
+    # T-53 · T-87 · T-91: 같은 색 겹침 회피 · 3색 팔레트 잠금을 우선하고, 불가피할 때만 완화한다.
+    lock_modes = (True, False) if not config.ENABLE_PERSONAL_COLOR else (False,)
+    for lock_on in lock_modes:
+        base_lock[0] = lock_on
+        for avoid in ((True, False) if config.SAME_COLOR_PREFER_RECOLOR else (False,)):
+            avoid_same[0] = avoid
+            results.clear()
+            seen_signatures.clear()
+            seen_outer_top.clear()
+            outer_counts.clear()
+            slot_color_counts.clear()
+            strict_ot[0] = True
+            nodes[0] = 0
+            visits[0] = 0
+            walk(0)
+            if len(results) < limit and visits[0] < config.MAX_COLOR_VISITS_PER_SHAPE // 2:
+                strict_ot[0] = False
+                nodes[0] = 0
+                walk(0)
+            if results:
+                break
         if results:
             break
-    return results
+    return _select_diverse_pool(tables, outfit, results, limit)
 
 
 def count_challenges(outfit: Outfit) -> int:
@@ -637,7 +2321,17 @@ def count_pc_recommend(outfit: Outfit) -> int:
     return outfit.pc_recommend_count
 
 
-def check_base_tee_colors(tables: Tables, outfit: Outfit) -> tuple[list[str], int] | None:
+def check_base_tee_colors(
+    tables: Tables,
+    outfit: Outfit,
+    *,
+    sex: str = "공용",
+    season: str | None = None,
+    temp_min: int | None = None,
+    styles: tuple[str, ...] = (),
+    slot_style: str | None = None,
+    request_season: str | None = None,
+) -> tuple[list[str], int] | None:
     """T-97: 명시한 기본 속티만 제외하고 나머지 기존 색 규칙을 그대로 검사한다."""
     indices = [i for i, p in enumerate(outfit.pieces) if p.role != config.BASE_TEE_ROLE]
     remaining = replace(outfit, pieces=tuple(outfit.pieces[i] for i in indices),
@@ -645,4 +2339,8 @@ def check_base_tee_colors(tables: Tables, outfit: Outfit) -> tuple[list[str], in
     point_index = next((i for i, p in enumerate(remaining.pieces)
                         if p.slot in config.POINT_SLOTS
                         and remaining.color_at(i) == outfit.point_color), None) if outfit.point_color else None
-    return check_outfit_colors(tables, remaining, remaining.colors, point_index=point_index)
+    return check_outfit_colors(
+        tables, remaining, remaining.colors,
+        point_index=point_index, sex=sex, season=season, temp_min=temp_min,
+        styles=styles, slot_style=slot_style, request_season=request_season,
+    )

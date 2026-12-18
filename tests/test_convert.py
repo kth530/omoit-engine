@@ -366,26 +366,26 @@ def test_color_slots_r1_r9(build):
 
 # ---------------------------------------------------------------- 03 색조합표
 
-def test_colors_14(build):
+def test_colors_palette(build):
     colors = build["03_colors"]["colors"]
-    assert len(colors) == 14
-    assert [c["name"] for c in colors][:3] == ["흰색", "아이보리", "라이트그레이"]
+    assert len(colors) >= 14
+    assert [c["name"] for c in colors][:2] == ["흰색", "아이보리"]
+    assert "라이트그레이" in [c["name"] for c in colors]
     # R7(같은 색 상하의는 무채색만)에 쓸 그룹
-    assert Counter(c["group"] for c in colors) == {"무채색": 6, "기본색": 6, "강조색": 2}
+    groups = Counter(c["group"] for c in colors)
+    assert set(groups) == {"무채색", "기본색", "강조색"}
+    assert all(c["oklch"] and 0.0 <= c["oklch"]["L_norm"] <= 1.0 for c in colors)
 
 
-def test_color_pairs_91(build):
+def test_color_pairs_complete(build):
+    n = len(build["03_colors"]["colors"])
     data = build["03_color_pairs"]
-    assert len(data["pairs"]) == 91  # 14색 × 13 / 2
-    assert Counter(p["grade"] for p in data["pairs"]) == {
-        "추천": 37, "도전": 36, "보류": 17, "금지": 1,
-    }
-    assert Counter(p["decided_by"] for p in data["pairs"]) == {
-        "일치": 50, "한 칸 차이": 29, "합의": 12,
-    }
-    assert len(data["by_pair"]) == 182  # 두 방향
-    assert data["by_pair"]["카키|하늘"] == "금지"
-    assert data["by_pair"]["하늘|카키"] == "금지"
+    assert len(data["pairs"]) == n * (n - 1) // 2
+    assert set(Counter(p["grade"] for p in data["pairs"])) <= {"추천", "도전", "보류", "금지"}
+    assert len(data["by_pair"]) == len(data["pairs"]) * 2  # 두 방향
+    if n == 14:
+        assert data["by_pair"]["카키|하늘"] == "금지"
+        assert data["by_pair"]["하늘|카키"] == "금지"
 
 
 def test_conditions_direction(build):
@@ -406,7 +406,7 @@ def test_conditions_direction(build):
 
 def test_roles_statuses_kept(build):
     roles = build["03_roles"]
-    assert len(roles["roles"]) == 14
+    assert len(roles["roles"]) == len(build["03_colors"]["colors"])
     assert len(roles["layering"]) == 35
     assert Counter(e["status"] for e in roles["layering"]) == {
         "스냅만": 23, "근거 충분": 7, "방향 확인 필요": 4, "안 됨": 1,
@@ -418,16 +418,13 @@ def test_roles_statuses_kept(build):
 # ------------------------------------------------------------- 04 퍼스널컬러표
 
 def test_personal_color_grids(build):
+    n = len(build["03_colors"]["colors"])
     season = build["04_season"]
     assert season["groups"] == ["봄웜", "여름쿨", "가을웜", "겨울쿨"]
-    assert len(season["grid"]) == 14
-    assert Counter(season["grid"][c]["봄웜"] for c in season["grid"]) == {
-        "추천": 3, "무난": 5, "피하기": 6,
-    }
+    assert len(season["grid"]) == n
     skin = build["04_skin"]
     assert skin["groups"] == ["밝은 피부", "중간 피부", "어두운 피부"]
-    assert len(skin["grid"]) == 14
-    assert Counter(skin["grid"][c]["밝은 피부"] for c in skin["grid"]) == {"추천": 10, "무난": 4}
+    assert len(skin["grid"]) == n
     assert skin["grid"]["하늘"]["어두운 피부"] == "피하기"
 
 
@@ -445,7 +442,8 @@ def test_checks_in_meta(build):
     assert meta["checks"]["names"] == {
         "items_01": len(_source_rows('01_weather_items.xlsx', '아이템 속성', min_row=4)),
         "items_02": len(_source_rows('02_outfit_combos.xlsx', '아이템 스타일', prefix='I')),
-        "colors": 14, "styles": 13,
+        "colors": len(build["03_colors"]["colors"]),
+        "styles": 13,
     }
     assert meta["checks"]["color_matrix"]["mismatches"] == 0
     # 01 v1.5에서 '반팔 니트'(I77)를 맨 끝에 붙였는데 '계산' 시트는 아이템 76개 기준이라
@@ -531,6 +529,124 @@ def test_source_excel_untouched():
     assert out.stdout.strip() == "", f"엑셀이 바뀌었다:\n{out.stdout}"
 
 
+# ------------------------------------------- T-85 OKLCH 공식 · 예외 조합표 변환
+
+def test_oklch_normalization_and_predict_grade():
+    """T-85: 원단 톤 HEX에서도 L_norm 정규화로 흰색+그레이 추천, 흰색+라이트그레이 보류."""
+    from convert import oklch
+
+    raw = [
+        oklch.hex_to_oklch("검정", "#1B1C1E", "무채색"),
+        oklch.hex_to_oklch("차콜", "#45474A", "무채색"),
+        oklch.hex_to_oklch("그레이", "#8E9196", "무채색"),
+        oklch.hex_to_oklch("라이트그레이", "#C4C6C9", "무채색"),
+        oklch.hex_to_oklch("흰색", "#F5F5F2", "무채색"),
+        oklch.hex_to_oklch("네이비", "#222E46", "기본색"),
+        oklch.hex_to_oklch("베이지", "#D2BC9E", "기본색"),
+        oklch.hex_to_oklch("연청", "#8BA8C6", "기본색"),
+        oklch.hex_to_oklch("진청", "#2B4166", "기본색"),
+    ]
+    by_name = {c.name: c for c in oklch.normalize_palette(raw)}
+    assert round(by_name["검정"].L_norm, 2) == 0.0
+    assert round(by_name["흰색"].L_norm, 2) == 1.0
+    assert oklch.predict_grade(by_name["검정"], by_name["차콜"])[0] == "추천"
+    assert oklch.predict_grade(by_name["흰색"], by_name["그레이"])[0] == "추천"
+    assert oklch.predict_grade(by_name["흰색"], by_name["라이트그레이"])[0] == "보류"
+    # T-85: 기본 유채색끼리 dL_norm >= 0.40이면 공식상 추천 승격
+    assert oklch.predict_grade(by_name["네이비"], by_name["베이지"])[0] == "추천"
+    assert oklch.predict_grade(by_name["연청"], by_name["진청"])[0] == "추천"
+
+
+def test_c03_new_format_with_exceptions(tmp_path, monkeypatch):
+    """T-85: '예외 조합표' 기반 03 엑셀을 읽으면 공식 + 예외로 N*(N-1)//2 쌍을 생성한다."""
+    from openpyxl import Workbook
+    from convert import c03, checks
+
+    wb = Workbook()
+    ws_colors = wb.active
+    ws_colors.title = "색 목록"
+    ws_colors.append(["색", "HEX", "그룹", "계열", "밝기", "웜/쿨", "역할"])
+    ws_colors.append(["검정", "#1B1C1E", "무채색", "무채색", "어두움", "뉴트럴", "메인"])
+    ws_colors.append(["흰색", "#F5F5F2", "무채색", "무채색", "밝음", "뉴트럴", "메인"])
+    ws_colors.append(["연청", "#8BA8C6", "기본색", "파랑 계열", "밝음", "쿨", "메인"])
+    ws_colors.append(["진청", "#2B4166", "기본색", "파랑 계열", "어두움", "쿨", "메인"])
+    ws_colors.append(["흑청", "#2B303A", "기본색", "파랑 계열", "어두움", "쿨", "메인"])
+    ws_colors.append(["하늘", "#79B8D0", "강조색", "파랑 계열", "밝음", "쿨", "레이어드·포인트"])
+
+    ws_exc = wb.create_sheet("예외 조합표")
+    ws_exc.append(["색 1", "색 2", "판정", "이유", "출처"])
+    ws_exc.append(["연청", "진청", "도전", "청청 예외", "합의"])
+    ws_exc.append(["연청", "흑청", "도전", "청청 예외", "합의"])
+
+    ws_cond = wb.create_sheet("조건")
+    ws_cond.append(["종류", "색 1", "색 2", "조건", "출처", "최종 판정"])
+
+    ws_roles = wb.create_sheet("색 역할 · 레이어드")
+    ws_roles.append(["색", "스냅 메인", "스냅 이너·레이어", "스냅 신발", "스냅 모자", "역할", "근거"])
+    for n in ("검정", "흰색", "연청", "진청", "흑청", "하늘"):
+        ws_roles.append([n, 0, 0, 0, 0, "레이어드·포인트 위주" if n == "하늘" else "메인", ""])
+    ws_roles.append(["메인 색", "겹치는 색", "상태", "근거"])
+
+    xlsx_path = tmp_path / "03_new.xlsx"
+    wb.save(xlsx_path)
+
+    monkeypatch.setattr(c03, "SRC", str(xlsx_path))
+    warnings = []
+    out = c03.convert(warn=lambda code, msg: warnings.append((code, msg)))
+
+    pairs_data = out["03_color_pairs"]
+    assert len(pairs_data["pairs"]) == 6 * 5 // 2
+    assert pairs_data["by_pair"]["연청|진청"] == "도전"
+    assert pairs_data["by_pair"]["진청|연청"] == "도전"
+    assert pairs_data["by_pair"]["연청|흑청"] == "도전"
+    denim_pair = next(p for p in pairs_data["pairs"]
+                      if {p["color_a"], p["color_b"]} == {"연청", "진청"})
+    assert denim_pair["decided_by"] == "예외 표"
+    assert all("oklch" in c for c in out["03_colors"]["colors"])
+
+    # checks._check_color_matrix도 예외 조합표 모드로 통과한다
+    summary = checks._check_color_matrix(out, lambda code, msg: warnings.append((code, msg)))
+    assert summary == {"pairs": 15, "mismatches": 0}
+    assert not [w for w in warnings if w[0] == "COLOR"]
+
+
+def test_t86_clusters_and_musinsa_map_cover_all_37_colors():
+    """T-86: COLOR_CLUSTERS와 MUSINSA_COLOR_MAP이 37색을 중복·누락 없이 1:1 커버한다."""
+    import json
+    from engine import config
+
+    colors_37 = [c["name"] for c in json.loads(
+        (ROOT / "data" / "build" / "03_colors.json").read_text(encoding="utf-8"))["colors"]]
+    cluster_members = [c for members in config.COLOR_CLUSTERS.values() for c in members]
+    assert len(cluster_members) == len(colors_37) == 37
+    assert len(set(cluster_members)) == 37
+    assert set(cluster_members) == set(colors_37)
+    assert set(config.MUSINSA_COLOR_MAP) == set(colors_37)
+
+
+def test_t86_oklch_sex_season_contexts_and_build_json():
+    """T-86: 성별 × 계절별 OKLCH 공식과 03_color_pairs.json by_context가 일치한다."""
+    import json
+    from convert import oklch
+
+    colors_json = json.loads(
+        (ROOT / "data" / "build" / "03_colors.json").read_text(encoding="utf-8"))["colors"]
+    raw = [oklch.hex_to_oklch(c["name"], c["hex"], c["group"]) for c in colors_json]
+    by_name = {c.name: c for c in oklch.normalize_palette(raw)}
+
+    assert oklch.predict_grade(by_name["흰색"], by_name["라이트그레이"], sex="남성", season="겨울")[0] == "보류"
+    assert oklch.predict_grade(by_name["흰색"], by_name["라이트그레이"], sex="여성", season="겨울")[0] == "도전"
+    assert oklch.predict_grade(by_name["흰색"], by_name["하늘"], sex="여성", season="여름")[0] == "추천"
+    assert oklch.predict_grade(by_name["브라운"], by_name["올리브"], sex="남성", season="봄·가을")[0] == "추천"
+
+    pairs_json = json.loads(
+        (ROOT / "data" / "build" / "03_color_pairs.json").read_text(encoding="utf-8"))
+    by_ctx = pairs_json["by_context"]
+    assert len(by_ctx) == 6
+    assert all(len(m) == 37 * 36 for m in by_ctx.values())
+    assert by_ctx["여성|봄·가을"]["연청|진청"] == "도전"  # 예외 조합표 유지
+
+
 def test_pair_priority_cards_match_source(build):
     """T-82: 카드 동점 우선순위를 원본 새 열에서 빠짐없이 읽는다."""
     from openpyxl import load_workbook
@@ -544,6 +660,63 @@ def test_pair_priority_cards_match_source(build):
         expected = [x.strip() for x in str(row[headers["동점 우선 카드"]] or "").split(",") if x.strip()]
         assert build["02_pairs"]["pairs"][row[0]]["tie_priority_cards"] == expected
     source.close()
+
+
+def test_t89_three_tier_partition_and_pure_background_predict_grade():
+    """T-89 · T-90: 3티어 색 분할(17+7+13=37)과 순수배경 다크톤온톤 · 신규 3색 · 기존 도전/보류 무결성을 확인한다."""
+    import json
+    from convert import oklch
+    from engine import config
+
+    colors_json = json.loads(
+        (ROOT / "data" / "build" / "03_colors.json").read_text(encoding="utf-8"))["colors"]
+    names_37 = {c["name"] for c in colors_json}
+    tiers = (
+        list(config.PURE_BACKGROUND_COLORS)
+        + list(config.SEMI_POINT_COLORS)
+        + list(config.PURE_ACCENT_COLORS)
+    )
+    assert len(config.PURE_BACKGROUND_COLORS) == 17
+    assert len(config.SEMI_POINT_COLORS) == 7
+    assert len(config.SEMI_POINT_BASE_COLORS) == 6
+    assert len(config.PURE_ACCENT_COLORS) == 13
+    assert len(config.ACCENT_COLORS) == 14
+    assert len(tiers) == len(set(tiers)) == 37
+    assert set(tiers) == names_37
+    assert set(config.ACCENT_COLORS) == set(config.PURE_ACCENT_COLORS) | {"버건디"}
+
+    raw = [oklch.hex_to_oklch(c["name"], c["hex"], c["group"]) for c in colors_json]
+    by_name = {c.name: c for c in oklch.normalize_palette(raw)}
+
+    # 기존 14색 대표 도전 판정은 추천으로 깨뜨리지 않는다
+    assert oklch.predict_grade(by_name["검정"], by_name["네이비"])[0] == "도전"
+    assert oklch.predict_grade(by_name["차콜"], by_name["네이비"])[0] == "도전"
+    assert oklch.predict_grade(by_name["라이트그레이"], by_name["그레이"])[0] == "도전"
+
+    # 다크·무채색 톤온톤 & 신규 3색(크림 · 중청 · 다크그린) 추천 확인
+    for a, b in (("차콜", "검정"), ("다크그레이", "검정"), ("네이비", "흑청"),
+                 ("다크브라운", "검정"), ("그레이", "차콜"), ("그레이", "다크그레이"),
+                 ("중청", "베이지"), ("다크그린", "차콜")):
+        assert oklch.predict_grade(by_name[a], by_name[b])[0] == "추천", (a, b)
+
+    # 기존 보류 가드레일 유지
+    for a, b in (("흰색", "아이보리"), ("흰색", "라이트그레이"), ("아이보리", "라이트그레이"),
+                 ("크림", "오트밀"), ("크림", "아이보리")):
+        assert oklch.predict_grade(by_name[a], by_name[b])[0] == "보류", (a, b)
+
+
+def test_t90_hue_axes_and_harmony_table():
+    """T-90: HUE_AXES 5축 합집합 == SEMI_POINT | PURE_ACCENT (20색, 중복 0) 및 호응 표 검증."""
+    from engine import config
+
+    assert set(config.HUE_AXES) == {"red_wine", "warm_earth", "green", "blue", "pink_purple"}
+    axis_members = [c for cols in config.HUE_AXES.values() for c in cols]
+    assert len(axis_members) == 20
+    assert len(set(axis_members)) == 20
+    expected_20 = set(config.SEMI_POINT_COLORS) | set(config.PURE_ACCENT_COLORS)
+    assert set(axis_members) == expected_20
+    assert len(config.COLOR_TO_HUE_AXIS) == 20
+    assert set(config.AXIS_HARMONY_COLORS) == set(config.HUE_AXES)
 
 
 def test_bottom_shoes_source_and_legacy(build):

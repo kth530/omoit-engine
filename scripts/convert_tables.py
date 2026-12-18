@@ -37,6 +37,11 @@ def main() -> int:
     경고는 코드(B1 · C3 …)와 문구로 모아 `_meta.json`에도 남긴다 — 엑셀을 고쳐야
     풀리는 것(B)과 v0에서 안 쓰기로 한 것(C)을 구분해 보기 위함이다.
     """
+    # Windows cp949 콘솔/서브프로세스에서 UnicodeEncodeError('–' 등)가 나지 않게 UTF-8로 맞춘다 (T-91).
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+
     warnings: list[tuple[str, str]] = []
 
     def warn(code: str, message: str) -> None:

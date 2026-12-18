@@ -181,6 +181,47 @@ class Scored:
         """색 묶음 (아우터 · 상의 · 하의). 세 벌이 같으면 안 된다 (T-17)."""
         return color_mod.signature(self.outfit, self.outfit.colors)
 
+    @property
+    def core_color_set(self) -> frozenset[str]:
+        """T-89: 핵심 의류(아우터 · 상의 · 원피스 · 하의) 색상 집합."""
+        return frozenset(
+            c for p, c in self.outfit.colored_pieces()
+            if c is not None and p.slot in config.COLOR_SIGNATURE_SLOTS
+        )
+
+    @property
+    def main_color(self) -> str | None:
+        """T-89: 주조색 (겉 아우터 우선, 없으면 겉 상의 · 원피스 색)."""
+        outer_c: str | None = None
+        top_c: str | None = None
+        for p, c in self.outfit.colored_pieces():
+            if c is None:
+                continue
+            if p.slot == "outer":
+                if outer_c is None or p.role != "outer2":
+                    outer_c = c
+            elif p.slot in ("top", "dress"):
+                if top_c is None or p.role == "top2":
+                    top_c = c
+        return outer_c if outer_c is not None else top_c
+
+    @property
+    def has_semi_or_dark_brown_outer(self) -> bool:
+        """T-91: 겉 아우터가 준포인트(7색) 또는 다크브라운인지 여부."""
+        outer_c: str | None = None
+        for p, c in self.outfit.colored_pieces():
+            if c is not None and p.slot == "outer":
+                if outer_c is None or p.role != "outer2":
+                    outer_c = c
+        return outer_c in config.OUTER_TONAL_CAP_COLORS
+
+
+def _jaccard(a: frozenset[str], b: frozenset[str]) -> float:
+    """두 색 집합의 Jaccard 유사도 (T-89)."""
+    if not a or not b:
+        return 0.0
+    return len(a & b) / len(a | b)
+
 
 def _light_bottom(tables: Tables, outfit: Outfit) -> int:
     """T-09: 비 · 눈이면 밝은 색 하의는 순위를 낮춘다 (제외하지 않는다)."""
@@ -263,6 +304,10 @@ def score(tables: Tables, outfit: Outfit, warmth: Warmth, *,
     점수를 더하지 않고 기준을 순서대로 비교한다 (T-01). 값은 모두 **작을수록 앞**이라
     '많을수록 좋은' 기준(퍼스널컬러 '추천' 수 · 기본템 수 · 선호 스타일)은 음수로 넣는다.
     """
+    if not config.ENABLE_PERSONAL_COLOR:
+        pc_rec = 0
+    else:
+        pc_rec = -color_mod.count_pc_recommend(outfit)
     outer_top = outfit_mod.outer_top_grade(tables, outfit)
     piece_cards = _piece_cards(tables, outfit)
     key = {
@@ -286,7 +331,7 @@ def score(tables: Tables, outfit: Outfit, warmth: Warmth, *,
         # T-52: 아우터와 상의가 같은 색이면 뒤로 (빼지는 않는다 — 쓸 옷이 적은 날이 있다)
         "same_color": color_mod.same_color_hits(outfit, outfit.colors),
         "color_challenge": color_mod.count_challenges(outfit),
-        "pc_recommend": -color_mod.count_pc_recommend(outfit),
+        "pc_recommend": pc_rec,
         "basic": -_basic_count(outfit),
         # T-40: 같은 조건이면 포인트가 있는 쪽을 앞으로 (1순위 제외는 pick이 한다).
         # 강조색(03 '색 목록')을 기본색보다 앞세운다 — R4가 '포인트 색'이라 부르는 색이다.
@@ -348,6 +393,7 @@ def score(tables: Tables, outfit: Outfit, warmth: Warmth, *,
 # 전에는 네 · 다섯 번째라 색 · 상의 다양성 · 조합보다 먼저 버려졌고, 맞는 아우터가 후보에
 # 아홉 개나 있는데도 카디건이 스트릿 카드에 들어갔다 (D-19: 룩이 스타일다운 것이 먼저다).
 RELAX_ORDER = ("style_layer", "point", "top_layer",
+               "shoe_color", "core_color_jaccard", "main_color", "semi_outer",
                "outer", "top", "shoes", "color_signature", "pair",
                "style_shoe", "style_bottom", "style_top", "style_outer", "outer_top")
 
@@ -402,6 +448,10 @@ def pick(scored: list[Scored], weather: Weather | None = None, *,
     used_pairs: set[str] = set()
     used_shapes: set[tuple] = set()
     used_signatures: set[tuple] = set()
+    used_core_sets: list[frozenset[str]] = []
+    used_main_colors: set[str] = set()
+    used_shoe_colors: set[str] = set()
+    used_semi_outers = [0]
     used_shoes: set[str] = set()
     used_tops: set[str] = set()
     used_outers: set[tuple] = set()
@@ -429,6 +479,28 @@ def pick(scored: list[Scored], weather: Weather | None = None, *,
         if "color_signature" not in relaxed and config.UNIQUE_COLOR_SIGNATURE:
             if s.color_signature in used_signatures:
                 return False                                # T-17
+        if ("core_color_jaccard" not in relaxed
+                and config.PREFER_CORE_COLOR_JACCARD and used_core_sets):
+            s_colors = s.core_color_set
+            if any(_jaccard(s_colors, prev) >= config.CORE_COLOR_JACCARD_LIMIT
+                   for prev in used_core_sets):
+                return False                                # T-89: 핵심 색 Jaccard >= 0.5 회피
+        if "main_color" not in relaxed and config.PREFER_UNIQUE_MAIN_COLOR:
+            mc = s.main_color
+            if mc is not None and mc in used_main_colors:
+                return False                                # T-89: 주조색 동일 회피
+        if ("shoe_color" not in relaxed
+                and config.PREFER_UNIQUE_SHOE_COLOR
+                and s.warmth.outdoor == OK
+                and s.warmth.indoor == OK):
+            shoe_col = s.outfit.color_of_slot("shoes")
+            if shoe_col is not None and shoe_col in used_shoe_colors:
+                return False                                # T-95: 카드 간 신발 색 겹침 회피
+            if used_semi_outers[0] >= 1 and s.has_semi_or_dark_brown_outer:
+                return False                                # T-91: 준포인트·다크브라운 아우터 1장 권장
+        if "semi_outer" not in relaxed and config.PREFER_MAX_ONE_SEMI_OUTER:
+            if used_semi_outers[0] >= 1 and s.has_semi_or_dark_brown_outer:
+                return False                                # T-91: 준포인트·다크브라운 아우터 1장 권장
         if "shoes" not in relaxed and config.PREFER_UNIQUE_SHOES:
             if s.shoe is not None and s.shoe in used_shoes:
                 return False                                # T-19
@@ -459,6 +531,15 @@ def pick(scored: list[Scored], weather: Weather | None = None, *,
         used_pairs.add(s.outfit.pair_id)
         used_shapes.add(s.outfit.item_names)
         used_signatures.add(s.color_signature)
+        if s.core_color_set:
+            used_core_sets.append(s.core_color_set)
+        if s.main_color is not None:
+            used_main_colors.add(s.main_color)
+        shoe_col = s.outfit.color_of_slot("shoes")
+        if shoe_col is not None:
+            used_shoe_colors.add(shoe_col)
+        if s.has_semi_or_dark_brown_outer:
+            used_semi_outers[0] += 1
         used_outers.add(s.outer_key)
         if s.top_key:
             used_tops.add(s.top_key)                        # T-57

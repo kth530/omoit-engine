@@ -210,10 +210,32 @@ def test_config_decision_ids_documented():
     from pathlib import Path
     text = Path("docs/DECISIONS.md").read_text(encoding="utf-8")
     for ident in ("D-08", "D-09", "D-10", "D-11", "D-16", "D-17",
-                  "T-01", "T-05", "T-07", "T-08", "T-09", "T-10", "T-13", "T-14"):
-        assert f"| {ident} |" in text, ident
+                  "T-01", "T-05", "T-07", "T-08", "T-09", "T-10", "T-13", "T-14",
+                  "T-42", "T-55", "T-56", "T-57", "T-85", "T-86", "T-87", "T-88",
+                  "T-89", "T-90", "T-91", "T-92", "T-93", "T-94", "[color] T-95"):
+        assert f"| {ident} |" in text or f"| `{ident}` |" in text, ident
     assert "베이지" in text  # T-07
-    assert len(config.SHOE_BASE_COLORS) == 8
+    assert len(config.SHOE_BASE_COLORS) == 12
+
+
+def test_musinsa_color_map_search_text(t):
+    """T-86: 화면 색명은 원본 유지, 무신사 검색어에는 MUSINSA_COLOR_MAP 표준 색을 쓴다."""
+    assert t.items["얇은 니트"].search_text("오트밀") == "아이보리 니트"
+    assert t.items["슬랙스"].search_text("다크그레이") == "그레이 슬랙스"
+    assert t.items["볼캡"].search_text("버건디") == "레드 볼캡"
+    # 데님의 연청 · 중청 · 진청은 기존 검색어 유지, 흑청만 블랙으로 매핑
+    assert t.items["데님 팬츠"].search_text("연청") == "연청 데님 팬츠"
+    assert t.items["기모 데님 팬츠"].search_text("진청") == "진청 기모 데님 팬츠"
+    assert t.items["데님 팬츠"].search_text("흑청") == "블랙 데님 팬츠"
+
+
+def test_context_pair_grade_lookup(t):
+    """T-86: 03_color_pairs.json의 성별×계절 문맥 판정이 Tables.pair_grade에 연결된다."""
+    assert len(t.color_grade_by_context) == 6
+    assert t.pair_grade("흰색", "라이트그레이", sex="남성", season="겨울") == "보류"
+    assert t.pair_grade("흰색", "라이트그레이", sex="여성", season="겨울") == "도전"
+    assert t.pair_grade("흰색", "하늘", sex="여성", season="여름") == "추천"
+    assert t.pair_grade("브라운", "올리브", sex="남성", season="봄·가을") == "추천"
 
 
 def test_style_groups_map_13_to_7(t):
@@ -232,6 +254,72 @@ def test_style_groups_map_13_to_7(t):
     # 성별 전용 묶음 (D-03)
     assert "러블리" not in t.cards_for_sex("남성")
     assert set(t.cards_for_sex("여성")) <= set(t.card_styles)
+
+
+def test_t93_82_items_ssot_consistency(t):
+    """T-93 · T-94 · T-95: 전체 109개 아이템이 01_items.json SSOT + ITEM_COLOR_OVERRIDES(자식 신발 상속 포함)와 일치함을 검증한다."""
+    import json
+    from pathlib import Path
+    from engine import color
+
+    raw_items = json.loads(Path("data/build/01_items.json").read_text(encoding="utf-8"))["items"]
+    assert len(raw_items) == 109
+
+    for item in t.items.values():
+        ovr = color._merged_item_overrides(item)
+        exclude = set(ovr.get("exclude_base", ())) | set(config.ACCENT_COLORS)
+        demote = set(ovr.get("demote_base", ()))
+        combined_base = list(dict.fromkeys(list(item.main_colors) + list(ovr.get("extra_base", ()))))
+        expected_base = [c for c in combined_base if c not in exclude]
+        if demote:
+            expected_base = (
+                [c for c in expected_base if c not in demote]
+                + [c for c in expected_base if c in demote]
+            )
+        assert color.item_base_colors(item) == tuple(dict.fromkeys(expected_base)), item.name
+
+        combined = list(dict.fromkeys(list(item.main_colors) + list(item.sub_colors)))
+        exc_acc = set(ovr.get("exclude_accent", ())) | (config.SHOE_EXCLUDED_COLORS if item.slot == "신발" else set())
+        expected_acc = [c for c in combined if c in config.ACCENT_COLORS and c not in exc_acc]
+        prefer = list(ovr.get("prefer_accent", ()))
+        if prefer:
+            expected_acc = [c for c in prefer if c in expected_acc] + [c for c in expected_acc if c not in prefer]
+        assert color.item_accent_colors(item) == tuple(expected_acc), item.name
+
+    # T-95: #189 세분화 자식 신발 14종이 원형 extra_base 상속 및 세룰리안블루 전 신발 제외 확인
+    for leather_child in ("클래식 로우 스니커즈", "독일군 스니커즈", "로우 프로파일 스니커즈"):
+        child_base = color.item_base_colors(t.items[leather_child])
+        assert "그레이" in child_base and "라이트그레이" in child_base
+    for boot_child in ("첼시 부츠", "워커 부츠", "여성 앵클 부츠"):
+        child_base = color.item_base_colors(t.items[boot_child])
+        for c in ("차콜", "아이보리", "크림"):
+            assert c in child_base
+    for shoe_item in t.items.values():
+        if shoe_item.slot == "신발":
+            assert "세룰리안블루" not in color.item_accent_colors(shoe_item)
+            assert "세룰리안블루" not in color.item_tone_colors(shoe_item)
+
+    # 핵심 SSOT 불변 조건 확인
+    assert color.item_accent_colors(t.items["트렌치코트"]) == ()
+    assert "네이비" in color.item_base_colors(t.items["트렌치코트"])
+    for no_acc_shoe in ("롱부츠", "부츠", "샌들 · 슬라이드", "플랫 · 메리제인", "러닝화"):
+        assert color.item_accent_colors(t.items[no_acc_shoe]) == (), no_acc_shoe
+    assert color.item_accent_colors(t.items["로퍼"]) == ("버건디",)
+    assert color.item_accent_colors(t.items["더비 · 구두"]) == ("버건디",)
+    assert "흰색" not in color.item_base_colors(t.items["스타킹 · 타이츠"])
+    assert "흰색" not in color.item_base_colors(t.items["기모 스타킹 · 타이츠"])
+    # T-94 불변 조건: 숏패딩 밝은 뉴트럴 복원, 목도리 4색 제외 + 버건디/검정/차콜 유지, 캔버스 세룰리안블루 제외
+    short_pad_base = color.item_base_colors(t.items["숏패딩"])
+    for bright_neutral in ("베이지", "아이보리", "라이트그레이"):
+        assert bright_neutral in short_pad_base
+    scarf_acc = color.item_accent_colors(t.items["목도리"])
+    scarf_tone = color.item_tone_colors(t.items["목도리"])
+    for blocked in ("하늘", "로즈핑크", "라벤더", "머스타드"):
+        assert blocked not in scarf_acc
+        assert blocked not in scarf_tone
+    assert "버건디" in scarf_acc
+    assert "검정" in scarf_tone and "차콜" in scarf_tone
+    assert "세룰리안블루" not in color.item_accent_colors(t.items["캔버스 스니커즈"])
     # 7 × 7 궁합은 아이템 궁합과 같은 기준으로 채웠다 (멤버 중 가장 좋은 판정)
     for a in t.card_styles:
         for b in t.card_styles:

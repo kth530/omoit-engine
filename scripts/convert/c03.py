@@ -1,21 +1,14 @@
-"""03_color_pairs.xlsx → 색 목록 · 색 짝 91쌍 · 조건 · 색 역할 · 레이어드
+"""03_color_pairs.xlsx → 색 목록 · 색 짝 · 조건 · 색 역할 · 레이어드
 
-변환하지 않는 시트:
-- 최종 조합표 : '최종 판정'과 같은 내용의 14×14 보기용 (검사에서 대조만 한다).
-- 판정 기록   : 합의 전 각자 판정 원본 (일치율 계산용).
-
-v0 엔진이 쓰는 조건은 '방향'뿐이다 (OPEN_QUESTIONS OQ-11 ~ OQ-13).
-'방향' 18줄은 자유 서술이라 여기서 문장을 읽어 '상의 쪽 · 하의 쪽'을 뽑되,
-확실하지 않은 줄은 side를 비우고 'confirm_needed'로 표시한다.
-→ docs/color_direction_draft.md 초안을 두 사람이 확인해 엑셀에 열로 넣으면
-  이 문장 파싱을 지우고 그 열을 읽는다.
+구 버전(14색 '최종 판정' 전쌍)과 신 버전(37색 '예외 조합표' + OKLCH 공식, T-85)을
+모두 지원한다. 어느 쪽이든 동일한 스키마의 03_color_pairs.json을 출력한다.
 """
 
 from __future__ import annotations
 
 import re
 
-from . import sheet
+from . import oklch, sheet
 
 SRC = "data/source/03_color_pairs.xlsx"
 
@@ -24,7 +17,7 @@ _ONE_SIDE_CLEAR = ("상의일 때만", "상의 쪽", "상의 +")
 
 
 def convert(warn=None) -> dict[str, dict]:
-    """03 엑셀 → 색 목록 · 색 짝 91쌍 · 조건 · 색 역할. 시트를 그대로 옮긴다 (D-17).
+    """03 엑셀 → 색 목록 · 색 짝 · 조건 · 색 역할. 시트를 그대로 옮긴다 (D-17 · T-85).
 
     v0에서 안 쓰는 조건(진하기 · 레이어드 · 아이템)도 버리지 않고 담고 `warn`으로
     몇 줄인지 알린다 — 나중에 살릴지 정해야 해서다 (T-12 · OQ-11 ~ OQ-13).
@@ -35,7 +28,7 @@ def convert(warn=None) -> dict[str, dict]:
     names = [c["name"] for c in colors["colors"]]
     return {
         "03_colors": colors,
-        "03_color_pairs": _color_pairs(wb),
+        "03_color_pairs": _color_pairs(wb, colors),
         "03_conditions": _conditions(wb, names, warn),
         "03_roles": _roles(wb, names, warn),
     }
@@ -44,31 +37,145 @@ def convert(warn=None) -> dict[str, dict]:
 # ----------------------------------------------------------------- 색 목록
 
 def _colors(wb) -> dict:
-    """'색 목록' → 14색의 그룹(기본 · 중간 · 강조) · 밝기. R4 · R6 · T-09가 본다."""
+    """'색 목록' → 색의 그룹 · 계열 · 밝기 · (선택) 웜/쿨 · OKLCH 정규화 좌표."""
     table = sheet.rows(wb, "색 목록")
     head, idx = sheet.find_header(table, "색")
-    out = []
+    raw_rows = []
+    parsed_oklch: list[oklch.ColorOKLCH] = []
     for row in table[head + 1:]:
         name = sheet.pick_text(row, idx, "색")
         if not name:
             continue
-        out.append({
+        hex_code = sheet.pick(row, idx, "HEX")
+        group = sheet.pick(row, idx, "그룹")
+        entry = {
             "name": name,
-            "hex": sheet.pick(row, idx, "HEX"),
-            "group": sheet.pick(row, idx, "그룹"),
+            "hex": hex_code,
+            "group": group,
             "family": sheet.pick(row, idx, "계열"),
             "lightness": sheet.pick(row, idx, "밝기"),
+        }
+        if "웜/쿨" in idx:
+            entry["warm_cool"] = sheet.pick(row, idx, "웜/쿨")
+        if "역할" in idx:
+            entry["role"] = sheet.pick(row, idx, "역할")
+        raw_rows.append(entry)
+        if oklch.is_valid_hex(hex_code):
+            parsed_oklch.append(oklch.hex_to_oklch(name, hex_code, group or ""))
+
+    normalized = {c.name: c for c in oklch.normalize_palette(parsed_oklch)}
+    for entry in raw_rows:
+        c = normalized.get(entry["name"])
+        if c is not None:
+            entry["oklch"] = {
+                "L": round(c.L, 4),
+                "C": round(c.C, 4),
+                "H": round(c.H, 1),
+                "L_norm": round(c.L_norm, 4),
+            }
+    return {"_sheet": "색 목록", "colors": raw_rows}
+
+
+# ---------------------------------------------------------------- 색 짝 전개
+
+def _read_exceptions(wb) -> list[dict]:
+    """신규 '예외 조합표' 시트를 읽는다 (T-55)."""
+    table = sheet.rows(wb, "예외 조합표")
+    head, idx = sheet.find_header(table, "색 1")
+    out = []
+    for row in table[head + 1:]:
+        a = sheet.pick(row, idx, "색 1")
+        b = sheet.pick(row, idx, "색 2")
+        if not a or not b:
+            continue
+        grade = sheet.pick(row, idx, "판정") or sheet.pick(row, idx, "최종 판정")
+        reason = (sheet.pick(row, idx, "이유")
+                  or sheet.pick(row, idx, "근거")
+                  or sheet.pick(row, idx, "합의 메모"))
+        out.append({
+            "color_a": a,
+            "color_b": b,
+            "grade": grade,
+            "reason": reason,
+            "source": sheet.pick(row, idx, "출처") or sheet.pick(row, idx, "합의"),
         })
-    return {"_sheet": "색 목록", "colors": out}
+    return out
 
 
-# ---------------------------------------------------------------- 최종 판정
+def _color_pairs_from_formula(wb, colors_data: dict) -> dict:
+    """'색 목록'의 OKLCH 정규화 공식으로 전쌍을 생성하고 '예외 조합표'로 덮어쓴다 (T-55)."""
+    exceptions = _read_exceptions(wb)
+    exc_map = {frozenset({e["color_a"], e["color_b"]}): e for e in exceptions}
 
-def _color_pairs(wb) -> dict:
-    """'최종 조합표' → 색 쌍 91개의 판정 (추천 · 도전 · 보류 · 금지).
+    palette = [
+        oklch.hex_to_oklch(c["name"], c["hex"], c.get("group") or "")
+        for c in colors_data["colors"]
+        if oklch.is_valid_hex(c.get("hex"))
+    ]
+    by_name = {c.name: c for c in oklch.normalize_palette(palette)}
+    ordered_names = [c["name"] for c in colors_data["colors"] if c["name"] in by_name]
 
-    대각선(같은 색끼리)은 '—'라서 담지 않는다 — R7이 따로 판정한다.
-    """
+    pairs = []
+    no = 1
+    for i, a in enumerate(ordered_names):
+        for b in ordered_names[i + 1:]:
+            exc = exc_map.get(frozenset({a, b}))
+            if exc is not None:
+                grade = exc["grade"]
+                decided_by = "예외 표"
+                memo = exc["reason"]
+            else:
+                grade, memo = oklch.predict_grade(by_name[a], by_name[b])
+                decided_by = "공식 (OKLCH)"
+            pairs.append({
+                "no": no,
+                "color_a": a,
+                "color_b": b,
+                "grade": grade,
+                "decided_by": decided_by,
+                "conditions_text": None,
+                "agreement_memo": memo,
+            })
+            no += 1
+
+    by_pair = {}
+    for p in pairs:
+        for key in (f"{p['color_a']}|{p['color_b']}", f"{p['color_b']}|{p['color_a']}"):
+            by_pair[key] = p["grade"]
+
+    # T-56: (성별 × 계절) 6개 문맥별 전쌍 판정 (예외 조합표 반영)
+    by_context: dict[str, dict[str, str]] = {}
+    for sex in ("남성", "여성"):
+        for season in ("봄·가을", "여름", "겨울"):
+            ctx_map: dict[str, str] = {}
+            for i, a in enumerate(ordered_names):
+                for b in ordered_names[i + 1:]:
+                    exc = exc_map.get(frozenset({a, b}))
+                    if exc is not None:
+                        grade = exc["grade"]
+                    else:
+                        grade, _memo = oklch.predict_grade(
+                            by_name[a], by_name[b], sex=sex, season=season
+                        )
+                    ctx_map[f"{a}|{b}"] = grade
+                    ctx_map[f"{b}|{a}"] = grade
+            by_context[f"{sex}|{season}"] = ctx_map
+
+    return {
+        "_sheet": "예외 조합표 + OKLCH 공식",
+        "_by_pair_note": "'색1|색2' 두 방향 모두 같은 판정 (표가 대칭). 방향 조건은 03_conditions에 있다.",
+        "pairs": pairs,
+        "by_pair": by_pair,
+        "by_context": by_context,
+        "_exceptions": exceptions,
+    }
+
+
+def _color_pairs(wb, colors_data: dict) -> dict:
+    """신규 '예외 조합표'가 있으면 OKLCH 공식 + 예외표로 전개하고, 없으면 구 '최종 판정'을 읽는다."""
+    if "예외 조합표" in wb.sheetnames:
+        return _color_pairs_from_formula(wb, colors_data)
+
     table = sheet.rows(wb, "최종 판정")
     head, idx = sheet.find_header(table, "No")
     pairs = []
@@ -236,10 +343,10 @@ def _roles(wb, names: list[str], warn) -> dict:
         layering.append(entry)
 
     if odd_main:
-        warn("C2", f"03 '색 역할 · 레이어드' B표 메인 색 {len(odd_main)}줄이 14색 이름이 아니다: "
+        warn("C2", f"03 '색 역할 · 레이어드' B표 메인 색 {len(odd_main)}줄이 색 목록에 없는 이름이다: "
                    + " · ".join(sorted(set(odd_main))))
     if odd_over:
-        warn("C3", f"03 '색 역할 · 레이어드' B표 겹치는 색 {len(odd_over)}줄이 14색 이름이 아니다: "
+        warn("C3", f"03 '색 역할 · 레이어드' B표 겹치는 색 {len(odd_over)}줄이 색 목록에 없는 이름이다: "
                    + " · ".join(sorted(set(odd_over))))
 
     from collections import Counter

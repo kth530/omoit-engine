@@ -195,6 +195,18 @@ def test_thirty_situations_fit_the_page(t):
     assert json.loads(raw)["scen"][0]["번호"] == 1
 
 
+def test_dynamic_hex_injected_and_accessory_fallback(data):
+    """T-55: tables.colors HEX가 const HEX에 동적 주입되고 소품 폴백이 들어간다."""
+    payload = dict(data[0])
+    payload["hex"] = {**payload["hex"], "오트밀": "#DDD7CA", "코발트블루": "#294CB2"}
+    html = page.build(payload, start_no=1, show_nav=False, show_stats=False, subtitle="테스트")
+    assert '"오트밀": "#DDD7CA"' in html
+    assert '"코발트블루": "#294CB2"' in html
+    assert '"검정": "#000000"' in html or '"검정": "#1B1C1E"' in html
+    assert 'SHAPES.scarf(HEX[x.color]||"#888",a)' in html
+    assert 'background:${HEX[k]||"#888"}' in html
+
+
 def test_issue_body_uses_template_fields():
     """토큰이 있으면 올리는 이슈 본문이 '검수 메모' 템플릿의 칸 이름을 쓴다.
 
@@ -240,6 +252,37 @@ def test_issue_body_uses_template_fields():
     # 스타일 자리를 끈 판(style=None)은 예전처럼 'N순위'로 적는다
     assert "1순위" in app.issue_body(FakeRequest(), [(outfit(1, "C001"), "")],
                                      situation=1, note_mode="직접 입력")
+
+
+def test_viewer_pc_flag_and_musinsa_display_split(t):
+    """T-86 · T-88: ENABLE_PERSONAL_COLOR 분기, item_rows 원본 색명+매핑 검색어, point_slots UI."""
+    from engine import config
+
+    assert config.ENABLE_PERSONAL_COLOR is False
+    src = (ROOT / "tools" / "viewer" / "app.py").read_text(encoding="utf-8")
+    assert "ENABLE_PERSONAL_COLOR" in src
+
+    # adapter.item_rows는 원본 색명과 검색어를 각각 그대로 전달한다
+    sample = {
+        "outfits": [{
+            "rank": 1,
+            "items": [{
+                "slot": "top",
+                "display": "니트",
+                "color": "오트밀",
+                "search": t.items["얇은 니트"].search_text("오트밀"),
+            }],
+        }],
+    }
+    rows = adapter.item_rows(1, sample)
+    assert rows[0]["color"] == "오트밀"
+    assert rows[0]["q"] == "아이보리 니트"
+    # T-88 · T-89: 포인트 OFF 기본 토글 · 자동 1칸 예산 1 · point_slots UI 확인
+    assert "point_slots" in src
+    assert "enable_point" in src
+    assert "포인트 컬러 사용" in src
+    assert "자동 1칸 (포인트 예산 1)" in src
+    assert "포인트 색 위치 선택" in src
 
 
 def test_comparison_preserves_original_ranks_search_and_note_identity(t):

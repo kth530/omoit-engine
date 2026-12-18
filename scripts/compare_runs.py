@@ -19,6 +19,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -159,7 +160,7 @@ def main(argv: list[str]) -> int:
         finally:
             subprocess.run(["git", "worktree", "remove", "--force", str(worktree)],
                            cwd=ROOT, capture_output=True, text=True)
-            subprocess.run(["rm", "-rf", str(tmp)], capture_output=True, text=True)
+            shutil.rmtree(tmp, ignore_errors=True)
         labels = ("기준", "지금")
 
     a, b = summarize(base["rows"]), summarize(now["rows"])

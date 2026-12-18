@@ -424,7 +424,10 @@ def test_fewer_challenges_first(t):
     assert "색 짝이 모두 '추천'" in a.reasons
 
 
-def test_more_pc_recommend_first(t):
+def test_more_pc_recommend_first(t, monkeypatch):
+    """T-56: ENABLE_PERSONAL_COLOR=False면 pc_recommend=0 고정, True면 pc_recommend 큰 쪽이 앞."""
+    assert scored(t, fake(t, "C009", pc_recommend=2)).key["pc_recommend"] == 0
+    monkeypatch.setattr(config, "ENABLE_PERSONAL_COLOR", True)
     a = scored(t, fake(t, "C009", pc_recommend=2))
     b = scored(t, fake(t, "C009", pc_recommend=0))
     assert a.sort_key < b.sort_key
@@ -985,6 +988,69 @@ def test_table_card_priority_only_breaks_complete_ties(t):
     assert not any("T-82" in reason for reason in wanted.with_style(another).reasons)
     worse = replace(wanted, key=dict(wanted.key, pair_grade=1))
     assert plain.sort_key < worse.sort_key
+
+
+def test_t89_pick_avoids_core_color_jaccard_and_main_color_overlap(t):
+    """T-89 합의 #3: 세 카드는 핵심 색 Jaccard>=0.5 및 주조색 동일을 회피하고, 부족 시 완화한다."""
+    shapes = {
+        "C009": [("top", "맨투맨"), ("bottom", "데님 팬츠")],
+        "C003": [("top", "셔츠"), ("bottom", "슬랙스")],
+        "C004": [("top", "긴소매 티셔츠"), ("bottom", "코튼 팬츠 · 치노")],
+    }
+    pool = [
+        # C009가 warmth_fit=0.045로 가장 앞서 1번째로 뽑힌다.
+        scored(t, fake(t, "C009", pieces=shapes["C009"], colors=("흰색", "검정"))),
+        # C003 후보 셋:
+        # 1) 검정+흰색: Jaccard=1.0(>=0.5)로 차단
+        # 2) 흰색+차콜: 주조색 '흰색' 동일로 차단
+        # 3) 네이비+베이지: 핵심 색·주조색 모두 비중복으로 선택
+        scored(t, fake(t, "C003", pieces=shapes["C003"], colors=("검정", "흰색"))),
+        scored(t, fake(t, "C003", pieces=shapes["C003"], colors=("흰색", "차콜"))),
+        scored(t, fake(t, "C003", pieces=shapes["C003"], colors=("네이비", "베이지"))),
+        scored(t, fake(t, "C004", pieces=shapes["C004"], colors=("카키", "진청"))),
+    ]
+    got = rank.pick(pool)
+    assert len(got) == 3
+    mains = [s.main_color for s in got]
+    assert len(set(mains)) == 3, mains
+    for i in range(len(got)):
+        for j in range(i + 1, len(got)):
+            assert rank._jaccard(got[i].core_color_set, got[j].core_color_set) < 0.5
+
+    # 대안이 부족하면 제약을 완화해 3벌을 채운다
+    fallback = rank.pick([pool[0], pool[2], pool[4]])
+    assert len(fallback) == 3
+
+
+def test_t91_pick_caps_semi_point_and_dark_brown_outer_to_one(t):
+    """T-91: 세 카드 중 준포인트 · 다크브라운 아우터는 최대 1장으로 분산한다 (부족 시 완화)."""
+    s1 = scored(t, fake(
+        t, "C001",
+        pieces=[("outer", "겨울 울 코트"), ("top", "얇은 니트"), ("bottom", "슬랙스")],
+        colors=("다크브라운", "아이보리", "검정"),
+    ), temp=6)
+    s2 = scored(t, fake(
+        t, "C002",
+        pieces=[("outer", "야상"), ("top", "맨투맨"), ("bottom", "데님 팬츠")],
+        colors=("카키", "흰색", "흑청"),
+    ), temp=6)
+    s3 = scored(t, fake(
+        t, "C003",
+        pieces=[("outer", "숏패딩"), ("top", "후드 티셔츠"), ("bottom", "트레이닝 · 조거 팬츠")],
+        colors=("차콜", "그레이", "네이비"),
+    ), temp=6)
+    s4 = scored(t, fake(
+        t, "C004",
+        pieces=[("outer", "무스탕"), ("top", "터틀넥"), ("bottom", "코튼 팬츠 · 치노")],
+        colors=("네이비", "흰색", "베이지"),
+    ), temp=6)
+    got = rank.pick([s1, s2, s3, s4])
+    assert len(got) == 3
+    assert sum(1 for s in got if s.has_semi_or_dark_brown_outer) <= 1
+
+    # 준포인트/다크브라운 아우터뿐인 풀에서도 3장을 채운다
+    got_relaxed = rank.pick([s1, s2, replace(s3, outfit=replace(s3.outfit, colors=("브라운", "오트밀", "검정")))])
+    assert len(got_relaxed) == 3
 
 
 def test_card_layer_extension_preserves_existing_order_and_other_cards(t, monkeypatch):

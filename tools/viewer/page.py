@@ -128,8 +128,31 @@ def _cut(html: str, needle: str, replacement: str = "", *, what: str) -> str:
 
 def build(data: dict, *, start_no: int, show_nav: bool, show_stats: bool,
           subtitle: str, comparison: bool = False) -> str:
-    """엔진 결과(scen · outs · items)를 넣은 완성 페이지."""
+    """엔진 결과(scen · outs · items)와 동적 HEX 맵을 넣은 완성 페이지."""
     html = TEMPLATE.read_text(encoding="utf-8")
+    payload = dict(data)
+    hex_map = payload.pop("hex", None)
+
+    # 0. tables.colors 기반 원단 톤 HEX 동적 주입 + 소품/통계 미등록 색 폴백 (T-85)
+    if hex_map:
+        html = _cut(
+            html,
+            'const HEX={"흰색":"#FFFFFF","아이보리":"#F5F0E1","라이트그레이":"#C8C8C8",'
+            '"그레이":"#8C8C8C","차콜":"#3C3C3C","검정":"#141414","네이비":"#1F2A44",'
+            '"베이지":"#D8C3A5","카키":"#5E5B3C","브라운":"#6B4423","연청":"#8FAACC",'
+            '"진청":"#2E4A7A","버건디":"#6D1A2B","하늘":"#9CCBEA"};',
+            f"const HEX={json.dumps(hex_map, ensure_ascii=False)};",
+            what="색상 HEX 표")
+    html = _cut(
+        html,
+        'g+=k==="gloves"?SHAPES.gloves(HEX[x.color],a):SHAPES.scarf(HEX[x.color],a)',
+        'g+=k==="gloves"?SHAPES.gloves(HEX[x.color]||"#888",a):SHAPES.scarf(HEX[x.color]||"#888",a)',
+        what="소품 HEX 폴백")
+    html = _cut(
+        html,
+        'style="width:${v/mx*100}%;${col?`background:${HEX[k]};opacity:1;border:1px solid #0002`:""}"',
+        'style="width:${v/mx*100}%;${col?`background:${HEX[k]||"#888"};opacity:1;border:1px solid #0002`:""}"',
+        what="통계 막대 HEX 폴백")
 
     # T-101: 표의 형태를 단품과 착장에 함께 전달하고 이전 자료는 기존 분류로 돌린다.
     html = _cut(html, 'function kind(slot,name){const n=name||"";',
@@ -349,7 +372,7 @@ def build(data: dict, *, start_no: int, show_nav: bool, show_stats: bool,
                '${esc(s["피부 밝기"])} · ${esc(s["퍼스널컬러"])} · '
                '${esc(s["선호 스타일"])}</option>`).join("");\n'
                if show_nav else 'pick.innerHTML="";\n')
-    boot = ("D=" + json.dumps(data, ensure_ascii=False) + ";\n"
+    boot = ("D=" + json.dumps(payload, ensure_ascii=False) + ";\n"
             + options
             + f"render({int(start_no)});"
             + ("stats();" if show_stats else "")
