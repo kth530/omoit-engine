@@ -3,6 +3,7 @@
 - `convert_tables.py`: 엑셀 4개 → `data/build/*.json` (+ 표끼리 검사 · 재계산 대조). 진입점 이름과 출력 위치는 바꾸지 않는다. 파일별 변환 로직은 `convert/`에 있다.
 - `make_review_sheet.py`: 상황 30개 → `review/engine_v0_review.xlsx` (`--no-pc`면 퍼컬을 '모름'으로 돌린 시트).
 - `compare_runs.py`: 기준 커밋 ↔ 지금 코드 (또는 `--pc-off`로 퍼컬 있음 ↔ 없음)를 표로 비교. **엔진을 고치면 먼저 이걸 돌려 몇 줄이 바뀌는지 본다.**
+  - **`--pc-off`는 지금 0 차이만 낸다** — `config.ENABLE_PERSONAL_COLOR=False`가 엔진 안에서 먼저 막아 입력을 '모름'으로 돌려도 결과가 같다 (`make_review_sheet.py --no-pc`도 마찬가지다). 퍼컬 회귀 검증은 **OQ-28**이 풀릴 때까지 쓸 수 없다.
 - `d22_heat_paths.py`: D-22 조사용 — 더움으로 코디가 탈락·변경되는 경로를 하나씩 풀어 상황 30개에 미치는 영향을 잰다.
   **읽기 전용**이고 엔진 함수의 소스를 메모리에서만 치환한다 (저장소 파일은 안 고친다). 엔진이 바뀌어 치환할 문자열이
   사라지면 조용히 넘어가지 않고 멈추므로, 그때는 이 파일의 실험 정의를 지금 코드에 맞춘다. 결과는 `docs/d22-investigation.md`.

@@ -358,7 +358,7 @@ def test_same_input_same_output(t):
 
 
 def test_t85_point_slots_empty_single_and_all_eight_two_slot_combos(t):
-    """T-85: point_slots=()는 23색 베이스만, 1칸 3종과 2칸 8조합 지정 시 해당 슬롯에 동일 강조색이 입혀진다."""
+    """T-112: point_slots=()는 23색 베이스만, 1칸 3종과 2칸 8조합 지정 시 해당 슬롯에 동일 강조색이 입혀진다."""
     req = Request(temp_min=2, temp_max=6, sex="여성", skin="중간 피부", styles=("캐주얼",))
 
     def slot_code(item: dict) -> str:
@@ -372,7 +372,7 @@ def test_t85_point_slots_empty_single_and_all_eight_two_slot_combos(t):
     for o in base_only["outfits"]:
         assert not any("포인트 색" in r for r in o["reasons"])
 
-    # 1칸 지정 + 2칸 조합 검증 (T-93 · T-94 · T-95: 실제 호환 가능한 강조색 교집합 존재 시 배정, 없으면 유지)
+    # 1칸 지정 + 2칸 조합 검증 (T-120 · T-121 · T-122: 실제 호환 가능한 강조색 교집합 존재 시 배정, 없으면 유지)
     off_first = recommend(req, t, point_slots=())["outfits"][0]
     off_scarf_c = next((i["color"] for i in off_first["items"]
                         if i["slot"] == "acc" and i["item"] == "목도리"), None)
@@ -430,7 +430,7 @@ def test_t85_point_slots_empty_single_and_all_eight_two_slot_combos(t):
 
 
 def test_t89_point_default_off_and_auto_budget_one(t):
-    """T-89: 기본은 포인트 OFF(23색 베이스), ON 자동 모드는 예산 1개(준포인트 중복·bottom 차단)를 지킨다."""
+    """T-116: 기본은 포인트 OFF(23색 베이스), ON 자동 모드는 예산 1개(준포인트 중복·bottom 차단)를 지킨다."""
     req = Request(temp_min=8, temp_max=17, sex="여성", skin="중간 피부", styles=("캐주얼",))
     assert req.enable_point is False
 
@@ -453,7 +453,7 @@ def test_t89_point_default_off_and_auto_budget_one(t):
         for o in manual_override["outfits"] for i in o["items"]
     )
 
-    # 4. enable_point=True + point_slots=None (자동 1칸 오버레이 · T-93):
+    # 4. enable_point=True + point_slots=None (자동 1칸 오버레이 · T-120):
     #    1칸만 변형되며, 준포인트 7색 코디는 같은 계열({origin} | AXIS_HARMONY_COLORS)만 상속한다.
     auto_on = recommend(req, t, enable_point=True, point_slots=None)
     for o_off, o_on in zip(default_out["outfits"], auto_on["outfits"]):
@@ -479,7 +479,7 @@ def test_t89_point_default_off_and_auto_budget_one(t):
 
 
 def test_t90_auto_point_blocks_expanded_seven_semi_point_colors(t):
-    """T-90 · T-93: 포인트 ON 자동 1칸에서 준포인트 7색 코디는 같은 계열 톤온톤·강조색만 상속한다."""
+    """T-117 · T-120: 포인트 ON 자동 1칸에서 준포인트 7색 코디는 같은 계열 톤온톤·강조색만 상속한다."""
     for temp_min, temp_max, sex in ((8, 17, "여성"), (14, 18, "남성"), (24, 28, "여성")):
         req = Request(temp_min=temp_min, temp_max=temp_max, sex=sex, skin="중간 피부")
         off = recommend(req, t, enable_point=False)
@@ -507,7 +507,7 @@ def test_t90_auto_point_blocks_expanded_seven_semi_point_colors(t):
 
 
 def test_t91_base_look_max_three_colors_and_realistic_pools(t):
-    """T-91 · T-93: 기본 룩(포인트 OFF) 전 구간 노출 슬롯 3색 이하 · 강조색 0건 검증."""
+    """T-118 · T-120: 기본 룩(포인트 OFF) 전 구간 노출 슬롯 3색 이하 · 강조색 0건 검증."""
     for temp_min, temp_max in BANDS:
         for sex in ("여성", "남성"):
             got = recommend(Request(temp_min=temp_min, temp_max=temp_max, sex=sex, skin="중간 피부"), t)
@@ -525,7 +525,7 @@ def test_t91_base_look_max_three_colors_and_realistic_pools(t):
 
 
 def test_t91_point_on_invariance_and_slot_dispersion(t):
-    """T-91: 포인트 OFF ↔ ON 전환 시 3장 아이템 구성과 비포인트 색상이 100% 동일하고 슬롯이 분산된다."""
+    """T-118: 포인트 OFF ↔ ON 전환 시 3장 아이템 구성과 비포인트 색상이 100% 동일하고 슬롯이 분산된다."""
     for temp_min, temp_max, sex in ((2, 6, "여성"), (8, 17, "남성"), (18, 21, "여성"), (24, 28, "남성")):
         req = Request(temp_min=temp_min, temp_max=temp_max, sex=sex, skin="중간 피부")
         off = recommend(req, t, enable_point=False)
@@ -576,7 +576,7 @@ def test_t91_point_on_invariance_and_slot_dispersion(t):
 
 
 def test_t92_recommend_point_on_axes_and_semi_guard(t):
-    """T-92 · T-93: recommend() 포인트 ON 결정론성, Track A/B 라우팅 · 축 분산 · 블루 회귀 검증."""
+    """T-119 · T-120: recommend() 포인트 ON 결정론성, Track A/B 라우팅 · 축 분산 · 블루 회귀 검증."""
     for temp_min, temp_max, sex in ((2, 6, "여성"), (14, 18, "남성"), (24, 28, "여성")):
         req = Request(temp_min=temp_min, temp_max=temp_max, sex=sex, skin="중간 피부")
         on1 = recommend(req, t, enable_point=True, point_slots=None)
@@ -618,7 +618,7 @@ def test_t92_recommend_point_on_axes_and_semi_guard(t):
 
 
 def test_t93_recommend_point_invariance_and_blue_diversity(t):
-    """T-93: 포인트 ON 기본 룩 불변성, 비현실 조합 0건, Track A 블루(하늘 셔츠 포함) 노출을 검증한다."""
+    """T-120: 포인트 ON 기본 룩 불변성, 비현실 조합 0건, Track A 블루(하늘 셔츠 포함) 노출을 검증한다."""
     sky_shirt_found = False
     for temp_min, temp_max, sex in ((2, 6, "여성"), (14, 18, "남성"), (21, 25, "남성"), (29, 34, "남성"), (36, 41, "남성")):
         req = Request(temp_min=temp_min, temp_max=temp_max, sex=sex, skin="중간 피부")
@@ -645,7 +645,7 @@ def test_t93_recommend_point_invariance_and_blue_diversity(t):
 
 
 def test_t94_recommend_winter_style_scarf_and_short_padding(t):
-    """T-94 · T-95: 추천 결과에서 겨울 파스텔·세룰리안 신발·비스트릿 신발 5색·비허용 라임그린 0건 및 목도리 매칭표를 검증한다."""
+    """T-121 · T-122: 추천 결과에서 겨울 파스텔·세룰리안 신발·비스트릿 신발 5색·비허용 라임그린 0건 및 목도리 매칭표를 검증한다."""
     scarf_all_allowed = {c for cols in config.SCARF_ALLOWED_BY_UPPER_COLOR.values() for c in cols}
     for temp_min, temp_max, sex, styles in (
         (2, 6, "여성", ()),
@@ -681,7 +681,7 @@ def test_t94_recommend_winter_style_scarf_and_short_padding(t):
 
 
 def test_t95_shoes_rules_and_off_achrom_regression(t):
-    """T-95: #189 세분화 포함 규칙 3·4·5 전체 준수, _complete_shoes 규칙 5 차단, OFF 무채색 완화 검증."""
+    """T-122: #189 세분화 포함 규칙 3·4·5 전체 준수, _complete_shoes 규칙 5 차단, OFF 무채색 완화 검증."""
     from dataclasses import replace as dc_replace
     from scripts.make_review_sheet import _request, situations
     from engine import outfit as outfit_mod, rank, warmth as warmth_mod, weather as weather_mod

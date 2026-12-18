@@ -991,7 +991,7 @@ def test_table_card_priority_only_breaks_complete_ties(t):
 
 
 def test_t89_pick_avoids_core_color_jaccard_and_main_color_overlap(t):
-    """T-89 합의 #3: 세 카드는 핵심 색 Jaccard>=0.5 및 주조색 동일을 회피하고, 부족 시 완화한다."""
+    """T-116 합의 #3: 세 카드는 핵심 색 Jaccard>=0.5 및 주조색 동일을 회피하고, 부족 시 완화한다."""
     shapes = {
         "C009": [("top", "맨투맨"), ("bottom", "데님 팬츠")],
         "C003": [("top", "셔츠"), ("bottom", "슬랙스")],
@@ -1023,7 +1023,7 @@ def test_t89_pick_avoids_core_color_jaccard_and_main_color_overlap(t):
 
 
 def test_t91_pick_caps_semi_point_and_dark_brown_outer_to_one(t):
-    """T-91: 세 카드 중 준포인트 · 다크브라운 아우터는 최대 1장으로 분산한다 (부족 시 완화)."""
+    """T-118: 세 카드 중 준포인트 · 다크브라운 아우터는 최대 1장으로 분산한다 (부족 시 완화)."""
     s1 = scored(t, fake(
         t, "C001",
         pieces=[("outer", "겨울 울 코트"), ("top", "얇은 니트"), ("bottom", "슬랙스")],

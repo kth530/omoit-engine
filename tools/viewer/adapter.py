@@ -83,7 +83,7 @@ def item_rows(no: int, result: dict, tables: Tables | None = None) -> list[dict]
 
 
 def hex_map(tables: Tables) -> dict[str, str]:
-    """tables.colors에서 색 이름 → 원단 톤 HEX 맵을 뽑는다 (T-85 뷰어 동적 주입용)."""
+    """tables.colors에서 색 이름 → 원단 톤 HEX 맵을 뽑는다 (T-112 뷰어 동적 주입용)."""
     return {
         name: info["hex"]
         for name, info in tables.colors.items()

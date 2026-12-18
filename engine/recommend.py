@@ -31,11 +31,11 @@ class Request:
     personal_color: str = "모름"   # 봄웜 · 여름쿨 · 가을웜 · 겨울쿨 · 모름
     styles: tuple[str, ...] = ()  # 자리에 앉힐 스타일 (가점, T-02 · T-59)
     wet: bool = False
-    enable_point: bool = config.POINT_DEFAULT_ENABLED  # T-89: 기본 포인트 OFF (23색 베이스 룩)
-    point_slots: tuple[str, ...] | None = None  # T-88 · T-89: None=자동(ON시), ()=없음, ("hat",)/("hat","shoes") 등 지정
+    enable_point: bool = config.POINT_DEFAULT_ENABLED  # T-116: 기본 포인트 OFF (23색 베이스 룩)
+    point_slots: tuple[str, ...] | None = None  # T-115 · T-116: None=자동(ON시), ()=없음, ("hat",)/("hat","shoes") 등 지정
     wear_hat: bool = config.WEAR_HAT_DEFAULT      # T-59: 모자를 쓸까
     wear_scarf: bool = config.WEAR_SCARF_DEFAULT  # T-59: 목도리를 할까
-    season: str | None = None                     # 선택 계절 명시 ("봄" · "여름" · "가을" · "겨울", T-95)
+    season: str | None = None                     # 선택 계절 명시 ("봄" · "여름" · "가을" · "겨울", T-122)
 
     def snapshot(self) -> dict:
         """로그 · 검수에 그대로 담을 수 있는 입력 스냅샷 (PRODUCT 6장 '로그 설계')."""
@@ -67,7 +67,7 @@ def recommend(request: Request, tables: Tables | None = None, *,
     자리마다 스타일 하나를 맡는다 (T-59). 사용자가 고른 스타일이 앞자리에 앉고,
     남은 자리는 그날 후보가 많고 서로 먼 스타일로 채운다.
     기본은 포인트 OFF(`enable_point=False`)이며, `enable_point=True` 또는 비어 있지 않은
-    `point_slots`를 주면 기본 룩 3장을 먼저 확정한 뒤 대상 슬롯에만 포인트 색을 덮어쓴다 (T-88 · T-89 · T-91).
+    `point_slots`를 주면 기본 룩 3장을 먼저 확정한 뒤 대상 슬롯에만 포인트 색을 덮어쓴다 (T-115 · T-116 · T-118).
     T-87: alternatives_per_card를 주면 대표를 유지하고 카드별 대안 묶음을 추가한다.
     """
     if (type(alternatives_per_card) is not int
@@ -164,7 +164,7 @@ def recommend(request: Request, tables: Tables | None = None, *,
     display_chosen = _diversify_shoes(tables, request, weather, [
         _complete_shoes(tables, request, weather, s) for s in completed_chosen])
     display_chosen = _choose_shoe_details(tables, request, weather, display_chosen)
-    # T-91 · T-94: 1단계 기본 룩 3장 확정 후, 포인트 ON(또는 수동 슬롯 지정)이면 비포인트 구성을 고정한 채 포인트만 오버레이
+    # T-118 · T-121: 1단계 기본 룩 3장 확정 후, 포인트 ON(또는 수동 슬롯 지정)이면 비포인트 구성을 고정한 채 포인트만 오버레이
     if run_point and display_chosen:
         display_chosen = color_mod.apply_point_overlay(
             tables, display_chosen,

@@ -183,7 +183,7 @@ class Scored:
 
     @property
     def core_color_set(self) -> frozenset[str]:
-        """T-89: 핵심 의류(아우터 · 상의 · 원피스 · 하의) 색상 집합."""
+        """T-116: 핵심 의류(아우터 · 상의 · 원피스 · 하의) 색상 집합."""
         return frozenset(
             c for p, c in self.outfit.colored_pieces()
             if c is not None and p.slot in config.COLOR_SIGNATURE_SLOTS
@@ -191,7 +191,7 @@ class Scored:
 
     @property
     def main_color(self) -> str | None:
-        """T-89: 주조색 (겉 아우터 우선, 없으면 겉 상의 · 원피스 색)."""
+        """T-116: 주조색 (겉 아우터 우선, 없으면 겉 상의 · 원피스 색)."""
         outer_c: str | None = None
         top_c: str | None = None
         for p, c in self.outfit.colored_pieces():
@@ -207,7 +207,7 @@ class Scored:
 
     @property
     def has_semi_or_dark_brown_outer(self) -> bool:
-        """T-91: 겉 아우터가 준포인트(7색) 또는 다크브라운인지 여부."""
+        """T-118: 겉 아우터가 준포인트(7색) 또는 다크브라운인지 여부."""
         outer_c: str | None = None
         for p, c in self.outfit.colored_pieces():
             if c is not None and p.slot == "outer":
@@ -217,7 +217,7 @@ class Scored:
 
 
 def _jaccard(a: frozenset[str], b: frozenset[str]) -> float:
-    """두 색 집합의 Jaccard 유사도 (T-89)."""
+    """두 색 집합의 Jaccard 유사도 (T-116)."""
     if not a or not b:
         return 0.0
     return len(a & b) / len(a | b)
@@ -484,23 +484,23 @@ def pick(scored: list[Scored], weather: Weather | None = None, *,
             s_colors = s.core_color_set
             if any(_jaccard(s_colors, prev) >= config.CORE_COLOR_JACCARD_LIMIT
                    for prev in used_core_sets):
-                return False                                # T-89: 핵심 색 Jaccard >= 0.5 회피
+                return False                                # T-116: 핵심 색 Jaccard >= 0.5 회피
         if "main_color" not in relaxed and config.PREFER_UNIQUE_MAIN_COLOR:
             mc = s.main_color
             if mc is not None and mc in used_main_colors:
-                return False                                # T-89: 주조색 동일 회피
+                return False                                # T-116: 주조색 동일 회피
         if ("shoe_color" not in relaxed
                 and config.PREFER_UNIQUE_SHOE_COLOR
                 and s.warmth.outdoor == OK
                 and s.warmth.indoor == OK):
             shoe_col = s.outfit.color_of_slot("shoes")
             if shoe_col is not None and shoe_col in used_shoe_colors:
-                return False                                # T-95: 카드 간 신발 색 겹침 회피
+                return False                                # T-122: 카드 간 신발 색 겹침 회피
             if used_semi_outers[0] >= 1 and s.has_semi_or_dark_brown_outer:
-                return False                                # T-91: 준포인트·다크브라운 아우터 1장 권장
+                return False                                # T-118: 준포인트·다크브라운 아우터 1장 권장
         if "semi_outer" not in relaxed and config.PREFER_MAX_ONE_SEMI_OUTER:
             if used_semi_outers[0] >= 1 and s.has_semi_or_dark_brown_outer:
-                return False                                # T-91: 준포인트·다크브라운 아우터 1장 권장
+                return False                                # T-118: 준포인트·다크브라운 아우터 1장 권장
         if "shoes" not in relaxed and config.PREFER_UNIQUE_SHOES:
             if s.shoe is not None and s.shoe in used_shoes:
                 return False                                # T-19

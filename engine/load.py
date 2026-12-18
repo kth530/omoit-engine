@@ -78,7 +78,7 @@ class Item:
         return self.cool_delta is not None
 
     def search_text(self, color: str, *, cool: bool = False) -> str:
-        """무신사 검색어 = 표준 색 필터 + 소재별/기본 검색어. 린넨 · 쿨이면 소재별 검색어 또는 '린넨' (T-10 · T-58 ⑬ · T-86 · T-88).
+        """무신사 검색어 = 표준 색 필터 + 소재별/기본 검색어. 린넨 · 쿨이면 소재별 검색어 또는 '린넨' (T-10 · T-58 ⑬ · T-88 · T-113).
 
         화면 표시(display · color)는 원본 37색명을 유지하고, 검색 쿼리만 MUSINSA_COLOR_MAP으로
         매핑한다. 단 데님 아이템의 연청 · 중청 · 진청은 기존 검색어 표기를 유지한다.
@@ -218,7 +218,7 @@ class Tables:
                    sex: str | None = None, season: str | None = None) -> str | None:
         """색 두 개의 짝 판정 (추천 · 도전 · 보류 · 금지). 판정이 없으면 None.
 
-        T-86: sex · season 문맥이 넘어오고 03 by_context에 해당 문맥이 있으면
+        T-113: sex · season 문맥이 넘어오고 03 by_context에 해당 문맥이 있으면
         문맥 판정을 우선 조회하고, 없으면 기본 판정(color_grade)을 돌려준다.
         """
         if color_a == color_b:

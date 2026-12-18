@@ -174,7 +174,7 @@ def _check_names(data: dict, warn) -> dict:
     if bad_hex:
         warn("NAME", f"03 '색 목록' HEX 형식이 잘못된 색: {bad_hex}")
 
-    # T-86: 37색 팔레트일 때 config.COLOR_CLUSTERS 및 MUSINSA_COLOR_MAP 1:1 커버리지 검증
+    # T-113: 37색 팔레트일 때 config.COLOR_CLUSTERS 및 MUSINSA_COLOR_MAP 1:1 커버리지 검증
     if len(color_set) == 37:
         cluster_all: list[str] = []
         for members in _engine_config.COLOR_CLUSTERS.values():

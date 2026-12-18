@@ -169,7 +169,7 @@ def test_point_colors_only_on_point_items(t):
 
 
 def test_point_variant_keeps_one_point_and_skips_direction(t, palettes):
-    """T-38 ~ T-41 · T-85: 14색 전용 포인트(1칸 · 2칸 호응), 이미 쓴 색 제외, R3 · R6 예외.
+    """T-38 ~ T-41 · T-112: 14색 전용 포인트(1칸 · 2칸 호응), 이미 쓴 색 제외, R3 · R6 예외.
 
     - 1칸 지정(point_slots=("hat",)) 시 정확히 1칸만 포인트, 자동 모드 시 1칸 또는 2칸 동일 색 호응.
     - 03 '조건'의 방향(R3)은 포인트 칸에 적용하지 않는다 (T-39).
@@ -550,10 +550,10 @@ def test_different_color_pairs_still_add_up(t):
     assert challenges == len(pairs)
 
 
-# ------------------------------------------- T-85 37색 확장 상수 · 이너 예외 · 가드
+# ------------------------------------------- T-112 37색 확장 상수 · 이너 예외 · 가드
 
 def test_t85_expanded_constants(t):
-    """T-85: 신발 기본 색 12개 · 데님 청색(중청 포함, 흑청 제외) · 밝은 이너 3색."""
+    """T-112: 신발 기본 색 12개 · 데님 청색(중청 포함, 흑청 제외) · 밝은 이너 3색."""
     from dataclasses import replace
 
     for name in ("크림", "다크브라운", "모카", "차콜"):
@@ -573,7 +573,7 @@ def test_t85_expanded_constants(t):
 
 
 def test_t85_inner_exempt_colors_allow_fourth_color(t):
-    """T-85: 흰색뿐 아니라 아이보리 · 오트밀 이너도 R6(3색 이하) 색 수에서 제외한다."""
+    """T-112: 흰색뿐 아니라 아이보리 · 오트밀 이너도 R6(3색 이하) 색 수에서 제외한다."""
     from dataclasses import replace
 
     o = outfit_mod.Outfit(
@@ -619,10 +619,10 @@ def test_apply_stops_at_visit_guard(t, palettes):
         config.MAX_COLOR_VISITS_PER_SHAPE = old
 
 
-# ------------------------------------------- T-86 · T-87 37색 고도화 규칙
+# ------------------------------------------- T-113 · T-114 37색 고도화 규칙
 
 def test_t87_relaxed_r6_and_seasonal_hidden_inner(t):
-    """T-87: 4~5색 조화 통과 + 추운 계절(<=9℃) top2 속 흰 이너만 숨김."""
+    """T-114: 4~5색 조화 통과 + 추운 계절(<=9℃) top2 속 흰 이너만 숨김."""
     # 무채색 중심 + 유채색 1색(4색) 및 유채색 톤온톤(블루 계열 4색)은 통과
     assert color._color_count_ok(t, {"검정", "차콜", "그레이", "네이비"}) is True
     assert color._color_count_ok(t, {"검정", "네이비", "더스티블루", "연청"}) is True
@@ -649,7 +649,7 @@ def test_t87_relaxed_r6_and_seasonal_hidden_inner(t):
 
 
 def test_t87_outer_top_variants_and_black_dampening(t, palettes):
-    """T-87: 같은 형태에서 뽑은 변형들의 (겉 아우터, 겉 상의) 색 짝이 중복되지 않는다."""
+    """T-114: 같은 형태에서 뽑은 변형들의 (겉 아우터, 겉 상의) 색 짝이 중복되지 않는다."""
     o = build_one(t, 8, 15, sex="여성", pick=lambda x: x.has_outer and x.first("bottom") is not None)
     got = color.apply(t, o, skin="중간 피부", personal_color="모름",
                       palettes=palettes, limit=3, sex="여성", season="겨울", temp_min=8)
@@ -658,10 +658,10 @@ def test_t87_outer_top_variants_and_black_dampening(t, palettes):
     assert len(set(ot_pairs)) == len(ot_pairs)
 
 
-# ------------------------------------------- T-88 23색 계열 제한 · 14색 전용 1/2칸 포인트
+# ------------------------------------------- T-115 23색 계열 제한 · 14색 전용 1/2칸 포인트
 
 def test_t88_base_chromatic_family_limit(t):
-    """T-88: 핵심 의류 유채 기본색은 1개 계열(또는 파랑/데님 + 밝은 브라운 2계열 예외)만 허용한다."""
+    """T-115: 핵심 의류 유채 기본색은 1개 계열(또는 파랑/데님 + 밝은 브라운 2계열 예외)만 허용한다."""
     # 브라운 1계열 4색 톤온톤 통과
     assert color._basic_families_ok(t, {"크림", "카멜", "다크브라운"}) is True
     # 데님 1계열 통과
@@ -677,7 +677,7 @@ def test_t88_base_chromatic_family_limit(t):
 
 
 def test_t88_point_accent_only_and_coordinated_two_slot(t):
-    """T-88: 14색 강조색만 포인트로 인정, 2칸 동일 강조색 허용, 3칸 및 서로 다른 강조색 차단."""
+    """T-115: 14색 강조색만 포인트로 인정, 2칸 동일 강조색 허용, 3칸 및 서로 다른 강조색 차단."""
     assert config.POINT_COLOR_GROUPS == ("강조색",)
     o = outfit_mod.Outfit(
         pair_id="TEST",
@@ -712,7 +712,7 @@ def test_t88_point_accent_only_and_coordinated_two_slot(t):
 
 
 def test_t88_point_compatibility_gate(t):
-    """T-88: 성별(남성 파스텔 제외) · 베이스 톤 궁합 · 더비·구두=버건디 필터 검증."""
+    """T-115: 성별(남성 파스텔 제외) · 베이스 톤 궁합 · 더비·구두=버건디 필터 검증."""
     base = outfit_mod.Outfit(
         pair_id="TEST",
         pieces=(
@@ -723,7 +723,7 @@ def test_t88_point_compatibility_gate(t):
         pair_grade="기본",
         colors=("차콜", "베이지", "검정"),
     )
-    # 더비 · 구두 강조 포인트(버건디)는 스트릿 전용 (T-88 · T-95)
+    # 더비 · 구두 강조 포인트(버건디)는 스트릿 전용 (T-115 · T-122)
     assert color._accent_compatible(t, base, (2,), "버건디", sex="남성", season="봄·가을", styles=("스트릿",)) is True
     assert color._accent_compatible(t, base, (2,), "버건디", sex="남성", season="봄·가을", slot_style="깔끔") is False
     assert color._accent_compatible(t, base, (2,), "코발트블루", sex="남성", season="봄·가을", styles=("스트릿",)) is False
@@ -779,7 +779,7 @@ def test_layered_inner_prefers_light_and_is_exempt_from_color_count(t):
 
 
 def test_t89_three_tier_budget_and_semi_point_block(t):
-    """T-89: 포인트 ON 자동 1칸은 준포인트(아우터·상의·신발) 미사용 & 순수배경 상하의에만 1칸 배정한다."""
+    """T-116: 포인트 ON 자동 1칸은 준포인트(아우터·상의·신발) 미사용 & 순수배경 상하의에만 1칸 배정한다."""
     pure_base = outfit_mod.Outfit(
         pair_id="TEST",
         pieces=(
@@ -829,7 +829,7 @@ def test_t89_three_tier_budget_and_semi_point_block(t):
 
 
 def test_t89_shoe_four_rules_and_dark_tonal_recommend(t):
-    """T-89: 신발 4대 배색 법칙 판별과 다크·무채색 톤온톤 추천(도전 미감점) 검증."""
+    """T-116: 신발 4대 배색 법칙 판별과 다크·무채색 톤온톤 추천(도전 미감점) 검증."""
     # 1. 하의 연장 (bottom_ext) & 2. 샌드위치 (sandwich)
     assert color.shoe_rule(t, "검정", bottom_color="검정", upper_colors=("흰색",)) == "bottom_ext"
     assert color.shoe_rule(t, "크림", bottom_color="오트밀", upper_colors=("네이비",)) == "bottom_ext"
@@ -861,7 +861,7 @@ def test_t89_shoe_four_rules_and_dark_tonal_recommend(t):
 
 
 def test_t90_hue_axis_helpers_and_seven_semi_point_budget(t):
-    """T-90: hue_axis_of · harmony_colors_for 반환과 7색 준포인트 중복 강조색 차단을 확인한다."""
+    """T-117: hue_axis_of · harmony_colors_for 반환과 7색 준포인트 중복 강조색 차단을 확인한다."""
     assert color.hue_axis_of("버건디") == "red_wine"
     assert color.harmony_colors_for("버건디") == ("버건디", "레드", "브릭", "로즈핑크")
     assert color.hue_axis_of("검정") is None
@@ -889,9 +889,9 @@ def test_t90_hue_axis_helpers_and_seven_semi_point_budget(t):
 
 
 def test_t91_item_color_pool_and_base_three_color_lock(t, palettes):
-    """T-91 · T-93: SSOT item_base_colors 제약과 기본 룩 노출 3색 이하 · 소품 복제 잠금을 검증한다."""
+    """T-118 · T-120: SSOT item_base_colors 제약과 기본 룩 노출 3색 이하 · 소품 복제 잠금을 검증한다."""
     trench_pool = color.allowed_colors(t, palettes, outfit_mod.Piece(slot="outer", item=t.items["트렌치코트"]))
-    assert "네이비" in trench_pool  # T-93: 01_items.json SSOT 복원
+    assert "네이비" in trench_pool  # T-120: 01_items.json SSOT 복원
     assert "베이지" in trench_pool
 
     denim_pool = color.allowed_colors(t, palettes, outfit_mod.Piece(slot="bottom", item=t.items["데님 팬츠"]))
@@ -926,7 +926,7 @@ def test_t91_item_color_pool_and_base_three_color_lock(t, palettes):
 
 
 def test_t91_apply_point_overlay_and_semi_point_harmony(t):
-    """T-91 · T-92: apply_point_overlay는 비포인트 색 고정 · 스니커즈 수동 지정 풀 · 준포인트 소품 호응을 지킨다."""
+    """T-118 · T-119: apply_point_overlay는 비포인트 색 고정 · 스니커즈 수동 지정 풀 · 준포인트 소품 호응을 지킨다."""
     from engine import rank, warmth as warmth_mod
 
     w = weather.read(t, temp_min=14, temp_max=18)
@@ -973,7 +973,7 @@ def test_t91_apply_point_overlay_and_semi_point_harmony(t):
         assert o2.colors[3] == o2.point_color
         assert o2.point_color in config.AXIS_HARMONY_COLORS["warm_earth"]
 
-    # 2. 수동 스니커즈 지정(point_slots=("shoes",)): 스트릿일 때 SSOT item_accent_colors 내에서만 선택, 비-스트릿은 강조 5색 차단 (T-95)
+    # 2. 수동 스니커즈 지정(point_slots=("shoes",)): 스트릿일 때 SSOT item_accent_colors 내에서만 선택, 비-스트릿은 강조 5색 차단 (T-122)
     overlaid_non_street = color.apply_point_overlay(
         t, [s1], skin="중간 피부", personal_color="모름",
         sex="여성", season="봄·가을", temp_min=14, point_slots=("shoes",),
@@ -992,7 +992,7 @@ def test_t91_apply_point_overlay_and_semi_point_harmony(t):
 
 
 def test_t92_axis_dispersion_determinism_and_semi_no_top_overlay(t):
-    """T-92 · T-93: blake2b 결정론적 일치, 순수배경 3카드 red_wine <= 1장, Track B 출발 칸별 라우팅."""
+    """T-119 · T-120: blake2b 결정론적 일치, 순수배경 3카드 red_wine <= 1장, Track B 출발 칸별 라우팅."""
     from engine import rank, warmth as warmth_mod
 
     w_mild = weather.read(t, temp_min=14, temp_max=18)
@@ -1036,7 +1036,7 @@ def test_t92_axis_dispersion_determinism_and_semi_no_top_overlay(t):
     assert len(axes) == len(set(axes)) == 3
     assert axes.count("red_wine") <= 1
 
-    # T-93: 소품 없는 준포인트 하의(semi_origin="bottom")는 hat/scarf 부재 시 유지된다
+    # T-120: 소품 없는 준포인트 하의(semi_origin="bottom")는 hat/scarf 부재 시 유지된다
     semi_bottom_no_acc = outfit_mod.Outfit(
         pair_id="SEMI_B",
         pieces=(
@@ -1057,7 +1057,7 @@ def test_t92_axis_dispersion_determinism_and_semi_no_top_overlay(t):
 
 
 def test_t93_ssot_blocks_unrealistic_point_variants_and_overlays(t):
-    """T-93: apply_point_overlay(자동·수동) 및 point_variants() 모두 아이템 SSOT 밖 색을 생성하지 않는다."""
+    """T-120: apply_point_overlay(자동·수동) 및 point_variants() 모두 아이템 SSOT 밖 색을 생성하지 않는다."""
     from engine import rank, warmth as warmth_mod
 
     w_cold = weather.read(t, temp_min=-5, temp_max=2)
@@ -1076,7 +1076,7 @@ def test_t93_ssot_blocks_unrealistic_point_variants_and_overlays(t):
         colors=("베이지", "흰색", "검정", "검정"),
     )
     sc_lb = rank.score(t, longboot_outfit, warmth_mod.judge(t, w_cold, longboot_outfit), wet=False)
-    # 1. 롱부츠(accent=()): 강조색(골드옐로우·핑크 등)은 0건, 겨울 ON 준포인트 브라운·카멜만 허용 (T-93 · T-95)
+    # 1. 롱부츠(accent=()): 강조색(골드옐로우·핑크 등)은 0건, 겨울 ON 준포인트 브라운·카멜만 허용 (T-120 · T-122)
     lb_overlay = color.apply_point_overlay(
         t, [sc_lb], skin="중간 피부", personal_color="모름",
         sex="여성", season="겨울", temp_min=-5, point_slots=("shoes",),
@@ -1096,7 +1096,7 @@ def test_t93_ssot_blocks_unrealistic_point_variants_and_overlays(t):
         sex="여성", season="봄·가을", temp_min=14, point_slots=("outer",),
     )[0].outfit.colors == longboot_outfit.colors
 
-    # 3. 로퍼(prefer_accent=("버건디",)): 스트릿일 때 버건디만 허용, 비-스트릿은 차단 (T-93 · T-95)
+    # 3. 로퍼(prefer_accent=("버건디",)): 스트릿일 때 버건디만 허용, 비-스트릿은 차단 (T-120 · T-122)
     loafer_outfit = outfit_mod.Outfit(
         pair_id="LF",
         pieces=(
@@ -1145,7 +1145,7 @@ def test_t93_ssot_blocks_unrealistic_point_variants_and_overlays(t):
 
 
 def test_t93_outer_inner_white_priority_and_gloves_dominant_inheritance(t, palettes):
-    """T-93: 아우터 착용 시 이너 top 흰색 최우선(웜·다크시크 예외) 및 장갑 최다 비중 색 상속."""
+    """T-120: 아우터 착용 시 이너 top 흰색 최우선(웜·다크시크 예외) 및 장갑 최다 비중 색 상속."""
     # 1. 아우터 착용 + 비웜/비다크시크 코디: 이너 top은 흰색 우선
     o_outer = outfit_mod.Outfit(
         pair_id="OW",
@@ -1197,7 +1197,7 @@ def test_t93_outer_inner_white_priority_and_gloves_dominant_inheritance(t, palet
 
 
 def test_t93_track_b_origin_routing_and_tonal_inheritance(t):
-    """T-93: Track B 출발 칸별 라우팅 3종(topmost_upper/bottom/shoes) 및 같은 색/톤온톤 상속을 검증한다."""
+    """T-120: Track B 출발 칸별 라우팅 3종(topmost_upper/bottom/shoes) 및 같은 색/톤온톤 상속을 검증한다."""
     from engine import rank, warmth as warmth_mod
 
     w_cold = weather.read(t, temp_min=2, temp_max=6)
@@ -1271,7 +1271,7 @@ def test_t93_track_b_origin_routing_and_tonal_inheritance(t):
 
 
 def test_t94_scarf_whitelist_winter_pastels_and_style_gates(t):
-    """T-94: 통합 목도리 매칭표, 겨울 파스텔 차단, 레드/골드·라임그린 스타일 게이트, 세룰리안블루 신발 차단을 검증한다."""
+    """T-121: 통합 목도리 매칭표, 겨울 파스텔 차단, 레드/골드·라임그린 스타일 게이트, 세룰리안블루 신발 차단을 검증한다."""
     from dataclasses import replace as dc_replace
     from engine import rank, warmth as warmth_mod
     w_cold = weather.read(t, temp_min=2, temp_max=6)
@@ -1350,7 +1350,7 @@ def test_t94_scarf_whitelist_winter_pastels_and_style_gates(t):
             slot_style="스트릿",
         )
 
-    # 4. 라임그린: 신발은 스트릿 전용(스포티 신발도 차단), 비니/모자는 스트릿·스포티 허용 (T-94 · T-95)
+    # 4. 라임그린: 신발은 스트릿 전용(스포티 신발도 차단), 비니/모자는 스트릿·스포티 허용 (T-121 · T-122)
     o_lime_sneaker = dc_replace(o_winter_sneaker, colors=("검정", "흰색", "차콜", "흰색"))
     assert not color._accent_compatible(
         t, o_lime_sneaker, (3,), "라임그린", sex="여성", season="봄·가을", temp_min=15,
@@ -1423,7 +1423,7 @@ def test_only_marked_base_tee_has_color_exception(t):
 
 
 def test_t95_shoe_rules_and_child_shoe_inheritance(t, palettes):
-    """T-95: 규칙 3(신발 5색 스트릿 전용) · 규칙 4(겨울 4계열 / 다크그린 가을·겨울 ON 전용) · 규칙 5(하의==신발!=검정 금지) + #189 자식 신발 검증."""
+    """T-122: 규칙 3(신발 5색 스트릿 전용) · 규칙 4(겨울 4계열 / 다크그린 가을·겨울 ON 전용) · 규칙 5(하의==신발!=검정 금지) + #189 자식 신발 검증."""
     from dataclasses import replace as dc_replace
     from engine import rank, warmth as warmth_mod
 

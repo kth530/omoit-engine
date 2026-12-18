@@ -192,7 +192,7 @@ def run(temp_min: int, temp_max: int, wet: bool, sex: str, skin: str,
     """같은 입력이면 같은 결과다 (AGENTS 7번) — 캐시해도 안전하다.
 
     `point_where`는 포인트 색을 어디에 넣을지다 (T-40, `config.POINT_WHERE`).
-    `enable_point` 및 `point_slots`는 포인트 사용 여부 및 위치 지정이다 (T-88 · T-89).
+    `enable_point` 및 `point_slots`는 포인트 사용 여부 및 위치 지정이다 (T-115 · T-116).
     엔진 설정이라 인자로 받아 **캐시 키에 들어가게** 한다 — 안 그러면 토글을 바꿔도
     예전 결과가 그대로 나온다.
     """
@@ -380,7 +380,7 @@ def main() -> None:
         pc_tag = ""
         use_pc = False
         if mode == "검수 시트 상황 30개":
-            # T-86: ENABLE_PERSONAL_COLOR가 꺼져 있으면 퍼스널컬러 토글을 숨기고 모두 '모름'으로 돌린다.
+            # T-113: ENABLE_PERSONAL_COLOR가 꺼져 있으면 퍼스널컬러 토글을 숨기고 모두 '모름'으로 돌린다.
             if config.ENABLE_PERSONAL_COLOR:
                 use_pc = st.toggle(
                     "퍼스널컬러 쓰기", value=False,
@@ -419,7 +419,7 @@ def main() -> None:
             if config.ENABLE_PERSONAL_COLOR and not use_pc:
                 st.caption("퍼스널컬러 끔 — 30개 모두 '모름' (피부 밝기 표만)")
             elif not config.ENABLE_PERSONAL_COLOR:
-                st.caption("퍼스널컬러 기능 비활성화 상태 (T-86)")
+                st.caption("퍼스널컬러 기능 비활성화 상태 (T-113)")
         else:
             picked = 1
             temp_min = st.number_input("아침 최저 ℃", -30, 45, 8, 1)
@@ -447,7 +447,7 @@ def main() -> None:
                                  help="끄면 목도리를 붙이지 않는다. 8℃ 이하에만 붙는 칸이다.")
 
         st.divider()
-        st.markdown("##### 포인트 색 (T-38 ~ T-41 · T-88 · T-89)")
+        st.markdown("##### 포인트 색 (T-38 ~ T-41 · T-115 · T-116)")
         enable_point = st.toggle(
             "포인트 컬러 사용",
             value=False,
@@ -469,7 +469,7 @@ def main() -> None:
             point_mode = {"첫 자리 빼고": "tail", "항상": "always"}[point_where]
 
             point_slot_mode = st.selectbox(
-                "포인트 색 위치 선택 (T-88 · T-89)",
+                "포인트 색 위치 선택 (T-115 · T-116)",
                 ("자동 1칸 (포인트 예산 1)", "1칸 지정", "2칸 조합 지정"),
                 index=0,
             )

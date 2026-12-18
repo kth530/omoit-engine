@@ -68,9 +68,9 @@ MAX_SHOES_PER_PAIR = 5         # 신발 가지 (T-18)
 MAX_SHAPES_PER_PAIR = 8        # 한 조합에서 만들 형태 수
 MAX_OUTFITS_PER_RUN = 1200     # 색을 입힐 형태 수 전체
 MAX_COLORINGS_PER_SHAPE = 3    # 형태 하나에 입혀 볼 색 조합 수 (색 묶음이 서로 다른 것, T-17)
-MAX_COLOR_POOL_PER_SHAPE = 6   # 아키타입 · 검정 쏠림 완화를 위해 모을 후보 색 조합 풀 (T-87)
+MAX_COLOR_POOL_PER_SHAPE = 6   # 아키타입 · 검정 쏠림 완화를 위해 모을 후보 색 조합 풀 (T-114)
 MAX_COLOR_NODES_PER_SHAPE = 400   # 색 찾기에서 훑을 잎(완성 조합) 상한 (결과 고정용)
-MAX_COLOR_VISITS_PER_SHAPE = 4000   # 37색 확장 시 중간 백트래킹 폭주 방지 상한 (T-85 · T-87)
+MAX_COLOR_VISITS_PER_SHAPE = 4000   # 37색 확장 시 중간 백트래킹 폭주 방지 상한 (T-112 · T-114)
 
 # T-85: 현재 상하의를 유지하는 속 아우터 복구 가지. 기존 형태의 예산은 쓰지 않는다.
 INNER_LAYER_RECOVERY = True
@@ -93,9 +93,9 @@ SLOT_CODE = {
     "내의": "underwear",   # 코디에 넣지 않는다 (D-11)
 }
 
-# ------------------------------------------- D-08 · T-07 → T-85: R8 기본 신발 색
+# ------------------------------------------- D-08 · T-07 → T-112: R8 기본 신발 색
 
-# 엑셀 R8 문구는 '검정 · 흰색' + 브라운뿐이다. D-08 · T-07에 이어 T-85가 크림 · 다크브라운 · 모카 · 차콜을 추가했다.
+# 엑셀 R8 문구는 '검정 · 흰색' + 브라운뿐이다. D-08 · T-07에 이어 T-112가 크림 · 다크브라운 · 모카 · 차콜을 추가했다.
 SHOE_BASE_COLORS = (
     "검정", "흰색", "브라운", "아이보리", "베이지", "그레이", "라이트그레이", "네이비",
     "크림", "다크브라운", "모카", "차콜",
@@ -169,35 +169,35 @@ SLOT_COLOR_MIN_CHOICES = 1
 # 02 '색 배치' 하의 '어두운 쪽 우선'은 엔진에서 쓰지 않는다 (R9가 우선).
 USE_SLOT_COLOR_ORDER = False
 
-# T-24 → T-85: 데님 팬츠의 청색 계열은 색 짝 판정을 한 단계 올려서 본다.
+# T-24 → T-112: 데님 팬츠의 청색 계열은 색 짝 판정을 한 단계 올려서 본다.
 # 01 '무신사 근거' 데님 팬츠: 검정 26.2% · 진청 23.9% · 연청 14.6% (청 계열 38.5%)
-# T-85: 중청을 포함하고 흑청은 검정 데님 계열로 취급해 제외한다.
+# T-112: 중청을 포함하고 흑청은 검정 데님 계열로 취급해 제외한다.
 # 데님 재킷은 대상이 아니다 — 같은 시트에서 진청 8.3% · 연청 4.2%로 비중이 낮다.
 DENIM_BUMP_ITEMS = ("데님 팬츠", "기모 데님 팬츠")
 DENIM_BLUE_COLORS = ("연청", "중청", "진청")
 GRADE_LADDER = ("금지", "보류", "도전", "추천")   # 낮은 쪽부터
 
-# T-15 → T-85 → T-87: 추운 계절(temp_min <= 9) 속 이너일 때만 색 수 · 색 짝에서 빼는 밝은 색
+# T-15 → T-112 → T-114: 추운 계절(temp_min <= 9) 속 이너일 때만 색 수 · 색 짝에서 빼는 밝은 색
 INNER_EXEMPT_COLORS = ("흰색", "아이보리", "오트밀")
 HIDDEN_INNER_MAX_TEMP = 9
 
-# T-86: 기온 구간 → 계절 문맥 (03 성별·계절 OKLCH 색 짝 조회용)
+# T-113: 기온 구간 → 계절 문맥 (03 성별·계절 OKLCH 색 짝 조회용)
 COLD_SEASON_MAX_TEMP = 9
 WARM_SEASON_MIN_TEMP = 20
 
-# T-87: 한 벌 색 수(R6) 완화 상한 및 조화 기준
+# T-114: 한 벌 색 수(R6) 완화 상한 및 조화 기준
 MAX_BASE_COLORS = 3
 MAX_RELAXED_COLORS = 5
 TONE_ON_TONE_DH = 30.0
 TONE_IN_TONE_DC = 0.035
 TONE_IN_TONE_DL = 0.15
 
-# T-88: 23색 베이스 유채 기본색 계열 제한 (최대 1계열, 단 파랑/데님 + 밝은 브라운 2계열 예외 허용)
+# T-115: 23색 베이스 유채 기본색 계열 제한 (최대 1계열, 단 파랑/데님 + 밝은 브라운 2계열 예외 허용)
 MAX_BASE_CHROMATIC_FAMILIES = 1
 CLASSIC_PAIR_BLUE_COLORS = ("네이비", "연청", "중청", "진청", "흑청")
 CLASSIC_PAIR_LIGHT_BROWN_COLORS = ("크림", "베이지", "카멜")
 
-# T-89 · T-90: 기본 3피스 3티어 색 체계 (순수배경 17 + 준포인트 7 + 순수강조 13 = 37색)
+# T-116 · T-117: 기본 3피스 3티어 색 체계 (순수배경 17 + 준포인트 7 + 순수강조 13 = 37색)
 PURE_BACKGROUND_COLORS = (
     "흰색", "아이보리", "오트밀", "라이트그레이", "그레이", "다크그레이", "차콜", "검정",
     "크림", "베이지", "모카", "다크브라운",
@@ -216,7 +216,7 @@ PURE_ACCENT_COLORS = (
 ACCENT_COLORS = PURE_ACCENT_COLORS + ("버건디",)
 SEMI_POINT_BUDGET_SLOTS = ("outer", "top", "shoes")
 
-# T-90: 5개 색상 축(Hue Axis) — 준포인트 7색 + 순수강조 13색 = 20개 유채색 1:1 소속
+# T-117: 5개 색상 축(Hue Axis) — 준포인트 7색 + 순수강조 13색 = 20개 유채색 1:1 소속
 HUE_AXES = {
     "red_wine": ("버건디", "레드", "브릭"),
     "warm_earth": ("브라운", "카멜", "테라코타", "머스타드", "골드옐로우", "버터옐로우"),
@@ -237,7 +237,7 @@ AXIS_HARMONY_COLORS = {
     "pink_purple": ("라이트핑크", "로즈핑크", "라벤더", "버건디"),
 }
 
-# T-89: 다크·무채색 톤온톤 기본 추천 쌍 (검정×네이비 · 차콜×네이비는 '도전' 유지)
+# T-116: 다크·무채색 톤온톤 기본 추천 쌍 (검정×네이비 · 차콜×네이비는 '도전' 유지)
 DARK_TONAL_RECOMMEND_PAIRS = (
     frozenset({"차콜", "검정"}),
     frozenset({"다크그레이", "검정"}),
@@ -249,20 +249,20 @@ DARK_TONAL_RECOMMEND_PAIRS = (
     frozenset({"다크그린", "차콜"}),
 )
 
-# T-89: 신발 4대 배색 법칙 상수
+# T-116: 신발 4대 배색 법칙 상수
 SHOE_OKLAB_MATCH_DIST = 0.13
 SHOE_BOTH_DARK_L_MAX = 0.48
 SHOE_DARK_ANCHOR_COLORS = ("검정", "흑청", "차콜", "다크브라운")
 SHOE_LIGHT_BREAKER_COLORS = ("그레이", "라이트그레이", "오트밀", "모카")
 SHOE_SNEAKER_ITEMS = ("가죽 스니커즈", "캔버스 스니커즈", "러닝화")
 
-# T-89: 세 카드 간 핵심 색 묶음 겹침 방지 (합의 #3)
+# T-116: 세 카드 간 핵심 색 묶음 겹침 방지 (합의 #3)
 PREFER_CORE_COLOR_JACCARD = True
 CORE_COLOR_JACCARD_LIMIT = 0.5
 PREFER_UNIQUE_MAIN_COLOR = True
 PREFER_UNIQUE_SHOE_COLOR = True
 
-# T-91: 기본 룩(포인트 OFF) 최대 3색 팔레트 잠금 · 소품 색 복제 · 아이템 현실 색 풀 · 세 카드 준포인트 아우터 제한
+# T-118: 기본 룩(포인트 OFF) 최대 3색 팔레트 잠금 · 소품 색 복제 · 아이템 현실 색 풀 · 세 카드 준포인트 아우터 제한
 MAX_EXPOSED_BASE_COLORS = 3
 EXPOSED_COLOR_SLOTS = ("outer", "top", "dress", "bottom", "shoes", "hat")
 EXPOSED_COLOR_ACC_ITEMS = ("목도리",)
@@ -286,7 +286,7 @@ DARK_BROWN_COLOR = "다크브라운"
 OUTER_TONAL_CAP_COLORS = SEMI_POINT_COLORS + (DARK_BROWN_COLOR,)
 PREFER_MAX_ONE_SEMI_OUTER = True
 
-# T-93 · T-94 · T-95: 전체 아이템(원형 + #189 세분화 자식 신발 상속) 원본 색 SSOT 예외 보정표
+# T-120 · T-121 · T-122: 전체 아이템(원형 + #189 세분화 자식 신발 상속) 원본 색 SSOT 예외 보정표
 ITEM_COLOR_OVERRIDES = {
     "스타킹 · 타이츠": {"exclude_base": ("흰색",)},
     "기모 스타킹 · 타이츠": {"exclude_base": ("흰색",)},
@@ -334,10 +334,10 @@ ITEM_COLOR_OVERRIDES = {
     "로퍼": {"prefer_accent": ("버건디",)},
 }
 
-# T-86: 퍼스널컬러 출시 제외 플래그 (04 데이터와 P1~P6 코드는 A/B 테스트용으로 유지)
+# T-113: 퍼스널컬러 출시 제외 플래그 (04 데이터와 P1~P6 코드는 A/B 테스트용으로 유지)
 ENABLE_PERSONAL_COLOR = False
 
-# T-86: 37색 실판매 계열 8개 클러스터 (checks.py가 1:1 커버리지 검증)
+# T-113: 37색 실판매 계열 8개 클러스터 (checks.py가 1:1 커버리지 검증)
 COLOR_CLUSTERS = {
     "진한_검정계": ("검정", "흑청"),
     "진한_회색계": ("차콜", "다크그레이"),
@@ -354,7 +354,7 @@ COLOR_CLUSTERS = {
     ),
 }
 
-# T-86 · T-58 ⑬: 37색 → 무신사 표준 색상 필터/검색어 매핑 (화면 표시 색명은 원본 유지)
+# T-113 · T-58 ⑬: 37색 → 무신사 표준 색상 필터/검색어 매핑 (화면 표시 색명은 원본 유지)
 # '검정'은 무신사에서 '금장'으로 오타 교정되므로 '블랙'으로 매핑한다 (T-58 ⑬).
 MUSINSA_COLOR_MAP = {
     "검정": "블랙",
@@ -698,20 +698,20 @@ LEGWEAR_EXTENDS_SKIP_COLD_WAVE = True
 # 지금 색 데이터로는 이게 필요하다: 90줄에서 강조색이 한 칸도 안 쓰였다 —
 # 칸 안의 색은 주력 색 판매 비중 순(R9 · T-23)이고 그 맨 앞이 대개 검정이다.
 POINT_ENABLED = True
-POINT_DEFAULT_ENABLED = False        # T-89: 기본은 포인트 OFF (23색 베이스 룩 + 신발 4대 법칙)
+POINT_DEFAULT_ENABLED = False        # T-116: 기본은 포인트 OFF (23색 베이스 룩 + 신발 4대 법칙)
 
 # T-38: 포인트를 줄 칸 · 아이템. 신발은 넣지 않는다 — 신발 색은 R8이 따로 관리하고
 # R6 색 수에서도 빼기 때문에(T-15 · T-16) 그 규칙까지 건드려야 한다.
 # 가방은 아이템 목록에 없어 제외 (D-14로 아이템을 추가하면 다시).
 POINT_SLOTS = ("acc", "hat", "top", "bottom", "shoes")
 POINT_ITEMS = ("목도리", "비니", "볼캡")
-POINT_PER_OUTFIT = 2                 # T-88: 1칸 단독 또는 2칸 동일 강조색 호응 (3칸 이상 금지)
+POINT_PER_OUTFIT = 2                 # T-115: 1칸 단독 또는 2칸 동일 강조색 호응 (3칸 이상 금지)
 
-# T-38 → T-88: 오직 14개 강조색만 포인트 색으로 인정 (기본색 소품은 point 가점 제외)
+# T-38 → T-115: 오직 14개 강조색만 포인트 색으로 인정 (기본색 소품은 point 가점 제외)
 POINT_ALLOW_SUB_COLORS = True
 POINT_COLOR_GROUPS = ("강조색",)
 
-# T-88 · T-89 · T-91 · T-93: 포인트 슬롯 지정 API 및 Track A/B 1칸 오버레이 라우팅
+# T-115 · T-116 · T-118 · T-120: 포인트 슬롯 지정 API 및 Track A/B 1칸 오버레이 라우팅
 POINT_ALLOWED_SLOTS = ("hat", "scarf", "top", "bottom", "shoes", "outer")
 AUTO_POINT_1_SLOTS = (("shoes",), ("hat",), ("scarf",))
 DEFAULT_POINT_1_SLOTS = (("hat",), ("scarf",), ("shoes",))
@@ -731,11 +731,11 @@ TOP_VISIBLE_EXCLUDED_IN_COLD = (
 )
 BLUE_POINT_ACCENTS = ("하늘", "세룰리안블루", "코발트블루")
 
-# T-94 · T-95: 겨울 파스텔 · 스타일 · 신발 게이트 및 최상단 상의→목도리 통합 매칭표
+# T-121 · T-122: 겨울 파스텔 · 스타일 · 신발 게이트 및 최상단 상의→목도리 통합 매칭표
 WINTER_GATE_MAX_TEMP = 8
 WINTER_EXCLUDED_PASTELS = frozenset({"하늘", "라벤더", "로즈핑크", "라이트핑크", "버터옐로우"})
 SCARF_BEANIE_ITEMS = frozenset({"목도리", "비니"})
-# T-95 규칙 3: 전 계절 신발 강조색 5종 스트릿 전용 & 신발 전역 세룰리안블루 제외
+# T-122 규칙 3: 전 계절 신발 강조색 5종 스트릿 전용 & 신발 전역 세룰리안블루 제외
 STREET_ONLY_SHOE_COLORS = frozenset({"라임그린", "코발트블루", "버건디", "레드", "골드옐로우"})
 SHOE_EXCLUDED_COLORS = frozenset({"세룰리안블루"})
 SHOE_DARK_GREEN_ALLOWED_SEASONS = frozenset({"가을", "겨울"})
@@ -758,7 +758,7 @@ SCARF_ALLOWED_BY_UPPER_COLOR = {
     "카멜": ("라이트그레이", "그레이"),
 }
 
-# T-88 · T-93: 베이스–포인트 호환 게이트 (성별 · 베이스 톤 · 하의 제한)
+# T-115 · T-120: 베이스–포인트 호환 게이트 (성별 · 베이스 톤 · 하의 제한)
 MALE_POINT_EXCLUDED_COLORS = ("버터옐로우", "라이트핑크", "라벤더", "로즈핑크")
 WARM_BASE_TRIGGER_COLORS = (
     "브라운", "다크브라운", "베이지", "크림", "카멜", "모카", "올리브", "카키", "다크그린",

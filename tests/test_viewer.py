@@ -255,7 +255,7 @@ def test_issue_body_uses_template_fields():
 
 
 def test_viewer_pc_flag_and_musinsa_display_split(t):
-    """T-86 · T-88: ENABLE_PERSONAL_COLOR 분기, item_rows 원본 색명+매핑 검색어, point_slots UI."""
+    """T-113 · T-115: ENABLE_PERSONAL_COLOR 분기, item_rows 원본 색명+매핑 검색어, point_slots UI."""
     from engine import config
 
     assert config.ENABLE_PERSONAL_COLOR is False
@@ -277,7 +277,7 @@ def test_viewer_pc_flag_and_musinsa_display_split(t):
     rows = adapter.item_rows(1, sample)
     assert rows[0]["color"] == "오트밀"
     assert rows[0]["q"] == "아이보리 니트"
-    # T-88 · T-89: 포인트 OFF 기본 토글 · 자동 1칸 예산 1 · point_slots UI 확인
+    # T-115 · T-116: 포인트 OFF 기본 토글 · 자동 1칸 예산 1 · point_slots UI 확인
     assert "point_slots" in src
     assert "enable_point" in src
     assert "포인트 컬러 사용" in src

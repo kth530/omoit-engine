@@ -529,10 +529,10 @@ def test_source_excel_untouched():
     assert out.stdout.strip() == "", f"엑셀이 바뀌었다:\n{out.stdout}"
 
 
-# ------------------------------------------- T-85 OKLCH 공식 · 예외 조합표 변환
+# ------------------------------------------- T-112 OKLCH 공식 · 예외 조합표 변환
 
 def test_oklch_normalization_and_predict_grade():
-    """T-85: 원단 톤 HEX에서도 L_norm 정규화로 흰색+그레이 추천, 흰색+라이트그레이 보류."""
+    """T-112: 원단 톤 HEX에서도 L_norm 정규화로 흰색+그레이 추천, 흰색+라이트그레이 보류."""
     from convert import oklch
 
     raw = [
@@ -552,13 +552,13 @@ def test_oklch_normalization_and_predict_grade():
     assert oklch.predict_grade(by_name["검정"], by_name["차콜"])[0] == "추천"
     assert oklch.predict_grade(by_name["흰색"], by_name["그레이"])[0] == "추천"
     assert oklch.predict_grade(by_name["흰색"], by_name["라이트그레이"])[0] == "보류"
-    # T-85: 기본 유채색끼리 dL_norm >= 0.40이면 공식상 추천 승격
+    # T-112: 기본 유채색끼리 dL_norm >= 0.40이면 공식상 추천 승격
     assert oklch.predict_grade(by_name["네이비"], by_name["베이지"])[0] == "추천"
     assert oklch.predict_grade(by_name["연청"], by_name["진청"])[0] == "추천"
 
 
 def test_c03_new_format_with_exceptions(tmp_path, monkeypatch):
-    """T-85: '예외 조합표' 기반 03 엑셀을 읽으면 공식 + 예외로 N*(N-1)//2 쌍을 생성한다."""
+    """T-112: '예외 조합표' 기반 03 엑셀을 읽으면 공식 + 예외로 N*(N-1)//2 쌍을 생성한다."""
     from openpyxl import Workbook
     from convert import c03, checks
 
@@ -611,7 +611,7 @@ def test_c03_new_format_with_exceptions(tmp_path, monkeypatch):
 
 
 def test_t86_clusters_and_musinsa_map_cover_all_37_colors():
-    """T-86: COLOR_CLUSTERS와 MUSINSA_COLOR_MAP이 37색을 중복·누락 없이 1:1 커버한다."""
+    """T-113: COLOR_CLUSTERS와 MUSINSA_COLOR_MAP이 37색을 중복·누락 없이 1:1 커버한다."""
     import json
     from engine import config
 
@@ -625,7 +625,7 @@ def test_t86_clusters_and_musinsa_map_cover_all_37_colors():
 
 
 def test_t86_oklch_sex_season_contexts_and_build_json():
-    """T-86: 성별 × 계절별 OKLCH 공식과 03_color_pairs.json by_context가 일치한다."""
+    """T-113: 성별 × 계절별 OKLCH 공식과 03_color_pairs.json by_context가 일치한다."""
     import json
     from convert import oklch
 
@@ -663,7 +663,7 @@ def test_pair_priority_cards_match_source(build):
 
 
 def test_t89_three_tier_partition_and_pure_background_predict_grade():
-    """T-89 · T-90: 3티어 색 분할(17+7+13=37)과 순수배경 다크톤온톤 · 신규 3색 · 기존 도전/보류 무결성을 확인한다."""
+    """T-116 · T-117: 3티어 색 분할(17+7+13=37)과 순수배경 다크톤온톤 · 신규 3색 · 기존 도전/보류 무결성을 확인한다."""
     import json
     from convert import oklch
     from engine import config
@@ -706,7 +706,7 @@ def test_t89_three_tier_partition_and_pure_background_predict_grade():
 
 
 def test_t90_hue_axes_and_harmony_table():
-    """T-90: HUE_AXES 5축 합집합 == SEMI_POINT | PURE_ACCENT (20색, 중복 0) 및 호응 표 검증."""
+    """T-117: HUE_AXES 5축 합집합 == SEMI_POINT | PURE_ACCENT (20색, 중복 0) 및 호응 표 검증."""
     from engine import config
 
     assert set(config.HUE_AXES) == {"red_wine", "warm_earth", "green", "blue", "pink_purple"}
