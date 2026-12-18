@@ -338,6 +338,8 @@ def _expand_sub_colors(item: dict, main_colors: list[str], palette_by_name: dict
 def build_01_draft(palette: list[dict], out_path: Path) -> None:
     """76개 아이템의 주력·보조 색 37색 계보 확장 초안을 생성한다."""
     raw = _read_build("01_items")
+    # T-125: 주력 · 보조 색은 05_item_colors로 갈라졌다. 아이템 ID로 붙여 읽는다
+    colors = _read_build("05_item_colors")["items"]
     palette_by_name = {c["name"]: c for c in palette}
 
     wb = Workbook()
@@ -347,7 +349,10 @@ def build_01_draft(palette: list[dict], out_path: Path) -> None:
                "기존 보조 색", "확장 보조 색 (초안)", "적용 기준 메모"]
     rows = []
     for item_id in raw["order"]:
-        item = raw["items"][item_id]
+        item = dict(raw["items"][item_id], **{
+            "main_colors": colors.get(item_id, {}).get("main_colors", []),
+            "sub_colors": colors.get(item_id, {}).get("sub_colors", []),
+        })
         new_main, note = _expand_main_colors(item)
         new_sub = _expand_sub_colors(item, new_main, palette_by_name)
         rows.append([

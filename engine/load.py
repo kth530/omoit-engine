@@ -2,7 +2,7 @@
 
 data/build는 엑셀 시트와 1:1이다 (D-17). 여기서 하는 일:
 - 아이템을 이름으로 찾을 수 있게 색인
-- 01 '아이템 속성' + 02 '아이템 스타일'을 아이템 하나로 합치기
+- 01 '아이템 속성' + 02 '아이템 스타일' + 05 '아이템 색'을 아이템 하나로 합치기 (T-125)
 - 색 짝 · 조건 · 퍼스널컬러를 (색) · (색, 색) 키로 색인
 - config의 결정(D-08 ~ D-11 · D-16 · T-xx)을 여기서 한 번 적용
 
@@ -291,6 +291,8 @@ def _read(name: str) -> dict:
 def load() -> Tables:
     """data/build를 읽어 Tables 하나로. 같은 파일이면 같은 결과."""
     raw_items = _read("01_items")
+    # T-125: 주력 · 보조 색은 05_item_colors(01에서 갈라낸 파일)에 있다. ID로 붙인다
+    raw_colors = _read("05_item_colors")["items"]
     raw_styles = _read("02_item_styles")["items"]
     bands = _read("01_temp_bands")["bands"]
     params = {k: v["value"] for k, v in _read("01_params")["params"].items()}
@@ -299,6 +301,7 @@ def load() -> Tables:
     items: dict[str, Item] = {}
     for item_id in raw_items["order"]:
         row = raw_items["items"][item_id]
+        colors = raw_colors.get(item_id, {})
         styles = raw_styles.get(item_id, {}).get("styles", [])
         item = Item(
             id=item_id,
@@ -313,8 +316,8 @@ def load() -> Tables:
             drop_when_wet=row["drop_when_wet"] == "Y",
             sex=row["sex"],
             styles=tuple(styles),
-            main_colors=tuple(row["main_colors"]),
-            sub_colors=tuple(row["sub_colors"]),
+            main_colors=tuple(colors.get("main_colors", ())),
+            sub_colors=tuple(colors.get("sub_colors", ())),
             search=row["search"] or row["name"],
             use=row.get("use", True),
             cool_delta=row["cool_delta"],

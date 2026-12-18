@@ -31,6 +31,13 @@ LibreOffice는 문서를 그대로 들고 있다가 `calculateAll()` 뒤 원래 
       }
     ]
 
+`delete_cols`는 열을 지운다 (`{"op": "delete_cols", "sheet": "아이템 속성", "at": 15,
+"count": 2}` — `at`은 엑셀처럼 1부터 센 열 번호, O열이면 15). `delete_sheet` ·
+`rename_sheet`는 시트를 통째로 지우거나 이름을 바꾼다
+(`{"op": "rename_sheet", "name": "아이템 속성", "to": "아이템 색"}`).
+**열을 지우면 뒤쪽 열의 드롭다운 · 조건부 서식 범위도 같이 당겨진다** — 지우려는 열을
+참조하는 수식이 다른 시트에 없는지 먼저 확인한다 (있으면 `#REF!`가 된다).
+
 `add_sheet`는 시트를 새로 만든다 (`{"op": "add_sheet", "name": "아우터 × 상의", "at": 9}` —
 `at`은 0부터 세는 자리). 이미 있으면 아무 일도 하지 않는다.
 
@@ -135,6 +142,14 @@ Sub ApplyEdits
         oDoc.calculateAll()
         oDoc.store()
         oDoc.close(False)
+      Case "DELCOL"
+        oSheet.Columns.removeByIndex(CInt(parts(1)) - 1, CInt(parts(2)))
+      Case "DELSHEET"
+        If oDoc.Sheets.hasByName(parts(1)) Then
+          oDoc.Sheets.removeByName(parts(1))
+        End If
+      Case "RENSHEET"
+        oDoc.Sheets.getByName(parts(1)).Name = parts(2)
       Case "COPYCELLS"
         srcAddr = oSheet.getCellRangeByName(parts(1)).getRangeAddress()
         dstAddr.Sheet = oSheet.RangeAddress.Sheet
@@ -204,6 +219,14 @@ def plan_lines(jobs: list[dict]) -> list[str]:
                 lines.append(f"INSROW\t{op['at']}\t{op.get('count', 1)}")
             elif kind == "delete_rows":
                 lines.append(f"DELROW\t{op['at']}\t{op.get('count', 1)}")
+            elif kind == "delete_cols":
+                lines.append(f"DELCOL\t{op['at']}\t{op.get('count', 1)}")
+            elif kind == "delete_sheet":
+                lines.append(f"DELSHEET\t{op['name']}")
+                sheet = object()
+            elif kind == "rename_sheet":
+                lines.append(f"RENSHEET\t{op['name']}\t{op['to']}")
+                sheet = object()
             elif kind == "copy_row":
                 lines.append(f"COPYROW\t{op['src']}\t{op['dst']}\t{op.get('last_col', 30)}")
             elif kind == "copy_cells":

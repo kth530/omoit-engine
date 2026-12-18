@@ -1,11 +1,14 @@
 """01_weather_items.xlsx → 01_items · 01_temp_bands · 01_params · 01_messages
 
+**주력 색 · 보조 색은 여기 없다** — 2026-12-18 회의 B안(T-125)에서 05_item_colors.xlsx로
+갈라냈다. 아이템 ID로 연결하며, 읽는 곳은 `convert/c05.py`다.
+
 변환하지 않는 시트와 이유:
 - 목록       : '코디 계산기' 드롭다운용이고 불완전하다 (뷔스티에 · 니트 베스트 누락,
                상의와 원피스가 한 열, 신발 · 모자 · 레그웨어 열 없음). 아이템 목록은 '아이템 속성'이 원본.
 - 코디 계산기 : 사람이 손으로 돌려보는 시식용.
 - 계산        : '기온별 후보'를 만드는 중간 수식 시트.
-- 무신사 근거 : 주력 · 보조 색을 정한 판매 데이터 (근거 자료).
+- 무신사 근거 : 05의 주력 · 보조 색과 이 표의 기모 · 린넨·쿨 버전을 정한 판매 데이터 (근거 자료).
 """
 
 from __future__ import annotations
@@ -33,7 +36,7 @@ def convert(warn=None) -> dict[str, dict]:
 # ---------------------------------------------------------------- 아이템 속성
 
 def _items(wb) -> dict:
-    """'아이템 속성' 시트 → 아이템 76개 (기온 · clo · 색 · 성별 · 검색어)."""
+    """'아이템 속성' 시트 → 아이템 109개 (기온 · clo · 성별 · 검색어 — 색은 05에 있다)."""
     table = sheet.rows(wb, "아이템 속성")
     head, idx = sheet.find_header(table, "ID")
     idx = sheet.drop_review(idx)
@@ -59,8 +62,6 @@ def _items(wb) -> dict:
             "cool_delta": sheet.pick(row, idx, "린넨·쿨 버전"),
             "basic": sheet.pick(row, idx, "기본템"),
             "drop_when_wet": sheet.pick(row, idx, "비·눈 오는 날 빼기"),
-            "main_colors": sheet.split_list(sheet.pick(row, idx, "주력 색")),
-            "sub_colors": sheet.split_list(sheet.pick(row, idx, "보조 색")),
             "sex": sheet.pick(row, idx, "성별"),
             "search": sheet.pick(row, idx, "검색어"),
             "search_variants": sheet.split_list(sheet.pick(row, idx, "검색어 변형")),

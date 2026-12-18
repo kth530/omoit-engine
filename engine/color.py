@@ -173,7 +173,7 @@ def _merged_item_overrides(item: Item) -> dict[str, tuple[str, ...]]:
 
 
 def item_base_colors(item: Item) -> tuple[str, ...]:
-    """T-120 · T-121 · T-122: 01_items.json 주력 색 + 상속 보정표 기반 순수 기본 허용 색."""
+    """T-120 · T-121 · T-122: 05_item_colors.json 주력 색 + 상속 보정표 기반 순수 기본 허용 색."""
     ovr = _merged_item_overrides(item)
     exclude = set(ovr.get("exclude_base", ())) | set(config.ACCENT_COLORS)
     demote = set(ovr.get("demote_base", ()))
@@ -185,7 +185,7 @@ def item_base_colors(item: Item) -> tuple[str, ...]:
 
 
 def item_accent_colors(item: Item) -> tuple[str, ...]:
-    """T-120 · T-121 · T-122: 01_items.json 주력·보조 색 중 강조색만 추린 Track A 포인트 허용 색."""
+    """T-120 · T-121 · T-122: 05_item_colors.json 주력·보조 색 중 강조색만 추린 Track A 포인트 허용 색."""
     ovr = _merged_item_overrides(item)
     prefer = list(ovr.get("prefer_accent", ()))
     exclude = set(ovr.get("exclude_accent", ()))
@@ -199,7 +199,7 @@ def item_accent_colors(item: Item) -> tuple[str, ...]:
 
 
 def item_tone_colors(item: Item) -> tuple[str, ...]:
-    """T-120 · T-121 · T-122: Track B(준포인트 톤온톤)·신발 겨울 준포인트·목도리 매칭용 01_items.json 기반 허용 색."""
+    """T-120 · T-121 · T-122: Track B(준포인트 톤온톤)·신발 겨울 준포인트·목도리 매칭용 05_item_colors.json 기반 허용 색."""
     ovr = _merged_item_overrides(item)
     exclude = set(ovr.get("exclude_base", ())) | set(ovr.get("exclude_tone", ()))
     if _is_shoe_item(item):
@@ -231,7 +231,7 @@ def _dark_green_shoe_allowed(*, temp_min: float | None = None,
 
 
 def allowed_colors(tables: Tables, palettes, piece: Piece) -> tuple[str, ...]:
-    """R9: 01_items.json 기반 `item_base_colors` ∩ 칸 허용 색. 너무 좁으면 주력 색 전체 (T-13 · T-120).
+    """R9: 05_item_colors.json 기반 `item_base_colors` ∩ 칸 허용 색. 너무 좁으면 주력 색 전체 (T-13 · T-120).
 
     고르는 순서는 **주력 색 순서**다 (T-23 · R9 · 01 '안내': 주력 색은 많이 팔리는
     색부터 = '이 색부터 추천'). 02 '색 배치' 하의의 '어두운 쪽 우선'은 쓰지 않는다.

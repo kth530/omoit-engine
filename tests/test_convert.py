@@ -32,17 +32,23 @@ def test_material_fields_preserve_source_styles_and_legacy_input(build):
     from openpyxl import load_workbook
     from convert.c01 import _items
 
+    from openpyxl.utils import get_column_letter
+
     wb = load_workbook(ROOT / 'data/source/01_weather_items.xlsx', data_only=True)
     ws = wb['아이템 속성']
-    assert ws.column_dimensions['AB'].width == ws.column_dimensions['R'].width
-    assert ws.column_dimensions['AC'].width == ws.column_dimensions['B'].width
+    # 열 글자는 박아 두지 않는다 — T-125로 색 두 열이 빠지면서 뒤쪽 열이 당겨졌다
+    at = {c.value: get_column_letter(c.column) for c in ws[2] if c.value}
+    cool_search, cool_label = at['쿨 버전 검색어'], at['쿨 버전 표기']
+    search, slot = at['검색어'], at['칸']
+    assert ws.column_dimensions[cool_search].width == ws.column_dimensions[search].width
+    assert ws.column_dimensions[cool_label].width == ws.column_dimensions[slot].width
     for row in range(2, ws.max_row + 1):
-        assert ws[f'AB{row}']._style == ws[f'R{row}']._style
-        assert ws[f'AC{row}']._style == ws[f'B{row}']._style
+        assert ws[f'{cool_search}{row}']._style == ws[f'{search}{row}']._style
+        assert ws[f'{cool_label}{row}']._style == ws[f'{slot}{row}']._style
     actual = _items(wb)['items']
     assert actual == build['01_items']['items']
     assert all(bool(i['cool_search']) == (i['cool_delta'] is not None) for i in actual.values())
-    ws.delete_cols(28, 2)
+    ws.delete_cols(next(c.column for c in ws[2] if c.value == '쿨 버전 검색어'), 2)
     assert all(i['cool_search'] is None and i['cool_label'] is None
                for i in _items(wb)['items'].values())
     wb.close()
@@ -77,16 +83,24 @@ def test_display_column_preserves_source_and_legacy_input(build):
 
     wb = load_workbook(ROOT / 'data/source/01_weather_items.xlsx', data_only=True)
     ws = wb['아이템 속성']
+    from openpyxl.utils import get_column_letter
+
     column = next(c.column for c in ws[2] if c.value == '표시 이름')
-    assert ws.column_dimensions['AP'].width == ws.column_dimensions['R'].width
+    search = next(get_column_letter(c.column) for c in ws[2] if c.value == '검색어')
+    assert ws.column_dimensions[get_column_letter(column)].width == ws.column_dimensions[search].width
     for row in range(2, ws.max_row + 1):
-        target, original = ws.cell(row, column), ws[f'R{row}']
+        target, original = ws.cell(row, column), ws[f'{search}{row}']
         target_style, original_style = copy(target._style), copy(original._style)
         target_style.fontId = original_style.fontId = 0
         assert target_style == original_style
-        # Calc는 설명을 쓸 때 글꼴 문자셋 메타를 채우기도 한다. 시각 속성은 모두 대조한다.
+        # Calc는 저장할 때 글꼴 문자셋 메타를 채우고, 이 환경에서는 글꼴 이름까지 셀마다
+        # 다르게 치환한다 (Linux Libertine G → OpenSymbol · LESSONS '엑셀 · 변환' ⑥).
+        # 한글 표시는 두 글꼴 다 시스템 글꼴로 떨어져 같으므로, 크기 · 굵기 · 색 등
+        # 나머지 시각 속성만 대조한다.
         target_font, original_font = copy(target.font), copy(original.font)
         target_font.charset = original_font.charset = None
+        target_font.name = original_font.name = None
+        target_font.family = original_font.family = None
         assert target_font == original_font
     actual = _items(wb)['items']
     assert actual == build['01_items']['items']
@@ -511,6 +525,7 @@ def test_data_versions_match_decisions(build):
     assert set(versions) == {
         "01_weather_items.xlsx", "02_outfit_combos.xlsx",
         "03_color_pairs.xlsx", "04_personal_color.xlsx",
+        "05_item_colors.xlsx",      # T-125: 01에서 갈라낸 색표
     }
     assert all(v for v in versions.values())
 

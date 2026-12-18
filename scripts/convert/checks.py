@@ -34,6 +34,7 @@ def run(data: dict[str, dict], warn) -> dict:
     """경고는 warn(code, message)로. 반환값은 _meta.json에 담을 요약."""
     summary = {}
     summary["names"] = _check_names(data, warn)
+    _check_item_colors(data)
     _check_base_tees(data)
     _check_hood_types(data)
     _check_shoe_refinements(data)
@@ -43,6 +44,32 @@ def run(data: dict[str, dict], warn) -> dict:
     summary["temp_bands"] = _check_temp_bands(data, warn)
     summary["color_matrix"] = _check_color_matrix(data, warn)
     return summary
+
+
+def _check_item_colors(data: dict) -> None:
+    """T-125: 01 '아이템 속성' ↔ 05 '아이템 색'이 ID · 이름 · 색으로 맞나.
+
+    색 칸을 따로 빼면 한쪽만 고쳐 어긋날 수 있다. 엔진이 색 없는 아이템을 조용히
+    들고 가지 않도록 변환할 때 멈춘다.
+    """
+    items = data['01_items']['items']
+    colors = data['05_item_colors']['items']
+
+    only_01 = sorted(set(items) - set(colors))
+    only_05 = sorted(set(colors) - set(items))
+    if only_01:
+        raise ValueError(f"05 '아이템 색'에 줄이 없는 아이템: {only_01} "
+                         f"(01과 05를 같이 고치세요)")
+    if only_05:
+        raise ValueError(f"01 '아이템 속성'에 없는 ID가 05에 있다: {only_05}")
+
+    for item_id, item in items.items():
+        if colors[item_id]['name'] != item['name']:
+            raise ValueError(f"05 '종류'가 01과 다르다 ({item_id}): "
+                             f"01 {item['name']!r} ↔ 05 {colors[item_id]['name']!r} "
+                             f"(이름의 원본은 01이다)")
+        if not colors[item_id]['main_colors']:
+            raise ValueError(f"05에 주력 색이 비어 있다 ({item_id} {item['name']})")
 
 
 def _check_pair_outers(data: dict) -> None:
@@ -192,12 +219,13 @@ def _check_names(data: dict, warn) -> dict:
         if map_set != color_set:
             warn("NAME", f"MUSINSA_COLOR_MAP이 37색과 1:1 일치하지 않는다: 차이={sorted(map_set ^ color_set)}")
 
-    in_01 = set()
-    for v in items.values():
-        in_01.update(v["main_colors"])
-        in_01.update(v["sub_colors"])
-    if in_01 - color_set:
-        warn("NAME", f"01 주력 · 보조 색에 색 목록 밖 이름: {sorted(in_01 - color_set)}")
+    # T-125: 주력 · 보조 색은 05 '아이템 색'이 원본이다 (01에서 갈라냈다)
+    in_05 = set()
+    for v in data["05_item_colors"]["items"].values():
+        in_05.update(v["main_colors"])
+        in_05.update(v["sub_colors"])
+    if in_05 - color_set:
+        warn("NAME", f"05 주력 · 보조 색에 색 목록 밖 이름: {sorted(in_05 - color_set)}")
 
     pair_colors = {c for p in data["03_color_pairs"]["pairs"]
                    for c in (p["color_a"], p["color_b"])}
@@ -488,7 +516,11 @@ def _check_base_tees(data: dict) -> None:
     """T-97: 기본 속티 참조·조건·색의 오기를 변환할 때 잡는다."""
     from engine import config
     items = data['01_items']['items']
+    colors = data['05_item_colors']['items']
     by_name = {i['name']: i for i in items.values()}
+    # T-125: 속티의 주력 색은 05에 있다 (아이템 ID로 연결)
+    main_by_name = {i['name']: colors.get(i['id'], {}).get('main_colors', [])
+                    for i in items.values()}
     for item in items.values():
         name = item.get('base_tee')
         if not name:
@@ -500,5 +532,5 @@ def _check_base_tees(data: dict) -> None:
         if item.get('base_tee_when') not in (config.BASE_TEE_ALWAYS, config.BASE_TEE_LAYERED,
                                              config.BASE_TEE_SINGLE):
             raise ValueError('기본 속티 적용 조건을 해석할 수 없다')
-        if not item.get('base_tee_color') or item['base_tee_color'] not in by_name[name]['main_colors']:
+        if not item.get('base_tee_color') or item['base_tee_color'] not in main_by_name[name]:
             raise ValueError('기본 속티 색이 속티의 주력 색에 없다')

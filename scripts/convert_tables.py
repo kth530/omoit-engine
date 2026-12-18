@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""data/source의 엑셀 4개 → data/build/*.json (+ 표끼리 검사).
+"""data/source의 엑셀 5개 → data/build/*.json (+ 표끼리 검사).
 
 쓰는 법:
     python scripts/convert_tables.py
@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(ROOT))      # 변환이 엔진의 '붙이는 기온' 해석을 그대로 쓴다
 
-from convert import c01, c02, c03, c04, checks  # noqa: E402
+from convert import c01, c02, c03, c04, c05, checks  # noqa: E402
 
 BUILD = ROOT / "data" / "build"
 SOURCES = {
@@ -28,11 +28,13 @@ SOURCES = {
     "02_outfit_combos.xlsx": "옷 조합표",
     "03_color_pairs.xlsx": "색조합표",
     "04_personal_color.xlsx": "퍼스널컬러표",
+    # T-125: 01에 있던 주력 · 보조 색 칸을 따로 뺀 파일 (2026-12-18 회의 B안)
+    "05_item_colors.xlsx": "아이템 색표",
 }
 
 
 def main() -> int:
-    """엑셀 4개를 읽어 data/build의 JSON을 쓰고, 검사 결과 · 경고를 출력한다.
+    """엑셀 5개를 읽어 data/build의 JSON을 쓰고, 검사 결과 · 경고를 출력한다.
 
     경고는 코드(B1 · C3 …)와 문구로 모아 `_meta.json`에도 남긴다 — 엑셀을 고쳐야
     풀리는 것(B)과 v0에서 안 쓰기로 한 것(C)을 구분해 보기 위함이다.
@@ -49,7 +51,7 @@ def main() -> int:
         warnings.append((code, message))
 
     data: dict[str, dict] = {}
-    for module in (c01, c02, c03, c04):
+    for module in (c01, c02, c03, c04, c05):
         data.update(module.convert(warn))
 
     summary = checks.run(data, warn)
