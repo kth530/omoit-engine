@@ -325,15 +325,14 @@ def test_outer_fit(build):
 
 
 def test_outer_layer_rows(build):
-    """속 아우터 6 × 겉 아우터 11 = 66줄 (옷 조합표 v1.1에서 후드 집업을 둘로 나눴다).
-
-    v1까지는 한 줄('후드 집업 (+기모)')이 아이템 둘을 가리켜 변환이 펼쳤다.
-    v1.1부터는 표에 L23~L33(후드 집업) · L23F~L33F(기모 후드 집업)로 들어 있다.
-    """
+    """T-74·T-138: 원본 행을 그대로 옮기고 후드 집업 두 종류와 금지 등급을 보존한다."""
     rows = build["02_outer_layer"]["rows"]
-    assert len(rows) == 72         # T-74: 겉 아우터 겨울 바람막이 6줄 추가 (12/12)
-    assert len({r["id"] for r in rows}) == 72       # ID도 72개 (펼치기 없음)
-    assert len({r["outer"] for r in rows}) == 12   # T-74: 겨울 바람막이
+    source = [row for row in _source_rows('02_outfit_combos.xlsx', '아우터 두 겹')
+              if str(row[0]).startswith('L')]
+    assert source
+    assert [(r['id'], r['inner'], r['outer'], r['grade']) for r in rows] == [
+        (row[0], row[1], row[2], row[5]) for row in source]
+    assert len({r['id'] for r in rows}) == len(source)
     inners = {r["inner"] for r in rows}
     assert "후드 집업 (+기모)" not in inners
     assert {"후드 집업", "기모 후드 집업"} <= inners
@@ -1039,11 +1038,13 @@ def test_split_item_plan_edits_01_and_05_together():
 def test_pair_plan_refreshes_only_existing_fleece_cells(monkeypatch):
     """T-135: 새 기모가 있을 때만 기존 하의의 기모 참조를 고치며 빈칸·기모 상의를 보존한다."""
     from openpyxl import load_workbook
+    from openpyxl.utils.cell import coordinate_from_string
     import plan_pair_rows as plan
 
     wb = load_workbook(plan.BOOK, data_only=True)
     ws = wb['상하의 조합']
-    grid, head, col, last = plan._sheet(ws)
+    _, head, col, last = plan._sheet(ws)
+    last_rows = {sheet: plan._sheet(wb[sheet])[3] for sheet, _, _ in plan.PAIR_SHEETS}
     families = {spec['prototype']: [spec['cells']['종류']]
                 for spec in plan.NEW_ITEMS
                 if spec['cells']['종류'] in ('와이드 슬랙스', '코듀로이 팬츠')}
@@ -1067,18 +1068,35 @@ def test_pair_plan_refreshes_only_existing_fleece_cells(monkeypatch):
     for name in origins:
         ids.pop(plan.FLEECE[name], None)
     monkeypatch.setattr(plan, '_item_ids', lambda: ids)
-    assert plan.plan(families) == []
+
+    def existing_writes():
+        """기존 행의 변경만 검사하고 T-124의 새 짝 복제는 별도 테스트에 맡긴다."""
+        writes = []
+        for op in plan.plan(families):
+            last_row = last_rows[op['sheet']]
+            if op['op'] == 'insert_rows':
+                assert op['at'] > last_row
+            elif op['op'] == 'copy_row':
+                assert op['dst'] > last_row
+            else:
+                assert op['op'] == 'set'
+                if coordinate_from_string(op['cell'])[1] <= last_row:
+                    writes.append(op)
+        return writes
+
+    assert existing_writes() == []
 
     for name in origins:
         ids[plan.FLEECE[name]] = f'I{max(int(v[1:]) for v in ids.values()) + 1}'
-    ops = plan.plan(families)
-    assert all(op['op'] == 'set' and op['sheet'] == ws.title for op in ops)
+    ops = existing_writes()
+    assert len(ops) == len(expected)
+    assert all(op['sheet'] == ws.title for op in ops)
     assert {op['cell']: op['value'] for op in ops} == expected
     for op in ops:
         ws[op['cell']] = op['value']
     assert {cell.coordinate for row in ws for cell in row
             if before.get(cell.coordinate) != cell.value} == set(expected)
-    assert plan.plan(families) == []
+    assert existing_writes() == []
     wb.close()
 
 

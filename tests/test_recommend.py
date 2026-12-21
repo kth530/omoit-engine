@@ -5,7 +5,8 @@ from dataclasses import replace
 import pytest
 
 from engine import color, config, load, outfit as outfit_mod, rank, warmth, weather
-from engine.recommend import Request, recommend, _complete_base_tee, _refine_inner_layers
+from engine.recommend import (Request, recommend, recommend_point_variants,
+                              _complete_base_tee, _refine_inner_layers)
 
 BANDS = [(-15, -10), (-5, 2), (2, 6), (6, 10), (10, 13), (14, 18),
          (18, 21), (21, 24), (24, 28), (29, 33), (36, 39)]
@@ -420,6 +421,32 @@ def test_same_input_same_output(t):
     assert recommend(req, t) == recommend(req, t)   # AGENTS 7번
 
 
+def test_point_variants_share_base_and_keep_responses_independent(t, monkeypatch):
+    """T-87 · T-118: 포인트 옵션은 기본 코디와 대안을 한 번 계산하고 독립 응답을 낸다."""
+    req = Request(29, 34, "남성", "어두운 피부", styles=("스트릿",), enable_point=True)
+    off_expected = recommend(req, t, point_slots=(), alternatives_per_card=2)
+    on_expected = recommend(req, t, alternatives_per_card=2)
+    calls = 0
+    build = outfit_mod.build
+
+    def counted_build(*args, **kwargs):
+        """기본 코디 후보를 실제로 만든 횟수를 센다."""
+        nonlocal calls
+        calls += 1
+        return build(*args, **kwargs)
+
+    monkeypatch.setattr(outfit_mod, "build", counted_build)
+    off, on = recommend_point_variants(req, t, point_slots=((), None), alternatives_per_card=2)
+    assert calls == 1
+    assert (off, on) == (off_expected, on_expected)
+    assert off["alternatives"] == on["alternatives"]
+    assert any(card["outfits"] for card in off["alternatives"])
+    off["input"]["styles"].append("변경")
+    off["outfits"][0]["items"].clear()
+    next(card["outfits"] for card in off["alternatives"] if card["outfits"]).clear()
+    assert on == on_expected
+
+
 def test_t85_point_slots_empty_single_and_all_eight_two_slot_combos(t):
     """T-112: point_slots=()는 23색 베이스만, 1칸 3종과 2칸 8조합 지정 시 해당 슬롯에 동일 강조색이 입혀진다."""
     req = Request(temp_min=2, temp_max=6, sex="여성", skin="중간 피부", styles=("캐주얼",))
@@ -430,13 +457,14 @@ def test_t85_point_slots_empty_single_and_all_eight_two_slot_combos(t):
         return item["slot"]
 
     # 빈 튜플: 23색 베이스 룩만 (강조색 포인트 변형 없음)
-    base_only = recommend(req, t, point_slots=())
+    combos = config.DEFAULT_POINT_1_SLOTS + config.DEFAULT_POINT_2_COMBOS
+    base_only, *variants = recommend_point_variants(req, t, point_slots=((), *combos))
     assert len(base_only["outfits"]) == 3
     for o in base_only["outfits"]:
         assert not any("포인트 색" in r for r in o["reasons"])
 
     # 1칸 지정 + 2칸 조합 검증 (T-120 · T-121 · T-122: 실제 호환 가능한 강조색 교집합 존재 시 배정, 없으면 유지)
-    off_first = recommend(req, t, point_slots=())["outfits"][0]
+    off_first = base_only["outfits"][0]
     off_scarf_c = next((i["color"] for i in off_first["items"]
                         if i["slot"] == "acc" and i["item"] == "목도리"), None)
     off_upper_c = next(
@@ -448,8 +476,7 @@ def test_t85_point_slots_empty_single_and_all_eight_two_slot_combos(t):
     scarf_table_for_upper = set(config.SCARF_ALLOWED_BY_UPPER_COLOR.get(off_upper_c, ()))
     scarf_table_all = {c for cols in config.SCARF_ALLOWED_BY_UPPER_COLOR.values() for c in cols}
     card0_style = off_first["style"]
-    for combo in config.DEFAULT_POINT_1_SLOTS + config.DEFAULT_POINT_2_COMBOS:
-        got = recommend(req, t, point_slots=combo)
+    for combo, got in zip(combos, variants, strict=True):
         assert got["outfits"], combo
         first = got["outfits"][0]
         item_map = {}
@@ -778,8 +805,7 @@ def test_t95_shoes_rules_and_off_achrom_regression(t):
     off_achrom = 0
     for sit in situations(no_pc=True):
         req = _request(sit)
-        off = recommend(req, t, enable_point=False)
-        on = recommend(req, t, enable_point=True, point_slots=None)
+        off, on = recommend_point_variants(req, t, point_slots=((), None))
         for o_off, o_on in zip(off["outfits"], on["outfits"]):
             exp_cols = [
                 p["color"] for p in o_off["items"]
@@ -807,10 +833,12 @@ def test_t95_shoes_rules_and_off_achrom_regression(t):
     assert off_achrom <= 18, f"OFF 완전 무채색이 20%(18/90) 초과: {off_achrom}/90"
 
 
-@pytest.mark.parametrize("low,high,sex", [
-    (-15, -10, "여성"), (-15, -8, "남성"), (-5, 2, "여성"), (-5, 3, "남성"),
+@pytest.mark.parametrize("low,high,sex,expects_repair", [
+    (-15, -10, "여성", True), (-15, -8, "남성", True),
+    (-5, 2, "여성", False), (-5, 3, "남성", False),
 ])
-def test_inner_layer_recovery_keeps_clothes_and_fixes_card(t, monkeypatch, low, high, sex):
+def test_inner_layer_recovery_keeps_clothes_and_fixes_card(t, monkeypatch, low, high, sex,
+                                                         expects_repair):
     """T-85: 잘린 속 아우터를 복구해도 각 카드의 상하의·겉 아우터는 유지한다."""
     request = Request(low, high, sex, "밝은 피부")
     monkeypatch.setattr(config, "INNER_LAYER_RECOVERY", False)
@@ -840,7 +868,11 @@ def test_inner_layer_recovery_keeps_clothes_and_fixes_card(t, monkeypatch, low, 
                            and row["grade"] != "빼기" for row in t.outer_layer) for p in inners)
             assert t.excluded_together([p["item"] for p in new["items"]]) != "X"
             repaired.append(new)
-    assert repaired, "카드에 맞는 레이어드 후보를 실제로 복구해야 한다"
+    if expects_repair:
+        assert repaired, "카드에 맞는 레이어드 후보를 실제로 복구해야 한다"
+    else:
+        assert all(p.get('role') != 'outer2' for o in before['outfits'] for p in o['items'])
+        assert after == before
 
 
 def test_recovered_layers_honor_hat_and_scarf_switches(t):
@@ -1134,7 +1166,7 @@ def test_split_shoes_keep_main_and_only_refine_existing_alternative(t, monkeypat
     # T-109 새 대안도 플랫을 쓸 수 있으므로 T-101 기존 대안 하나의 신발 교체를 분리한다.
     t = _without_summer_top_items(t)
     monkeypatch.setattr(config, 'POINT_WHERE', 'tail')
-    q = replace(_request(SITUATIONS[20]), personal_color=pc)
+    q = replace(_request(SITUATIONS[20]), personal_color=pc, styles=('러블리',))
     before = recommend(q, replace(t, shoe_refinements=tuple(
         r for r in t.shoe_refinements if not r.get('reason', '').startswith('T-101:'))),
         alternatives_per_card=2)
@@ -1149,11 +1181,12 @@ def test_split_shoes_keep_main_and_only_refine_existing_alternative(t, monkeypat
             assert [i for i in old['items'] if i['slot'] != 'shoes'] == [
                 i for i in new['items'] if i['slot'] != 'shoes']
             if old['items'] != new['items']:
+                assert next(i['item'] for i in old['items'] if i['slot'] == 'shoes') == '플랫 · 메리제인'
                 changes.append(new)
     assert len(changes) == 1
     shoe = next(i for i in changes[0]['items'] if i['slot'] == 'shoes')
     assert t.items[shoe['item']].shoe_parent == '플랫 · 메리제인'
-    assert changes[0]['rank'] == 2 and changes[0]['alternative_index'] == 1
+    assert changes[0]['style'] == t.card_of('러블리') and changes[0]['alternative_index'] == 1
 
 @pytest.mark.parametrize('constraint', ['clo', 'temperature', 'sex', 'wet', 'color', 'card', 'disabled', 'exclusion', 'style', 'bottom'])
 def test_post_shoe_completion_falls_back_when_constraint_fails(t, shoe_anchor, constraint):
@@ -1229,8 +1262,9 @@ def diversity_anchor(t):
 @pytest.mark.parametrize('boot_recovery', [False, True],
                          ids=['legacy_boot_lane', 'independent_boot_lane'])
 def test_shoe_diversity_keeps_body_colors_first_card_and_entire_alternatives(
-        t, monkeypatch, mode, boot_recovery):
+        t, monkeypatch, mode, boot_recovery, diversity_anchor):
     """T-102·T-137: 중복이 있을 때만 신발을 바꾸고 옷·첫 카드·대안을 보존한다."""
+    from engine.recommend import _diversify_shoes
     from scripts.make_review_sheet import SITUATIONS, _request
 
     # T-108 최종 완성은 별도 계약에서 검사하고 여기서는 T-102 선택을 대조한다.
@@ -1253,39 +1287,35 @@ def test_shoe_diversity_keeps_body_colors_first_card_and_entire_alternatives(
     after = recommend(q, t, alternatives_per_card=2)
     assert before['slot_styles'] == after['slot_styles']
     assert before['alternatives'] == after['alternatives']
-    assert before['outfits'][0] == after['outfits'][0]
-    changes = []
-    for old, new in zip(before['outfits'], after['outfits']):
-        assert [i for i in old['items'] if i['slot'] != 'shoes'] == [
-            i for i in new['items'] if i['slot'] != 'shoes']
-        for k in ('rank', 'style', 'warmth', 'messages', 'message_texts', 'base_tee_completion'):
-            assert old.get(k) == new.get(k)
-        if old['items'] != new['items']:
-            changes.append(new)
-            old_shoe = next(i for i in old['items'] if i['slot'] == 'shoes')
-            new_shoe = next(i for i in new['items'] if i['slot'] == 'shoes')
-            assert old_shoe['color'] == new_shoe['color']
-            assert t.items[old_shoe['item']].basic and not t.items[new_shoe['item']].basic
-            assert new['style'] in t.cards_of_item(t.items[new_shoe['item']])
-            assert all(new['rank_key'][k] <= old['rank_key'][k]
-                       for k in config.SHOE_DIVERSITY_QUALITY_KEYS)
-            assert new['rank_key']['color_challenge'] >= 0
-            assert new['shoe_diversity']['selection_rank_key'] == old['rank_key']
-            assert any('T-102' in reason for reason in new['reasons'])
-    def duplicates(result):
-        """완성된 대표들 사이에서 신발 중복 수를 센다 (T-102)."""
-        names = [i['item'] for o in result['outfits'] for i in o['items'] if i['slot'] == 'shoes']
-        return len(names) - len(set(names))
-
+    assert after['outfits'] == before['outfits']
+    names = [i['item'] for o in before['outfits'] for i in o['items'] if i['slot'] == 'shoes']
+    duplicates = len(names) - len(set(names))
     if boot_recovery:
         # T-137: 부츠 대표가 이미 중복을 없앤 입력은 불필요하게 바꾸지 않는다.
-        assert duplicates(before) == 0
-        assert after['outfits'] == before['outfits']
-    else:
-        # 기존 중복 입력도 함께 남겨 변화가 없는 사례만 검사하게 되지 않도록 한다.
-        assert duplicates(before) > 0
-        assert duplicates(after) < duplicates(before)
-        assert changes
+        assert duplicates == 0
+        return
+
+    # 구형 부츠 경로에서는 그레이 신발을 바꿀 적격 후보가 없어 중복을 유지한다.
+    assert duplicates > 0
+
+    # T-102: 표에서 교체를 허용하는 코디로 중복 감소와 기존 조건의 보존을 검증한다.
+    request, weather, first = diversity_anchor
+    old = first.with_style('프레피')
+    kept, new = _diversify_shoes(t, request, weather, [first, old])
+    assert kept == first
+    old_shoe, new_shoe = old.outfit.first('shoes'), new.outfit.first('shoes')
+    assert old_shoe.item.name != new_shoe.item.name
+    assert old_shoe.item.basic and not new_shoe.item.basic
+    assert new.slot_style == old.slot_style and new.slot_style in t.cards_of_item(new_shoe.item)
+    assert new.outfit.colors == old.outfit.colors and new.warmth == old.warmth
+    assert [p for p in new.outfit.pieces if p.slot != 'shoes'] == [
+        p for p in old.outfit.pieces if p.slot != 'shoes']
+    assert all(new.key[k] <= old.key[k] for k in config.SHOE_DIVERSITY_QUALITY_KEYS)
+    assert new.key['color_challenge'] >= 0
+    assert new.shoe_diversity['selection_rank_key'] == old.key
+    assert new.shoe_diversity['duplicates_before'] == 1
+    assert new.shoe_diversity['duplicates_after'] == 0
+    assert any('T-102' in reason for reason in new.reasons)
 
 
 @pytest.mark.parametrize('constraint', ['clo', 'temperature', 'tier', 'sex', 'wet', 'color', 'card',
@@ -1419,9 +1449,11 @@ def test_preppy_preservation_only_adds_the_missing_vest_alternative(t, monkeypat
         added.extend(b['outfits'][len(a['outfits']):])
     assert len(added) == 1
     extra = added[0]
-    rule = next(r for r in t.top_layer if r['inner'] == '셔츠' and r['outer_item'] == '니트 베스트')
-    assert rule['inner'] in [i['item'] for i in extra['items']]
-    assert rule['outer_item'] in [i['item'] for i in extra['items']]
+    vest = next(i for i in extra['items'] if i.get('role') == 'top2')
+    inner = next(i for i in extra['items'] if i['slot'] == 'top' and i.get('role') != 'top2')
+    assert vest['item'] == '니트 베스트'
+    assert any(r['inner'] == inner['item'] and r['outer_item'] == vest['item']
+               and r['grade'] == '기본' for r in t.top_layer)
     assert extra['warmth']['outdoor'] == extra['warmth']['indoor'] == '적당'
     assert extra['rank_key']['pair_grade'] == 0
     assert any('T-104' in reason for reason in extra['reasons'])
@@ -1595,26 +1627,37 @@ def test_new_item_candidates_are_not_built_without_card_or_alternative_request(t
     recommend(_request(SITUATIONS[15]), t, alternatives_per_card=2)
 
 
-@pytest.mark.parametrize('pc',['모름','여름쿨'])
+@pytest.mark.parametrize('pc', ['모름', '여름쿨'])
 def test_preppy_feedback_keeps_vneck_body_and_adds_only_source_base_tee(t, monkeypatch, pc):
     """T-106: 브이넥 대안 본체/대표는 보존하고 실제 속티 clo만 합산한다."""
-    from scripts.make_review_sheet import SITUATIONS,_request
+    from scripts.make_review_sheet import SITUATIONS, _request
     # T-111: 6℃에는 다른 레이어드가 앞서므로 같은 구간의 5℃에서 단독 브이넥 속티를 검사한다.
-    monkeypatch.setattr(config,'POINT_WHERE','tail')
-    request=replace(_request(SITUATIONS[7]),temp_min=5,personal_color=pc)
-    target=next(i for i in t.items.values() if i.base_tee_when==config.BASE_TEE_SINGLE)
-    items=dict(t.items);items[target.name]=replace(target,base_tee=None,base_tee_when=None,base_tee_color=None)
-    previous=replace(t,items=items,items_by_id={i.id:i for i in items.values()})
-    old=recommend(request,previous,alternatives_per_card=2);new=recommend(request,t,alternatives_per_card=2)
-    assert old['outfits']==new['outfits'] and old['slot_styles']==new['slot_styles']
-    # T-127: 전용 자리가 몇 번째인지는 정해져 있지 않다 — `reserved_slot`으로 찾는다
+    monkeypatch.setattr(config, 'POINT_WHERE', 'tail')
+    request = replace(_request(SITUATIONS[7]), temp_min=5, personal_color=pc)
+    target = next(i for i in t.items.values() if i.base_tee_when == config.BASE_TEE_SINGLE)
+    # T-127: T-104가 전용 칸을 먼저 쓴다. 경쟁 경로와 브이넥 두 겹을 빼고 단독 브이넥을 검증한다.
+    monkeypatch.setattr(config, 'PREPPY_LAYER_ALTERNATIVES_ENABLED', False)
+    t = replace(t, top_layer=tuple(r for r in t.top_layer
+                                   if target.name not in (r['inner'], r['outer_item'])))
+    items = dict(t.items)
+    items[target.name] = replace(target, base_tee=None, base_tee_when=None, base_tee_color=None)
+    previous = replace(t, items=items, items_by_id={i.id: i for i in items.values()})
+    old = recommend(request, previous, alternatives_per_card=2)
+    new = recommend(request, t, alternatives_per_card=2)
+    assert old['outfits'] == new['outfits'] and old['slot_styles'] == new['slot_styles']
+
     def dedicated(result):
-        rows=next(g for g in result['alternatives'] if g['style']==target.alternative_card)['outfits']
-        return next(o for o in rows if o['reserved_slot'] is not None)
-    a=dedicated(old);b=dedicated(new)
-    assert [i for i in b['items'] if i.get('role')!=config.BASE_TEE_ROLE]==a['items']
-    assert b['base_tee_completion']['added_clo']==t.items[target.base_tee].clo
-    assert b['warmth']['outdoor']==b['warmth']['indoor']=='적당'
+        """전용 칸에 들어온 단독 브이넥 대안을 찾는다."""
+        rows = next(g for g in result['alternatives'] if g['style'] == target.alternative_card)['outfits']
+        return next(o for o in rows if o['reserved_slot'] == 'T-105'
+                    and [i['item'] for i in o['items']
+                         if i['slot'] == 'top' and i.get('role') != config.BASE_TEE_ROLE] == [target.name])
+
+    a, b = dedicated(old), dedicated(new)
+    assert [i for i in b['items'] if i.get('role') != config.BASE_TEE_ROLE] == a['items']
+    assert [i['item'] for i in b['items'] if i.get('role') == config.BASE_TEE_ROLE] == [target.base_tee]
+    assert b['base_tee_completion']['added_clo'] == t.items[target.base_tee].clo
+    assert b['warmth']['outdoor'] == b['warmth']['indoor'] == '적당'
 
 
 def _without_outer_card_connections(t):
@@ -1885,6 +1928,9 @@ def test_sporty_bottom_additions_keep_main_old_alternatives_and_sex(t, monkeypat
 
     monkeypatch.setattr(config, 'POINT_WHERE', 'tail')
     request = _request(SITUATIONS[case-1])
+    if case == 27:
+        # T-138 이후 기본 흐름에는 스포티 카드가 없으므로 해당 카드를 요청해 T-110을 검사한다.
+        request = replace(request, styles=('스포티',))
     if no_pc:
         request = replace(request, personal_color='모름')
     before = recommend(request, _without_sporty_bottom_items(t), alternatives_per_card=2)

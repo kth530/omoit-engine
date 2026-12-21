@@ -84,13 +84,27 @@ def test_template_change_is_loud(monkeypatch, tmp_path, data):
 
 
 def test_halfzip_tops_have_collar_zip_and_distinct_sleeves(data):
-    """T-86: 하프집업과 반팔 아노락을 일반 맨투맨·긴팔 티로 표시하지 않는다."""
+    """T-86 · T-138: 하프집업을 반만 열고, 반팔 아노락은 짧은 소매를 유지한다."""
     html = build(data, nav=False, stats=False)
     assert 'if(n==="하프집업 맨투맨")return"halfzip";' in html
     assert 'if(n==="반팔 아노락")return"anorakS";' in html
     assert '(k==="anorakS"||k==="teeS"' in html
-    assert 'M100 50 L100 112' in html
-    assert 'k==="halfzip"||k==="anorakS"' in html
+    assert 'M87 60 L87 47 L113 47 L113 60 L100 86 Z' in html
+    assert 'M100 86 L100 124' in html
+    assert 'M100 50 L100 112' in html   # 아노락의 별도 지퍼
+
+
+def test_new_wardrobe_drawings_are_installed(t):
+    """T-138: 추가 아이템과 쿨 검색 표기가 같은 단품·착장 SVG로 이어진다."""
+    html = page.build({"scen": [], "outs": [], "items": []}, start_no=1,
+                      show_nav=True, show_stats=False, subtitle="옷 그림")
+    for item_id in range(121, 136):
+        item = t.items_by_id[f"I{item_id}"]
+        assert f'"{item.display_name}":' in html
+    assert 'const extra=expansionOuter(k,c,alpha)' in html
+    assert 'const extra=expansionTop(k,c,baseColor)' in html
+    assert 'const extra=expansionBottom(k,c)' in html
+    assert r'n.replace(/\s+\([^)]*\)$/,"")' in html
 
 
 def test_selecting_an_alternative_keeps_picture_search_and_note_in_sync(t):

@@ -80,6 +80,8 @@ MAX_COLORINGS_PER_SHAPE = 3    # 형태 하나에 입혀 볼 색 조합 수 (색
 MAX_COLOR_POOL_PER_SHAPE = 6   # 아키타입 · 검정 쏠림 완화를 위해 모을 후보 색 조합 풀 (T-114)
 MAX_COLOR_NODES_PER_SHAPE = 400   # 색 찾기에서 훑을 잎(완성 조합) 상한 (결과 고정용)
 MAX_COLOR_VISITS_PER_SHAPE = 4000   # 37색 확장 시 중간 백트래킹 폭주 방지 상한 (T-112 · T-114)
+# 5단계 한 후보 묶음에서 R1~R3·R7 색 짝 판정을 재사용할 때의 메모리 상한.
+COLOR_PAIR_CACHE_MAX_ENTRIES = 32768
 
 # T-85: 현재 상하의를 유지하는 속 아우터 복구 가지. 기존 형태의 예산은 쓰지 않는다.
 INNER_LAYER_RECOVERY = True

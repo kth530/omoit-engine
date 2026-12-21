@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from itertools import product
 
@@ -70,9 +71,26 @@ def recommend(request: Request, tables: Tables | None = None, *,
     `point_slots`를 주면 기본 룩 3장을 먼저 확정한 뒤 대상 슬롯에만 포인트 색을 덮어쓴다 (T-115 · T-116 · T-118).
     T-87: alternatives_per_card를 주면 대표를 유지하고 카드별 대안 묶음을 추가한다.
     """
+    eff_enable_point = request.enable_point if enable_point is _UNSET else bool(enable_point)
+    eff_point_slots = request.point_slots if point_slots is _UNSET else point_slots
+    slots = eff_point_slots if eff_enable_point or eff_point_slots else ()
+    return recommend_point_variants(
+        request, tables, point_slots=(slots,), alternatives_per_card=alternatives_per_card,
+    )[0]
+
+
+def recommend_point_variants(request: Request, tables: Tables | None = None, *,
+                             point_slots: tuple[tuple[str, ...] | None, ...],
+                             alternatives_per_card: int = 0) -> list[dict]:
+    """같은 기본 코디·대안에서 포인트 옵션별 독립 응답을 입력 순서대로 돌려준다.
+
+    각 옵션은 ()면 OFF, None이면 자동 ON, 슬롯 튜플이면 수동 지정이다 (T-115 · T-118).
+    """
     if (type(alternatives_per_card) is not int
             or not 0 <= alternatives_per_card <= config.MAX_ALTERNATIVES_PER_CARD):
         raise ValueError(f"alternatives_per_card는 0~{config.MAX_ALTERNATIVES_PER_CARD} 정수여야 한다")
+    if not point_slots:
+        return []
     tables = tables or load()
     weather = weather_mod.read(
         tables, temp_min=request.temp_min, temp_max=request.temp_max, wet=request.wet)
@@ -91,12 +109,6 @@ def recommend(request: Request, tables: Tables | None = None, *,
     slot_styles = (rank.choose_slot_styles(tables, cands, sex=request.sex,
                                            picked=request.styles, weather=weather)
                    if config.STYLE_SLOTS else ())
-
-    eff_pc = request.personal_color if config.ENABLE_PERSONAL_COLOR else "모름"
-    season = color_mod.season_for_temp(weather.temp_min)
-    eff_enable_point = request.enable_point if enable_point is _UNSET else bool(enable_point)
-    eff_point_slots = request.point_slots if point_slots is _UNSET else point_slots
-    run_point = eff_point_slots != () and (eff_enable_point or bool(eff_point_slots))
 
     scored = _score_shapes(tables, request, weather, shapes)
 
@@ -164,17 +176,7 @@ def recommend(request: Request, tables: Tables | None = None, *,
     display_chosen = _diversify_shoes(tables, request, weather, [
         _complete_shoes(tables, request, weather, s) for s in completed_chosen])
     display_chosen = _choose_shoe_details(tables, request, weather, display_chosen)
-    # T-118 · T-121: 1단계 기본 룩 3장 확정 후, 포인트 ON(또는 수동 슬롯 지정)이면 비포인트 구성을 고정한 채 포인트만 오버레이
-    if run_point and display_chosen:
-        display_chosen = color_mod.apply_point_overlay(
-            tables, display_chosen,
-            skin=request.skin, personal_color=eff_pc,
-            sex=request.sex, season=season, temp_min=weather.temp_min,
-            styles=request.styles,
-            request_season=request.season,
-            point_slots=eff_point_slots,
-        )
-    result = {
+    shared = {
         "algo_version": config.ALGO_VERSION,
         "input": request.snapshot(),
         "weather": {
@@ -187,11 +189,30 @@ def recommend(request: Request, tables: Tables | None = None, *,
         "messages": base_messages,
         "message_texts": [tables.messages[code]["text"] for code in base_messages
                           if code in tables.messages],
-        "outfits": [_as_dict(tables, s, index, base_messages)
-                    for index, s in enumerate(display_chosen, start=1)],
     }
-    if selection_reasons:
-        result["card_selection_reasons"] = selection_reasons
+    eff_pc = request.personal_color if config.ENABLE_PERSONAL_COLOR else "모름"
+    season = color_mod.season_for_temp(weather.temp_min)
+    variants: list[dict] = []
+    for slots in point_slots:
+        displayed = display_chosen
+        # T-118 · T-121: 같은 기본 룩에서 옵션마다 대표의 포인트 색만 덮어쓴다.
+        if slots != () and displayed:
+            displayed = color_mod.apply_point_overlay(
+                tables, displayed,
+                skin=request.skin, personal_color=eff_pc,
+                sex=request.sex, season=season, temp_min=weather.temp_min,
+                styles=request.styles,
+                request_season=request.season,
+                point_slots=slots,
+            )
+        result = {
+            **shared,
+            "outfits": [_as_dict(tables, s, index, base_messages)
+                        for index, s in enumerate(displayed, start=1)],
+        }
+        if selection_reasons:
+            result["card_selection_reasons"] = selection_reasons
+        variants.append(result)
     if alternatives_per_card:
         # T-94: 대표 선택이 끝난 뒤 별도 생성하여 일반 후보·신발·대표를 보존한다.
         overlays = outfit_mod.build_overlay_alternatives(
@@ -228,7 +249,7 @@ def recommend(request: Request, tables: Tables | None = None, *,
             completed_alternatives = _extend_outer_alternatives(
                 tables, request, weather, all_cands, chosen, completed_chosen,
                 completed_alternatives, limit=alternatives_per_card)
-        result["alternatives"] = [
+        alternative_rows = [
             {"rank": index, "style": main.slot_style,
              "outfits": [dict(_as_dict(tables, _choose_shoe_details(tables, request, weather, [
                                   _complete_shoes(tables, request, weather, s)])[0], index, base_messages),
@@ -237,7 +258,10 @@ def recommend(request: Request, tables: Tables | None = None, *,
                               reserved_slot=s.reserved_slot)
                          for alternative_index, s in enumerate(rows, start=1)]}
             for index, (main, rows) in enumerate(zip(completed_chosen, completed_alternatives), start=1)]
-    return result
+        for result in variants:
+            result["alternatives"] = alternative_rows
+    # 한 옵션의 수정이 다른 옵션의 메시지·정렬 값·대안에 전파되지 않는다.
+    return [deepcopy(result) for result in variants] if len(variants) > 1 else variants
 
 
 def _refine_card_outers(tables: Tables, request: Request, weather: weather_mod.Weather,
@@ -470,6 +494,7 @@ def _score_shapes(tables: Tables, request: Request, weather: weather_mod.Weather
     palettes = color_mod.slot_palettes(tables)
     eff_pc = request.personal_color if config.ENABLE_PERSONAL_COLOR else "모름"
     season = color_mod.season_for_temp(weather.temp_min)
+    pair_allows = color_mod._pair_checker(tables, sex=request.sex, season=season)
     scored: list[rank.Scored] = []
     for shape in shapes:
         # T-98: 일반·속 아우터 복구·추가 코디가 공유하는 입구에서 확정 후드 둘을 막는다.
@@ -479,7 +504,8 @@ def _score_shapes(tables: Tables, request: Request, weather: weather_mod.Weather
                 tables, shape, skin=request.skin,
                 personal_color=eff_pc, palettes=palettes,
                 limit=config.MAX_COLORINGS_PER_SHAPE,
-                sex=request.sex, season=season, temp_min=weather.temp_min):
+                sex=request.sex, season=season, temp_min=weather.temp_min,
+                _pair_allows_cached=pair_allows):
             fixed, warmth = warmth_mod.adjust(tables, weather, colored)
             if not warmth_mod.wearable(warmth, weather):
                 continue

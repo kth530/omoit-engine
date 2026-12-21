@@ -2,6 +2,7 @@
 
 - `viewer/`: 검수용 뷰어 (Streamlit). 조건을 바꿔 가며 코디 3개를 착장 그림으로 보고 '이상함'을 메모한다.
   `app.py` 화면 · `adapter.py` 엔진 결과 → 템플릿 모양 · `page.py` 템플릿 가공 · `look_template.html` 그림(SVG)
+- `export_html.py`: 현재 표의 30상황과 대표·대안을 같은 UI의 단일 HTML로 만든다. 저장 경로는 `python tools/viewer/export_html.py <경로>`로 지정한다.
 - **`look_template.html`은 고치지 않는다.** `page.py`가 세 군데만 떼어 쓴다 — 떼어낼 자리를 못 찾으면 `TemplateChanged`로 멈춘다.
 - **뷰어에서 안 쓰는 칸은 지우지 말고 `hidden`으로 숨긴다.** 지우면 템플릿의 `getElementById(...)`가 null에서 터져 스크립트가 통째로 멈춘다.
 - 엔진을 직접 부른다 (`recommend()`). 뷰어에서 추천 규칙을 손대지 않는다 — 규칙은 `engine/`에만 있다.

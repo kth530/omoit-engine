@@ -146,22 +146,28 @@ def main(out: Path | None = None, *, no_pc: bool = False) -> int:
     뽑아 커밋한다 (tests/test_review.py가 커밋된 시트와 대조한다).
     """
     out = out or (OUT_NO_PC if no_pc else OUT)
-    sits = situations(no_pc=no_pc)
     tables = load.load()
+    results = [(i, s, recommend(_request(s), tables))
+               for i, s in enumerate(situations(no_pc=no_pc), start=1)]
+    write_review_sheet(out, tables, results, no_pc=no_pc)
+
+    rows = sum(len(r["outfits"]) for _, _, r in results)
+    where = out.relative_to(ROOT) if out.is_relative_to(ROOT) else out
+    print(f"{where} — 상황 {len(SITUATIONS)}개 · 코디 {rows}개")
+    return 0
+
+
+def write_review_sheet(out: Path, tables, results: list[tuple[int, tuple, dict]], *,
+                       no_pc: bool = False) -> None:
+    """계산한 상황별 추천과 현재 CSV 메모로 검수 시트를 생성한다."""
     book = Workbook()
     _guide(book.active, tables, no_pc=no_pc)
-    _situations(book.create_sheet("상황 30개"), sits)
-    results = [(i, s, recommend(_request(s), tables))
-               for i, s in enumerate(sits, start=1)]
+    _situations(book.create_sheet("상황 30개"), [s for _, s, _ in results])
     _outfits(book.create_sheet("코디"), results)
     _items(book.create_sheet("아이템 · 검색어"), results)
 
     out.parent.mkdir(parents=True, exist_ok=True)
     _save_stable(book, out)
-    rows = sum(len(r["outfits"]) for _, _, r in results)
-    where = out.relative_to(ROOT) if out.is_relative_to(ROOT) else out
-    print(f"{where} — 상황 {len(SITUATIONS)}개 · 코디 {rows}개")
-    return 0
 
 
 def _note_cells(notes: dict, number: int, slot: int, by_slot: dict) -> list[str]:

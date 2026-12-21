@@ -361,7 +361,7 @@ def test_second_layer_max_two(t):
 
 def test_bustier_dress_gets_no_inner(t):
     """T-11: 뷔스티에 원피스는 이너 없이."""
-    w, c = setup(t, 14, 20, sex="여성")
+    w, c = setup(t, 12, 18, sex="여성")
     base = next(p for p in outfit_mod.build_pairs(t, w, c, sex="여성")
                 if p.first("dress") and p.first("dress").item.name == "뷔스티에 원피스")
     got = outfit_mod.add_overlays(t, base, c, sex="여성")

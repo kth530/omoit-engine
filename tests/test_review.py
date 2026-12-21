@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 
 from make_review_sheet import (OUT, OUT_NO_PC, SITUATIONS,  # noqa: E402
-                              _request, situations)
+                              _request, situations, write_review_sheet)
 
 
 @pytest.fixture(scope="module")
@@ -156,7 +156,7 @@ def test_no_pc_sheet(tmp_path):
     assert _snapshot(load_workbook(OUT)) != _snapshot(fresh)
 
 
-def test_case_notes_round_trip(tmp_path):
+def test_case_notes_round_trip(tmp_path, t, baseline_recommend):
     """케이스 메모가 시트 → CSV → 시트로 돌아온다 (시트를 다시 뽑아도 남는다).
 
     검수 시트는 자동 생성이라 다시 뽑으면 손으로 적은 것이 날아간다. 그래서 메모의
@@ -166,8 +166,9 @@ def test_case_notes_round_trip(tmp_path):
     from openpyxl import load_workbook
 
     sheet = tmp_path / "a.xlsx"
-    subprocess.run([sys.executable, "scripts/make_review_sheet.py", str(sheet)],
-                   cwd=ROOT, check=True, capture_output=True)
+    # 첫 시트는 대표 검증에서 계산한 추천을 렌더링하고, CSV를 넣는 재생성은 독립 CLI로 돌린다.
+    results = [(i, s, baseline_recommend(_request(s))) for i, s in enumerate(SITUATIONS, 1)]
+    write_review_sheet(sheet, t, results)
     book = load_workbook(sheet)
     ws = book["코디"]
     head = [c.value for c in ws[1]]

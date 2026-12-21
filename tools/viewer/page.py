@@ -125,12 +125,11 @@ function henleyKnit(c){
 }
 function halfZipKnit(c){
  const s=st(c);let g=SHAPES.top("knitT",c);
- g+=P("M88 60 Q100 68 112 60 L105 118 L95 118 Z",shade(c,.74),s);
- g+=P("M88 60 L95 118 L84 116 L81 58 Z",shade(c,.88),s);
- g+=P("M112 60 L105 118 L116 116 L119 58 Z",shade(c,.88),s);
- g+=L("M96 118 L100 124 L104 118",s,1.4);
- g+=`<rect x="97" y="122" width="6" height="11" rx="2" fill="${s}"/>`;
- g+=L("M100 133 L100 150",s,2.2);
+ g+=P("M88 60 Q100 68 112 60 L100 106 Z",shade(c,.74),s);
+ g+=P("M88 60 L100 106 L85 101 L80 57 Z",shade(c,.88),s);
+ g+=P("M112 60 L100 106 L115 101 L120 57 Z",shade(c,.88),s);
+ g+=L("M100 106 L100 152",s,2.2);
+ g+=`<rect x="97" y="105" width="6" height="10" rx="2" fill="${s}"/>`;
  g+=L("M64 198 L138 198",s,1);
  return `<g data-garment="halfzip-knit">${g}</g>`;
 }
@@ -148,6 +147,88 @@ function wideDenim(c){
  g+=L("M70 216 Q78 232 90 224 M130 216 Q122 232 110 224",s,1);
  g+=L("M56 300 L50 396 M144 300 L150 396",s,.8,'opacity=".6"');
  return `<g data-garment="wide-denim">${g}</g>`;
+}
+"""
+
+# T-138: 단품과 착장 그림을 같은 SVG로 그린다. 추천과 색 판정은 표와 엔진에서 한다.
+EXPANSION_SCRIPT = r"""
+const expansionKind={
+ "숏 발마칸 코트":"shortbalmacaan","피코트":"peacoat","퀼팅 재킷":"quilted",
+ "오버핏 반팔 티셔츠":"oversizetee","슬림핏 반팔 티셔츠":"slimtee","헨리넥 긴팔 티셔츠":"henleytee",
+ "슬림 스쿱넥 긴팔 티셔츠":"scooptee","크롭 긴팔 티셔츠":"croplstee",
+ "데님 셔츠":"denimshirt","샴브레이 셔츠":"chambrayshirt","옥스포드 버튼다운 셔츠":"oxfordshirt",
+ "체크 플란넬 셔츠":"flannelshirt","오픈카라 반팔 셔츠":"opencollar",
+ "플레어 미디 스커트":"flaremidi","스트레이트 트랙 팬츠":"trackpants"
+};
+function expansionOuter(k,c,a){
+ if(!["shortbalmacaan","peacoat","quilted"].includes(k))return null;
+ const s=st(c), y=k==="quilted"?221:k==="peacoat"?244:249;
+ const body=`M64 62 Q80 55 90 58 L110 58 Q120 55 136 62 L148 ${y} L52 ${y} Z`;
+ let g=P("M65 63 L43 84 L34 213 L55 215 L64 113 Z M135 63 L157 84 L166 213 L145 215 L136 113 Z",shade(c,.93),s);
+ g+=P(body,c,s);
+ if(k==="shortbalmacaan"){
+  g+=P("M89 57 Q100 55 111 57 L114 79 L100 73 L86 79 Z",shade(c,.87),s);
+  g+=L("M100 73 V242 M64 175 L81 160 M136 175 L119 160",s,1.4);
+  g+=`<circle cx="100" cy="82" r="2.4" fill="${s}"/>`;
+ }else if(k==="peacoat"){
+  g+=P("M91 58 L72 81 L88 91 L82 106 L102 142 L106 82 Z M109 58 L128 81 L112 91 L118 106 L104 126 L99 82 Z",shade(c,.86),s);
+  g+=L("M105 140 L107 239 M63 158 L81 150 M137 158 L119 150",s,1.2);
+  for(const x of [87,113])for(const cy of [139,165,192])g+=`<circle cx="${x}" cy="${cy}" r="2.6" fill="${s}"/>`;
+ }else{
+  g+=P("M89 58 Q100 74 111 58 L112 65 Q100 82 88 65 Z",shade(c,.91),s);
+  for(let y=84;y<207;y+=24){
+   g+=L(`M66 ${y} L81 ${y+12} L98 ${y} M102 ${y} L119 ${y+12} L134 ${y}`,s,.8,'opacity=".64"');
+   g+=L(`M66 ${y+24} L81 ${y+12} L98 ${y+24} M102 ${y+24} L119 ${y+12} L134 ${y+24}`,s,.8,'opacity=".64"');
+  }
+  g+=L("M100 73 V218 M66 169 L84 163 M134 169 L116 163",s,1.7);
+ }
+ return `<g data-garment="${k}" opacity="${a}">${g}</g>`;
+}
+function expansionTop(k,c,baseColor){
+ const tees=["oversizetee","slimtee","henleytee","scooptee","croplstee"];
+ const shirts=["denimshirt","chambrayshirt","oxfordshirt","flannelshirt","opencollar"];
+ if(!tees.includes(k)&&!shirts.includes(k))return null;
+ const s=st(c), short=["oversizetee","slimtee","opencollar"].includes(k);
+ const width=k==="oversizetee"?50:["slimtee","scooptee","croplstee"].includes(k)?32:37;
+ const left=100-width,right=100+width,end=k==="croplstee"?174:k==="oversizetee"?211:204;
+ const slit=k==="opencollar"?89:k==="scooptee"?89:71;
+ const body=`M${left} 64 L88 58 Q100 ${slit} 112 58 L${right} 64 L${right-2} ${end} Q100 ${end+3} ${left+2} ${end} Z`;
+ const sleeves=short?`M${left} 65 L${left-22} 82 L${left-15} 119 L${left+3} 108 Z M${right} 65 L${right+22} 82 L${right+15} 119 L${right-3} 108 Z`
+  :`M${left} 64 L${left-15} 88 L${left-27} 191 L${left-11} 194 L${left+7} 109 Z M${right} 64 L${right+15} 88 L${right+27} 191 L${right+11} 194 L${right-7} 109 Z`;
+ let g=P(sleeves,shade(c,.94),s)+P(body,c,s)+L(`M88 58 Q100 ${slit} 112 58`,s,1.7);
+ if(k==="henleytee"){
+  g+=P("M94 64 L106 64 L104 106 L96 106 Z",shade(c,.88),s);
+  for(const y of [82,92,102])g+=`<circle cx="100" cy="${y}" r="1.7" fill="${s}"/>`;
+ }
+ if(shirts.includes(k)){
+  if(k==="opencollar"){
+   if(baseColor)g+=P("M91 66 L109 66 L103 105 L97 105 Z",baseColor,s);
+   g+=P("M88 57 L79 74 L91 81 L86 94 L101 106 Z M112 57 L121 74 L109 81 L114 94 L101 106 Z",shade(c,.92),s);
+  }else{
+   g+=P("M90 57 L84 68 L93 87 L100 73 Z M110 57 L116 68 L107 87 L100 73 Z",shade(c,.91),s);
+  }
+  g+=L(`M100 ${k==="opencollar"?105:75} V198`,s,1);
+  for(const y of [112,134,156,178])g+=`<circle cx="100" cy="${y}" r="1.6" fill="${s}"/>`;
+  if(k==="denimshirt"||k==="chambrayshirt"){
+   for(const x of [71,112]){
+    g+=P(`M${x} 95 H${x+16} V111 L${x+8} 116 L${x} 111 Z`,shade(c,.92),s);
+    if(k==="denimshirt")g+=L(`M${x} 98 H${x+16}`,s,1.2);
+   }
+   if(k==="denimshirt")g+=L("M65 76 L86 86 M114 86 L135 76",shade(c,1.24),1.5);
+  }
+  if(k==="oxfordshirt")for(const x of [93,107])g+=`<circle cx="${x}" cy="82" r="1.8" fill="${s}"/>`;
+  if(k==="flannelshirt"){
+   for(const x of [76,89,112,125])g+=L(`M${x} 91 V195`,s,2,'opacity=".36"');
+   for(const y of [98,117,136,155,174,193])g+=L(`M66 ${y} H134`,s,2,'opacity=".36"');
+  }
+ }
+ return `<g data-garment="${k}">${g}</g>`;
+}
+function expansionBottom(k,c){
+ const s=st(c);
+ if(k==="flaremidi")return `<g data-garment="${k}">${P("M66 204 H134 Q146 259 161 283 Q100 303 39 283 Q54 259 66 204 Z",c,s)+L("M66 213 H134 M76 232 Q74 257 67 281 M124 232 Q126 257 133 281",s,1,'opacity=".58"')}</g>`;
+ if(k==="trackpants")return `<g data-garment="${k}">${P("M65 204 H135 L148 397 H111 L100 247 L89 397 H52 Z",c,s)+L("M64 214 H136 M62 224 L55 395 M138 224 L145 395",shade(c,1.32),1.5)}</g>`;
+ return null;
 }
 """
 
@@ -322,7 +403,11 @@ def build(data: dict, *, start_no: int, show_nav: bool, show_stats: bool,
     html = _cut(html, 'k==="teeS"||k==="shirtS"',
                 'k==="anorakS"||k==="teeS"||k==="shirtS"', what="반팔 아노락 소매")
     html = _cut(html, '  return(sl?P(sl,shade(c,.94),s):"")+P(body,c,s)+det},',
-                '  if(k==="halfzip"||k==="anorakS")det+='
+                '  if(k==="halfzip")det+='
+                'P("M87 60 L87 47 L113 47 L113 60 L100 86 Z",shade(c,.77),s)+'
+                'P("M87 47 L100 86 L87 70 L81 60 Z M113 47 L100 86 L113 70 L119 60 Z",c,s)+'
+                'L("M100 86 L100 124",s,2)+P("M97 85 H103 V94 H97 Z",s,s);'
+                'if(k==="anorakS")det+='
                 'P("M88 60 L88 48 L112 48 L112 60 L104 68 L100 60 L96 68 Z",c,s)+'
                 'L("M100 50 L100 112",s,1.8)+L("M98 110 L102 110",s,2);'
                 'if(k==="halfzip")det+=L("M62 196 L138 196",s,1);'
@@ -339,7 +424,9 @@ def build(data: dict, *, start_no: int, show_nav: bool, show_stats: bool,
                 'let det="";if(k==="shirt"||k==="shirtS"||k==="polo")',
                 what="오픈 셔츠 앞판")
     html = _cut(html, '  return(sl?P(sl,shade(c,.94),s):"")+P(body,c,s)+det},',
-                '  if(baseColor&&(k==="halfzip"||k==="anorakS"))det+='
+                '  if(baseColor&&k==="halfzip")det+='
+                'P("M92 58 L108 58 L100 84 Z",baseColor,s)+L("M64 208 L136 208",baseColor,3);'
+                'if(baseColor&&k==="anorakS")det+='
                 'P("M94 60 L106 60 L100 102 Z",baseColor,s)+'
                 'L("M64 208 L136 208",baseColor,3);'
                 'if(baseColor&&(k==="shirt"||k==="shirtS"))det+='
@@ -362,6 +449,30 @@ def build(data: dict, *, start_no: int, show_nav: bool, show_stats: bool,
     html = _cut(html, 'if(slot==="하의"){',
                 'if(slot==="하의"){if(n==="큐롯 · 치마바지")return"skirt";',
                 what="큐롯 그림 분류")
+
+    # T-138: 검색용 쿨 표기가 붙더라도 단품과 착장의 그림은 같은 계열을 쓴다.
+    html = _cut(html, 'function kind(slot,name,form){const n=name||"";',
+                EXPANSION_SCRIPT + '\nfunction kind(slot,name,form){const n=name||"";'
+                r'const expansion=expansionKind[n.replace(/\s+\([^)]*\)$/,"")];if(expansion)return expansion;',
+                what="15종 그림 분류")
+    html = _cut(html, 'top(k,c,baseColor=null){const s=st(c);',
+                'top(k,c,baseColor=null){const extra=expansionTop(k,c,baseColor);'
+                'if(extra!==null)return extra;const s=st(c);', what="15종 상의 그림")
+    html = _cut(html, 'outer(k,c,alpha=1){',
+                'outer(k,c,alpha=1){const extra=expansionOuter(k,c,alpha);'
+                'if(extra!==null)return extra;', what="15종 아우터 그림")
+    html = _cut(html, 'bottom(k,c){const s=st(c);',
+                'bottom(k,c){const extra=expansionBottom(k,c);'
+                'if(extra!==null)return extra;const s=st(c);', what="15종 하의 그림")
+    html = _cut(html, 'g=SHAPES.outer(k,c);v=',
+                'g=SHAPES.outer(k,c);v=["shortbalmacaan","peacoat","quilted"].includes(k)?'
+                '"20 35 160 225":', what="숏코트 단품 그림 범위")
+    html = _cut(html, 'v=/shorts|mini/.test(k)?',
+                'v=k==="flaremidi"?"30 196 140 112":/shorts|mini/.test(k)?',
+                what="플레어 단품 그림 범위")
+    html = _cut(html, 'v="30 46 140 170"',
+                'v=k==="oversizetee"?"22 46 156 174":"30 46 140 170"',
+                what="오버핏 반팔 단품 그림 범위")
 
     # 1. 결과 버전 선택
     html = _cut(
@@ -436,7 +547,7 @@ def build(data: dict, *, start_no: int, show_nav: bool, show_stats: bool,
                '${esc(s["피부 밝기"])} · ${esc(s["퍼스널컬러"])} · '
                '${esc(s["선호 스타일"])}</option>`).join("");\n'
                if show_nav else 'pick.innerHTML="";\n')
-    boot = ("D=" + json.dumps(payload, ensure_ascii=False) + ";\n"
+    boot = ("D=" + json.dumps(payload, ensure_ascii=False).replace("<", r"\u003c") + ";\n"
             + options
             + f"render({int(start_no)});"
             + ("stats();" if show_stats else "")

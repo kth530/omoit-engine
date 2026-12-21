@@ -43,6 +43,33 @@ def test_recolor_before_dropping_the_outfit(t):
     assert len(loose) >= len(got)
 
 
+def test_t53_same_color_still_uses_leaf_budget(t, monkeypatch):
+    """T-53: 동색 완성도 상한에 포함하고, 다른 색을 못 찾으면 완화한다."""
+    outfit = outfit_mod.Outfit(
+        pair_id="AB", pair_grade="기본",
+        pieces=(
+            outfit_mod.Piece(slot="outer", item=t.items["카디건"]),
+            outfit_mod.Piece(slot="top", item=t.items["셔츠"]),
+            outfit_mod.Piece(slot="bottom", item=t.items["슬랙스"]),
+        ),
+    )
+    same, different = "검정", "차콜"
+    # 짝 ID 회전으로 아우터의 동색 선택이 먼저 오도록 팔레트를 고정한다 (T-114).
+    choices = {"outer": (different, same), "top": (same,), "bottom": (same,)}
+
+    def allowed_colors(tables, palettes, piece):
+        """비교할 칸에 필요한 색만 돌려준다."""
+        return choices[piece.slot]
+
+    monkeypatch.setattr(color, "allowed_colors", allowed_colors)
+    recolored = color.apply(t, outfit, skin="중간 피부", personal_color="모름", limit=1)
+    assert [o.colors for o in recolored] == [(different, same, same)]
+
+    monkeypatch.setattr(config, "MAX_COLOR_NODES_PER_SHAPE", 1)
+    fallback = color.apply(t, outfit, skin="중간 피부", personal_color="모름", limit=1)
+    assert [o.colors for o in fallback] == [(same, same, same)]
+
+
 # ------------------------------------------------- 칸별 허용 색 (R9 · T-13)
 
 def test_palettes_follow_sheet(t, palettes):
@@ -454,6 +481,57 @@ def test_denim_bump_not_applied_with_tee(t):
         assert color.effective_grade(t, "진청", "데님 팬츠", "카키", top) == "추천"
     # 티셔츠와의 쌍은 '도전'이라 쓸 수는 있다 (제외가 아니라 순위 낮춤)
     assert "도전" in color.USABLE_GRADES
+
+
+def test_color_pair_cache_keeps_item_slot_and_table_context(t):
+    """R3 · T-24 · T-25 · T-113: 같은 색 이름도 배치·아이템·표 문맥에 따라 다르다."""
+    from dataclasses import replace
+
+    key = frozenset({"진청", "카키"})
+    context = ("여성", "겨울")
+    tables = replace(
+        t, color_grade={key: "보류"},
+        color_grade_by_context={context: {key: "금지"}},
+        color_direction={key: {"top": "카키", "bottom": "진청"}},
+    )
+    normal = color._pair_checker(tables, sex="여성", season="봄·가을")
+    denim = ("bottom", "진청", "데님 팬츠")
+    shirt = ("top", "카키", "셔츠")
+    assert normal(*denim, *shirt)
+    assert normal(*denim, *shirt)
+    assert not normal(*denim, "top", "카키", "반소매 티셔츠")
+    assert not normal("bottom", "진청", "슬랙스", *shirt)
+    assert not normal("top", "진청", "데님 팬츠", "bottom", "카키", "셔츠")
+    assert not color._pair_checker(tables, sex="여성", season="겨울")(*denim, *shirt)
+    assert color._pair_checker(tables, sex="남성", season="겨울")(*denim, *shirt)
+    changed = replace(tables, color_grade={key: "금지"})
+    assert not color._pair_checker(changed, sex="여성", season="봄·가을")(*denim, *shirt)
+
+
+def test_color_search_keeps_pair_direction_beyond_64_colors(t):
+    """R1 · R3: 64색을 넘는 후보에서도 표가 허용한 방향의 색만 통과한다."""
+    from dataclasses import replace
+
+    wide = tuple(f"검증색{i:02d}" for i in range(70))
+    pants = t.items["슬랙스"]
+    neutral = next(c for c in pants.main_colors if t.colors[c]["group"] == "무채색")
+    top = replace(t.items["셔츠"], main_colors=wide)
+    bottom = replace(pants, main_colors=(neutral,))
+    pair = frozenset((wide[-1], neutral))
+    tables = replace(t, colors={**t.colors, **dict.fromkeys(wide, t.colors[neutral])},
+                     color_grade={**t.color_grade, pair: "추천"})
+    # T-114 회전에서도 마지막 색이 64번째 뒤에 남도록 짝 ID를 고정한다.
+    outfit = outfit_mod.Outfit(
+        pair_id="E", pair_grade="기본",
+        pieces=(outfit_mod.Piece(slot="top", item=top),
+                outfit_mod.Piece(slot="bottom", item=bottom)),
+    )
+    allowed = color.apply(tables, outfit, skin="중간 피부", personal_color="모름")
+    assert [o.colors for o in allowed] == [(wide[-1], neutral)]
+
+    swapped = replace(tables, color_direction={**t.color_direction,
+                                               pair: {"top": neutral, "bottom": wide[-1]}})
+    assert color.apply(swapped, outfit, skin="중간 피부", personal_color="모름") == []
 
 
 def test_denim_tee_pair_keeps_challenge(t):
