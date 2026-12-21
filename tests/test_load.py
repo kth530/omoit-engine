@@ -220,9 +220,12 @@ def test_config_decision_ids_documented():
 
 def test_musinsa_color_map_search_text(t):
     """T-113: 화면 색명은 원본 유지, 무신사 검색어에는 MUSINSA_COLOR_MAP 표준 색을 쓴다."""
-    assert t.items["얇은 니트"].search_text("오트밀") == "아이보리 니트"
-    assert t.items["슬랙스"].search_text("다크그레이") == "그레이 슬랙스"
-    assert t.items["볼캡"].search_text("버건디") == "레드 볼캡"
+    # 뒤에 붙는 이름은 01 '검색어' 칸이 원본이다 (T-124로 바뀔 수 있다)
+    for name, color, musinsa in (("라운드넥 니트", "오트밀", "아이보리"),
+                                 ("슬랙스", "다크그레이", "그레이"),
+                                 ("볼캡", "버건디", "레드")):
+        item = t.items[name]
+        assert item.search_text(color) == f"{musinsa} {item.search}"
     # 데님의 연청 · 중청 · 진청은 기존 검색어 유지, 흑청만 블랙으로 매핑
     assert t.items["데님 팬츠"].search_text("연청") == "연청 데님 팬츠"
     assert t.items["기모 데님 팬츠"].search_text("진청") == "진청 기모 데님 팬츠"
@@ -257,13 +260,14 @@ def test_style_groups_map_13_to_7(t):
 
 
 def test_t93_82_items_ssot_consistency(t):
-    """T-120 · T-121 · T-122: 전체 109개 아이템이 01_items.json SSOT + ITEM_COLOR_OVERRIDES(자식 신발 상속 포함)와 일치함을 검증한다."""
+    """T-120 · T-121 · T-122: 01 아이템 전체가 01_items.json SSOT + ITEM_COLOR_OVERRIDES(자식 신발 상속 포함)와 일치함을 검증한다."""
     import json
     from pathlib import Path
     from engine import color
 
     raw_items = json.loads(Path("data/build/01_items.json").read_text(encoding="utf-8"))["items"]
-    assert len(raw_items) == 109
+    # 아이템 수는 표에서 읽는다 (세분화로 늘어난다 — T-124)
+    assert len(raw_items) == len(t.items)
 
     for item in t.items.values():
         ovr = color._merged_item_overrides(item)
@@ -440,3 +444,37 @@ def test_summer_top_connections_load_source_and_legacy_defaults(t, monkeypatch):
     monkeypatch.setattr(load, '_read', legacy_read)
     assert all(i.main_top_card is None and i.main_top_min_temp is None
                and not i.alternative_diversity_slots for i in load.load.__wrapped__().items.values())
+
+
+def test_split_parent_resolves_to_family_name(t):
+    """T-128: 01 '세분화 원형'(원형 아이템 ID)이 가문 키(= 원형 이름)로 풀린다.
+
+    가문은 **표가 원본**이다 — 어느 옷이 어느 가문인지 코드에 적지 않는다.
+    """
+    by_id = {i.id: i for i in t.items.values()}
+    kids = [i for i in t.items.values() if i.split_parent]
+    assert kids, "01 '세분화 원형'이 비어 있다 — T-128이 할 일이 없다"
+    for kid in kids:
+        proto = by_id[kid.split_parent]
+        assert not proto.split_parent          # 원형이 또 세분화면 가문이 겹친다
+        assert kid.family == proto.name
+        assert t.items[proto.name].family == proto.name
+    # 가문이 없는 옷은 7단계에서 늘 0점이라 순서가 그대로다
+    assert all(i.family is None for i in t.items.values()
+               if not i.split_parent and i.name not in {k.family for k in kids})
+
+
+def test_split_parent_missing_column_keeps_no_family(monkeypatch, t):
+    """T-128: 열이 없는 이전 자료는 가문이 없다 (동점 순서가 T-128 전과 같다)."""
+    original = load._read
+
+    def legacy_read(name):
+        value = original(name)
+        if name == '01_items':
+            value['items'] = {key: {k: v for k, v in row.items() if k != 'split_parent'}
+                              for key, row in value['items'].items()}
+        return value
+
+    monkeypatch.setattr(load, '_read', legacy_read)
+    items = load.load.__wrapped__().items.values()
+    assert all(i.split_parent is None and i.family is None for i in items)

@@ -999,3 +999,120 @@ def test_summer_top_connections_validate_source_and_legacy_columns(build):
     assert all(not i['main_top_card'] and i['main_top_min_temp'] is None
                and not i['alternative_diversity_slots'] for i in _items(wb)['items'].values())
     wb.close()
+
+
+# ------------------------------------------------- 01 ↔ 05 세분화 아이템 계획 (T-124 · T-125)
+
+def test_split_item_plan_edits_01_and_05_together():
+    """T-125: `plan_split_items.py`가 01과 05를 **같은 ID로 같이** 고치는 계획을 내나.
+
+    아이템을 묶음별로 나눠 넣으므로 계획에는 **아직 01에 없는 것만** 들어온다 — 그 수를
+    표에서 읽어 맞춘다 (T-124). 한쪽에만 줄이 생기면 `_check_item_colors`가 변환을 멈춘다.
+    """
+    import re
+    import plan_split_items as plan
+    built = json.loads((ROOT / 'data/build/01_items.json').read_text(encoding='utf-8'))
+    have = {v['name'] for v in built['items'].values()}
+    todo = [s for s in plan.NEW_ITEMS if s['cells']['종류'] not in have]
+
+    out = subprocess.run([sys.executable, str(ROOT / 'scripts/plan_split_items.py')],
+                         capture_output=True, text=True, check=True).stdout
+    files = {entry['file']: entry['ops'] for entry in json.loads(out)}
+    assert set(files) == {'data/source/01_weather_items.xlsx',
+                          'data/source/05_item_colors.xlsx'}
+
+    def values(ops):
+        return [op['value'] for op in ops if op['op'] == 'set']
+
+    ids = {}
+    for name, ops in files.items():
+        assert sum(op['op'] == 'copy_row' for op in ops) == len(todo), name
+        ids[name] = sorted(v for v in values(ops) if re.fullmatch(r'I\d+', str(v)))
+        assert len(ids[name]) == len(todo), name
+    assert ids['data/source/01_weather_items.xlsx'] == ids['data/source/05_item_colors.xlsx']
+
+    colors = values(files['data/source/05_item_colors.xlsx'])
+    for spec in todo:
+        assert spec['cells']['종류'] in colors, spec['cells']['종류']
+
+
+def test_pair_plan_refreshes_only_existing_fleece_cells(monkeypatch):
+    """T-135: 새 기모가 있을 때만 기존 하의의 기모 참조를 고치며 빈칸·기모 상의를 보존한다."""
+    from openpyxl import load_workbook
+    import plan_pair_rows as plan
+
+    wb = load_workbook(plan.BOOK, data_only=True)
+    ws = wb['상하의 조합']
+    grid, head, col, last = plan._sheet(ws)
+    families = {spec['prototype']: [spec['cells']['종류']]
+                for spec in plan.NEW_ITEMS
+                if spec['cells']['종류'] in ('와이드 슬랙스', '코듀로이 팬츠')}
+    origins = {name: proto for proto, names in families.items() for name in names}
+    ids = plan._item_ids()
+    expected = {}
+    for row in range(head + 1, last + 1):
+        bottom = ws.cell(row, col['하의']).value
+        if bottom not in origins:
+            continue
+        cell = ws.cell(row, col[plan.FLEECE_COL])
+        if not cell.value:
+            continue
+        old, new = plan.FLEECE[origins[bottom]], plan.FLEECE[bottom]
+        # 이미 적용된 표에서도 당시의 잘못된 참조를 메모리에만 되살려 재현한다.
+        cell.value = cell.value.replace(new, old)
+        expected[cell.coordinate] = cell.value.replace(old, new)
+    assert expected
+    before = {cell.coordinate: cell.value for row in ws for cell in row}
+    monkeypatch.setattr(plan, 'load_workbook', lambda *args, **kwargs: wb)
+    for name in origins:
+        ids.pop(plan.FLEECE[name], None)
+    monkeypatch.setattr(plan, '_item_ids', lambda: ids)
+    assert plan.plan(families) == []
+
+    for name in origins:
+        ids[plan.FLEECE[name]] = f'I{max(int(v[1:]) for v in ids.values()) + 1}'
+    ops = plan.plan(families)
+    assert all(op['op'] == 'set' and op['sheet'] == ws.title for op in ops)
+    assert {op['cell']: op['value'] for op in ops} == expected
+    for op in ops:
+        ws[op['cell']] = op['value']
+    assert {cell.coordinate for row in ws for cell in row
+            if before.get(cell.coordinate) != cell.value} == set(expected)
+    assert plan.plan(families) == []
+    wb.close()
+
+
+def test_pair_plan_new_rows_use_the_split_fleece(monkeypatch):
+    """T-135: T-124의 새 행 복제도 새 기모를 가리키며 기모 상의와 빈칸은 그대로 둔다."""
+    from openpyxl import load_workbook
+    from openpyxl.utils import get_column_letter
+    import plan_pair_rows as plan
+
+    wb = load_workbook(plan.BOOK, data_only=True)
+    ws = wb['상하의 조합']
+    grid, head, col, last = plan._sheet(ws)
+    families = {spec['prototype']: [spec['cells']['종류']]
+                for spec in plan.NEW_ITEMS
+                if spec['cells']['종류'] in ('와이드 슬랙스', '코듀로이 팬츠')}
+    split = {name for names in families.values() for name in names}
+    for row in range(last, head, -1):
+        if ws.cell(row, col['하의']).value in split:
+            ws.delete_rows(row)
+    ids = plan._item_ids()
+    for name in split:
+        ids.setdefault(plan.FLEECE[name], f'I{max(int(v[1:]) for v in ids.values()) + 1}')
+    monkeypatch.setattr(plan, '_item_ids', lambda: ids)
+    monkeypatch.setattr(plan, 'load_workbook', lambda *args, **kwargs: wb)
+    ops = [op for op in plan.plan(families) if op['sheet'] == ws.title]
+    values = {op['cell']: op['value'] for op in ops if op['op'] == 'set'}
+    copies = [op for op in ops if op['op'] == 'copy_row']
+    assert copies
+    for op in copies:
+        src, dst = op['src'], op['dst']
+        old = ws.cell(src, col['하의']).value
+        bottom = values[f'{get_column_letter(col["하의"])}{dst}']
+        original = ws.cell(src, col[plan.FLEECE_COL]).value
+        cell = f'{get_column_letter(col[plan.FLEECE_COL])}{dst}'
+        expected = original.replace(plan.FLEECE[old], plan.FLEECE[bottom]) if original else original
+        assert values.get(cell, original) == expected
+    wb.close()

@@ -86,6 +86,9 @@ def _items(wb) -> dict:
             "base_tee_color": sheet.pick(row, idx, "기본 속티 색"),
             "keep_as_base_tee": sheet.pick_text(row, idx, "기본 속티로 유지").upper() == "O",
             "hood_type": sheet.pick(row, idx, "후드 형태"),
+            # T-128: 같은 옷을 모양별로 나눈 것이면 원형의 **아이템 ID**. 빈칸이거나
+            # 열이 없는 이전 자료는 가문이 없다 (동점 순서가 지금과 같다).
+            "split_parent": sheet.pick(row, idx, "세분화 원형"),
             "shoe_parent": sheet.pick(row, idx, "기준 신발"),
             "post_shoe_only": sheet.pick_text(row, idx, "선택 후 신발 전용").upper() == "O",
             "shoe_use": sheet.pick(row, idx, "신발 용도"),

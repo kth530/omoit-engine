@@ -821,6 +821,30 @@ def _top_key(outfit: Outfit) -> tuple:
                  if p.slot == "top" and p.role == "top2")
 
 
+def _tall_shoe(outfit: Outfit) -> bool:
+    """T-131: 목이 있는 신발인가 (01 '신발 목 높이' — 높이 값은 표가 원본이다)."""
+    shoe = outfit.first("shoes")
+    return bool(shoe) and shoe.item.shoe_height in config.BOOT_LANE_HEIGHTS
+
+
+def _boot_lane(weather, shapes: list[Outfit], picked: list[Outfit]) -> list[Outfit]:
+    """T-131: 추울 때 **목 있는 신발 한 켤레**를 따로 떼어 돌려준다 (0개나 1개).
+
+    `_round_robin_by_outer`는 아우터마다 '1등 신발'만 남기는데, 부츠는 `_prefer`의
+    **기본템 수**에서 먼저 져서 1등이 되지 못한다. 그래서 02의 첼시 · 워커 × 긴바지를
+    열어도(T-126) 부츠 코디가 **아예 만들어지지 않았다** (6-G ㉢ · 12/19 실험).
+
+    돌려준 줄은 독립 부츠 패스가 **자기 레인**에 쌓는다 — 한 겹 예산(`MAX_OUTFITS_PER_RUN`)을
+    같이 쓰면 뒤쪽 조합을 밀어낸다 (멋 레이어드와 같은 T-35 방식).
+    """
+    if not config.BOOT_LANE_ENABLED or weather.temp_max > config.BOOT_LANE_MAX_TEMP:
+        return []
+    if any(_tall_shoe(o) for o in picked):
+        return []
+    extra = next((o for o in shapes if _tall_shoe(o)), None)
+    return [extra] if extra is not None else []
+
+
 def _round_robin_by_outer(outfits: list[Outfit], limit: int, *,
                           key=_outer_key) -> list[Outfit]:
     """조합 안에서 아우터별로 한 개씩 돌아가며 뽑는다 (T-26).
@@ -1229,15 +1253,91 @@ def build(tables: Tables, weather: Weather, cands: dict[str, list[Candidate]], *
     regular = _build_standard(regular_tables, weather, regular_cands, sex=sex,
                               wear_hat=wear_hat, wear_scarf=wear_scarf)
     extra = _build_standard(replace(tables, pairs=extra_pairs), weather, cands, sex=sex,
-                            wear_hat=wear_hat, wear_scarf=wear_scarf)
+                            wear_hat=wear_hat, wear_scarf=wear_scarf, recover_boots=False)
     extra = _round_robin_by_outer(extra, config.SEPARATE_ITEM_MAX_OUTFITS_PER_RUN,
                                   key=lambda o: o.pair_id)
     return regular + [replace(o, reasons=o.reasons + ('01 별도 후보 예산 (T-86)',))
                       for o in extra]
 
 
+@dataclass(frozen=True)
+class _BootBranch:
+    """T-137: 일반 순회에서 이미 만든 가지와 선택 결과를 부츠 패스에 전달한다."""
+
+    pair: Outfit
+    shapes: list[Outfit]
+    picked: list[Outfit]
+    outers: list[Outfit]
+
+
+def _build_boot_lane(tables: Tables, weather: Weather,
+                     cands: dict[str, list[Candidate]], *, pairs: list[Outfit],
+                     visited: list[_BootBranch], existing: list[Outfit], sex: str,
+                     recover_boots: bool, wear_hat: bool, wear_scarf: bool) -> list[Outfit]:
+    """T-137: 기존 부츠 레인을 보존하고 남은 일반 경로 예산만 독립 순회로 채운다."""
+    limit = config.BOOT_LANE_MAX_OUTFITS_PER_RUN
+    if (not config.BOOT_LANE_ENABLED or weather.temp_max > config.BOOT_LANE_MAX_TEMP
+            or limit <= 0):
+        return []
+    booted: list[Outfit] = []
+    covered: set[tuple] = set()
+    for branch in visited:
+        legacy = _boot_lane(weather, branch.shapes, branch.picked)
+        if legacy:
+            booted.extend(legacy)
+            covered.add(_recovery_group_key(branch.pair))
+            if len(booted) >= limit:
+                return booted[:limit]
+    # T-86은 새 복구를 섞지 않아 기존 후보 목록과 200형태 분배를 유지한다.
+    if not recover_boots:
+        return booted
+    boots = dict(cands, shoes=[c for c in cands.get("shoes", ())
+                               if c.item.shoe_height in config.BOOT_LANE_HEIGHTS])
+    if not boots["shoes"]:
+        return booted
+    cached = {_recovery_group_key(b.pair): b for b in visited}
+    known = {_recovery_shape_key(o) for o in existing + booted}
+    kept_boots = {_recovery_group_key(b.pair) for b in visited
+                  if any(_tall_shoe(o) and _recovery_shape_key(o) in known
+                         for o in b.picked)}
+    for pair in pairs:
+        key = _recovery_group_key(pair)
+        if key in covered or key in kept_boots:
+            continue
+        branch = cached.get(key)
+        if branch is not None:
+            outers = branch.outers
+        else:
+            outers = []
+            for overlay in _prefer(add_overlays(tables, pair, cands, sex=sex),
+                                    config.MAX_OVERLAYS_PER_PAIR):
+                got = add_outers(tables, weather, overlay, cands, sex=sex)
+                outers.extend(prefer_outers([o for o in got if not o.style_layered],
+                                            config.MAX_OUTERS_PER_PAIR))
+        shapes = []
+        for outer in outers:
+            # 일반 신발 컷은 유지하고 부츠 후보 안에서도 같은 궁합·금지 검사를 거친다.
+            for shod in _prefer(add_shoes(tables, outer, boots, sex=sex),
+                                config.MAX_SHOES_PER_PAIR):
+                if _tall_shoe(shod):
+                    shape = add_accessories(tables, weather, shod, cands, sex=sex,
+                                            wear_hat=wear_hat, wear_scarf=wear_scarf)
+                    if _recovery_shape_key(shape) not in known:
+                        shapes.append(shape)
+        extra = _boot_lane(weather, shapes, [])
+        if extra:
+            shape = extra[0]
+            known.add(_recovery_shape_key(shape))
+            booted.append(shape.with_pieces(shape.pieces, reasons=(
+                "일반 후보 밖에서 부츠 후보 보존 (T-131 · T-137)",)))
+            if len(booted) >= limit:
+                break
+    return booted
+
+
 def _build_standard(tables: Tables, weather: Weather, cands: dict[str, list[Candidate]], *,
-                    sex: str, wear_hat: bool = True, wear_scarf: bool = True) -> list[Outfit]:
+                    sex: str, wear_hat: bool = True, wear_scarf: bool = True,
+                    recover_boots: bool = True) -> list[Outfit]:
     """2~4단계를 이어 붙인 한 벌 목록 (색은 아직 없다).
 
     상하의 조합마다 형태를 같은 수만큼 만든다 — 한 조합이 가지를 다 써 버리면
@@ -1249,9 +1349,14 @@ def _build_standard(tables: Tables, weather: Weather, cands: dict[str, list[Cand
     (상황 30개에서 1순위 4줄). 예산을 떼면 한 겹 쪽 형태 목록은 T-33을 끈 것과 같다.
     """
     plain: list[Outfit] = []
+    visited: list[_BootBranch] = []
+    cache_boots = (config.BOOT_LANE_ENABLED
+                   and weather.temp_max <= config.BOOT_LANE_MAX_TEMP
+                   and config.BOOT_LANE_MAX_OUTFITS_PER_RUN > 0)
     styled: list[Outfit] = []
     topped: list[Outfit] = []
-    for pair in build_pairs(tables, weather, cands, sex=sex):
+    pairs = build_pairs(tables, weather, cands, sex=sex)
+    for pair in pairs:
         overlays = _prefer(add_overlays(tables, pair, cands, sex=sex),
                            config.MAX_OVERLAYS_PER_PAIR)
         # T-46: 상의 두 겹도 가지 예산을 따로 쓴다 (한 장짜리를 밀어내지 않게)
@@ -1260,6 +1365,7 @@ def _build_standard(tables: Tables, weather: Weather, cands: dict[str, list[Cand
         shapes: list[Outfit] = []
         styled_shapes: list[Outfit] = []
         topped_shapes: list[Outfit] = []
+        plain_outers: list[Outfit] = []
         for with_overlay in top_layers:
             got = add_outers(tables, weather, with_overlay, cands, sex=sex)
             for with_outer in prefer_outers(got, config.MAX_OUTERS_PER_PAIR):
@@ -1280,6 +1386,8 @@ def _build_standard(tables: Tables, weather: Weather, cands: dict[str, list[Cand
                 config.MAX_STYLE_LAYER_OUTERS_PER_PAIR,
                 key=_outside_key), styled_shapes))
             for outers, into in lanes:
+                if cache_boots and into is shapes:
+                    plain_outers.extend(outers)
                 for with_outer in outers:
                     for with_shoes in _prefer(
                             add_shoes(tables, with_outer, cands, sex=sex),
@@ -1287,7 +1395,10 @@ def _build_standard(tables: Tables, weather: Weather, cands: dict[str, list[Cand
                         into.append(
                             add_accessories(tables, weather, with_shoes, cands, sex=sex,
                                         wear_hat=wear_hat, wear_scarf=wear_scarf))
-        plain.extend(_round_robin_by_outer(shapes, config.MAX_SHAPES_PER_PAIR))
+        one_layer = _round_robin_by_outer(shapes, config.MAX_SHAPES_PER_PAIR)
+        plain.extend(one_layer)
+        if cache_boots:
+            visited.append(_BootBranch(pair, shapes, one_layer, plain_outers))
         styled.extend(_round_robin_by_outer(
             styled_shapes, config.MAX_STYLE_LAYER_SHAPES_PER_PAIR,
             key=_outside_key))
@@ -1296,9 +1407,14 @@ def _build_standard(tables: Tables, weather: Weather, cands: dict[str, list[Cand
         # 전체 상한도 한 겹 쪽으로만 센다 — 레이어드가 뒤쪽 조합을 밀어내지 않는다
         if len(plain) >= config.MAX_OUTFITS_PER_RUN:
             break
-    return (plain[:config.MAX_OUTFITS_PER_RUN]
-            + styled[:config.MAX_STYLE_LAYER_OUTFITS_PER_RUN]
-            + topped[:config.MAX_TOP_LAYER_OUTFITS_PER_RUN])
+    plain = plain[:config.MAX_OUTFITS_PER_RUN]
+    styled = styled[:config.MAX_STYLE_LAYER_OUTFITS_PER_RUN]
+    topped = topped[:config.MAX_TOP_LAYER_OUTFITS_PER_RUN]
+    booted = _build_boot_lane(tables, weather, cands, pairs=pairs, visited=visited,
+                              existing=plain + styled + topped, sex=sex,
+                              recover_boots=recover_boots,
+                              wear_hat=wear_hat, wear_scarf=wear_scarf)
+    return plain + booted + styled + topped
 
 
 def hood_parts(outfit: Outfit) -> tuple[tuple[Piece, ...], tuple[Piece, ...]]:

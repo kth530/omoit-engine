@@ -176,12 +176,12 @@ def test_item_fields(data):
                      "레그웨어", "소품", "모자"}, slots
 
 
-def test_thirty_situations_fit_the_page(t):
+def test_thirty_situations_fit_the_page(t, baseline_recommend):
     """상황 30개 모드: 30 · 90 · 아이템 전부가 한 페이지에 들어간다."""
     sys.path.insert(0, str(ROOT / "scripts"))
     from make_review_sheet import SITUATIONS, _request
 
-    entries = [(i, _request(s), recommend(_request(s), t))
+    entries = [(i, _request(s), baseline_recommend(_request(s)))
                for i, s in enumerate(SITUATIONS, start=1)]
     got = adapter.to_page_data(entries, t)
     assert len(got["scen"]) == 30
@@ -270,13 +270,14 @@ def test_viewer_pc_flag_and_musinsa_display_split(t):
                 "slot": "top",
                 "display": "니트",
                 "color": "오트밀",
-                "search": t.items["얇은 니트"].search_text("오트밀"),
+                "search": t.items["라운드넥 니트"].search_text("오트밀"),
             }],
         }],
     }
     rows = adapter.item_rows(1, sample)
     assert rows[0]["color"] == "오트밀"
-    assert rows[0]["q"] == "아이보리 니트"
+    # 검색어 뒤에 붙는 이름은 01 '검색어' 칸이 원본이다 (T-124로 바뀔 수 있다)
+    assert rows[0]["q"] == f"아이보리 {t.items['라운드넥 니트'].search}"
     # T-115 · T-116: 포인트 OFF 기본 토글 · 자동 1칸 예산 1 · point_slots UI 확인
     assert "point_slots" in src
     assert "enable_point" in src
@@ -463,7 +464,7 @@ for(const name of names)for(const color of ['검정','베이지']){
   assert.equal(contents(draw([shirt,{...it,layer:'top2'}])),SHAPES.top('shirt',HEX['흰색'])+g);
  }
 }
-assert.equal(kind('상의','얇은 니트'),'knitT');assert.equal(kind('하의','미니 스커트'),'mini');
+assert.equal(kind('상의','라운드넥 니트'),'knitT');assert.equal(kind('하의','미니 스커트'),'mini');
 '''
     path = tmp_path / 'preppy-items.js'
     path.write_text(script)
@@ -559,3 +560,109 @@ assert.equal(seen.size,names.length);
     path = tmp_path / 'sporty-bottoms.js'
     path.write_text(script)
     subprocess.run([node, str(path)], check=True, capture_output=True, text=True)
+
+
+# ---------------------------------------------------- T-124: 세분화 아이템 그림
+
+#: T-124 확정안의 이름 → (칸, 그림 종류, `data-garment`, 원래 떨어지던 기본 그림).
+#: **01에 아직 없는 아이템이다** (엑셀 반영 대기). 이름은
+#: `docs/clothing-split-design.md` 6-A · 6-C의 확정안 표기 그대로다 (AGENTS 4번).
+#: `카라 니트`는 템플릿의 `/카라|피케/` 가지가 이미 깃 있는 상의로 그려 따로 넣지 않았다.
+SPLIT_ITEMS = {
+    "헨리넥 니트": ("상의", "henleyknit", "henley-knit", "knitT"),
+    "하프집업 니트": ("상의", "halfzipknit", "halfzip-knit", "knitT"),
+    "와이드 데님 팬츠": ("하의", "widedenim", "wide-denim", "jeans"),
+    "기모 와이드 데님 팬츠": ("하의", "widedenim", "wide-denim", "jeans"),
+    "긴 카고 팬츠": ("하의", "cargopants", "cargo-pants", "chino"),
+    "기모 카고 팬츠": ("하의", "cargopants", "cargo-pants", "chino"),
+}
+
+#: 12/18 회의 6번 — 헨리넥 · 하프집업은 앞을 연 모양이다. 여밈이 끝나는 y를 읽어
+#: 몸통(`SHAPES.top`의 58~206)의 1/4~1/2 사이인지 본다. 숫자를 손으로 적지 않는다.
+OPEN_FRONT = {"henleyKnit": "henley-knit", "halfZipKnit": "halfzip-knit"}
+TORSO_TOP, TORSO_BOTTOM = 58, 206
+
+
+def _kind_of(html, slot, name):
+    """page.py가 끼운 `kind()` 가지를 **순서대로** 흉내 내 분류 결과를 돌려준다.
+
+    node 없이 도는 검사다. 가지가 `if(n==="X")` · `if(/A|B/.test(n))`(앞에 `!`와
+    `&&`가 붙기도 한다) 두 모양이라 그대로 읽는다. 삼항 연산자로 끝나는 가지
+    (스커트의 `/미니/` 등)는 건너뛰므로 이 묶음의 이름에만 쓴다.
+    """
+    head = f'if(slot==="{slot}"'
+    block = html[html.index(head):]
+    block = block[:block.index("}")]
+    for cond, kind_key in re.findall(r'if\(([^)]*(?:\([^)]*\))?[^)]*)\)return"(\w+)"', block):
+        ok = True
+        for part in cond.split("&&"):
+            part = part.strip()
+            negate = part.startswith("!")
+            part = part.lstrip("!")
+            exact = re.fullmatch(r'n==="([^"]+)"', part)
+            regex = re.fullmatch(r'/([^/]+)/\.test\(n\)', part)
+            if exact:
+                hit = name == exact.group(1)
+            elif regex:
+                hit = re.search(regex.group(1), name) is not None
+            else:
+                ok = False
+                break
+            ok = ok and (not hit if negate else hit)
+            if not ok:
+                break
+        if ok:
+            return kind_key
+    return None
+
+
+def test_split_item_shapes_are_wired():
+    """T-124: 세분화 아이템의 분류 · 그림 가지가 페이지에 다 들어갔나.
+
+    `page.build()`가 `TemplateChanged`로 멈추지 않고, **이름이 실제로 그 그림으로
+    분류되는지**까지 본다 (기본 `knitT` · `jeans` · `chino`로 떨어지면 실패).
+    """
+    html = page.build({"scen": [], "outs": [], "items": []}, start_no=1,
+                      show_nav=False, show_stats=False, subtitle="세분화")
+    for name, (slot, kind_key, garment, fallback) in SPLIT_ITEMS.items():
+        got = _kind_of(html, slot, name)
+        assert got == kind_key, f"{name}이 {got}로 분류된다 (기대 {kind_key})"
+        assert got != fallback, f"{name}이 기본 그림 {fallback}으로 떨어진다"
+        assert f'data-garment="{garment}"' in html, f"{name} 그리는 함수가 없다"
+
+
+def test_open_front_knits_show_a_v(request):
+    """12/18 회의 6번: 헨리넥 · 하프집업은 **앞을 연 모양**으로 그린다.
+
+    여민 그림과 가르는 두 가지를 본다 — ① 안쪽이 보이도록 더 어두운 면
+    (`shade(c, 1 미만)`)을 덧그리고 ② 그 면이 몸통 위에서 1/4~1/2쯤 내려온다.
+    좌표는 `page.py`에서 읽어 비교한다 (기대값을 손으로 적지 않는다).
+    """
+    source = (request.config.rootpath / "tools/viewer/page.py").read_text(encoding="utf-8")
+    for func, garment in OPEN_FRONT.items():
+        body = source[source.index(f"function {func}(c){{"):]
+        body = body[:body.index("\n}")]
+        assert f'data-garment="{garment}"' in body
+        opening = re.search(r'P\("([^"]+)",shade\(c,\.\d+\)', body)
+        assert opening, f"{func}에 안쪽이 보이는 면이 없다 (여민 그림이다)"
+        depth = max(float(y) for y in re.findall(r'[ML]\s*[\d.]+\s+([\d.]+)', opening.group(1)))
+        torso = TORSO_BOTTOM - TORSO_TOP
+        share = (depth - TORSO_TOP) / torso
+        assert 0.25 <= share <= 0.5, f"{func}의 여밈이 몸통의 {share:.0%}다 (1/4~1/2이어야 한다)"
+
+
+def test_split_item_names_match_table(t):
+    """T-124: 01에 아이템이 들어오면 **뷰어가 쓰는 이름과 같아야** 한다 (AGENTS 4번).
+
+    아직 표에 없으면 건너뛴다 — **아이템을 묶음별로 나눠 넣기 때문에** 한 번에 다 들어오지는
+    않는다. 표에 들어왔는데 표기가 다르면 뷰어가 조용히 기본 그림(`knitT` · `jeans` ·
+    `chino`)으로 되돌아가므로, 그때 여기서 잡는다.
+    """
+    by_name = {i.display_name for i in t.items.values()}
+    present = [n for n in SPLIT_ITEMS if n in by_name]
+    if not present:
+        pytest.skip("세분화 아이템이 아직 01에 없다 (엑셀 반영 대기)")
+    for name in present:
+        slot = SPLIT_ITEMS[name][0]
+        item = next(i for i in t.items.values() if i.display_name == name)
+        assert item.slot == slot, f"{name}의 칸이 {item.slot}이다 (뷰어는 {slot}로 그린다)"

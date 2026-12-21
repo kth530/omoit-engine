@@ -1,5 +1,6 @@
 """7단계 정렬 · 3개 고르기."""
 
+from collections import Counter
 from dataclasses import replace
 
 import pytest
@@ -490,6 +491,26 @@ def test_pick_unique_top(t):
     assert len(rank.pick(only, count=2)) == 2
 
 
+def test_pick_unique_bottom(t):
+    """T-123: 한 상황 안에서 세 벌의 하의도 서로 다르게. 못 채우면 겹쳐도 된다 (T-57과 같은 방식)."""
+    pool = []
+    for pid, top, bottom in (("C001", "맨투맨", "데님 팬츠"),
+                             ("C003", "긴소매 티셔츠", "데님 팬츠"),
+                             ("C004", "반소매 티셔츠", "슬랙스")):
+        pool.append(scored(t, fake(t, pid, pieces=[("top", top), ("bottom", bottom)],
+                                   colors=({"맨투맨": "네이비",
+                                            "긴소매 티셔츠": "흰색",
+                                            "반소매 티셔츠": "베이지"}[top],
+                                           {"데님 팬츠": "연청",
+                                            "슬랙스": "검정"}[bottom]))))
+    got = rank.pick(pool, count=2)
+    assert len({s.bottom_key for s in got}) == 2         # 하의가 서로 다르다
+
+    # 하의가 하나뿐이면 제약을 풀어서라도 채운다 (빈칸으로 내보내지 않는다)
+    only = [s for s in pool if s.bottom_key == "데님 팬츠"]
+    assert len(rank.pick(only, count=2)) == 2
+
+
 def test_pick_unique_pair(t):
     """T-04: 같은 상하의 조합 ID는 3개 중 한 번만."""
     shapes = {
@@ -698,7 +719,7 @@ def test_top_layer_first_rank_needs_basic_grade(t):
     """T-48: 상의 두 겹은 1순위에 '기본' 등급만 ('가능'은 2 · 3순위에서)."""
     def two_tops(pair_id, grade, shoes):
         base = fake(t, pair_id, pieces=[("top", "반소매 티셔츠"), ("bottom", "데님 팬츠"),
-                                        ("top", "얇은 니트")],
+                                        ("top", "라운드넥 니트")],
                     colors=("흰색", "검정", "검정"), shoes=shoes)
         return rank.score(t, outfit_mod.Outfit(
             pair_id=pair_id, pieces=base.pieces, pair_grade="기본",
@@ -1026,7 +1047,7 @@ def test_t91_pick_caps_semi_point_and_dark_brown_outer_to_one(t):
     """T-118: 세 카드 중 준포인트 · 다크브라운 아우터는 최대 1장으로 분산한다 (부족 시 완화)."""
     s1 = scored(t, fake(
         t, "C001",
-        pieces=[("outer", "겨울 울 코트"), ("top", "얇은 니트"), ("bottom", "슬랙스")],
+        pieces=[("outer", "겨울 울 코트"), ("top", "라운드넥 니트"), ("bottom", "슬랙스")],
         colors=("다크브라운", "아이보리", "검정"),
     ), temp=6)
     s2 = scored(t, fake(
@@ -1081,12 +1102,95 @@ def test_card_layer_extension_preserves_existing_order_and_other_cards(t, monkey
         return [[added, existing], [added, other]]
 
     monkeypatch.setattr(rank, 'pick_alternatives', ranked_new_first)
-    after = rank.extend_card_alternatives(t, [], [added], [main, other], groups,
+    after = rank.extend_card_alternatives(t, [added], [main, other], groups,
                                           card=config.PREPPY_LAYER_CARD, limit=2)
     assert after[0][0] is existing
     assert after[0][1].outfit == added.outfit
     assert after[1] == groups[1]
     assert groups == [[existing], [other]]
-    full = rank.extend_card_alternatives(t, [], [added], [main, other], groups,
+    full = rank.extend_card_alternatives(t, [added], [main, other], groups,
                                          card=config.PREPPY_LAYER_CARD, limit=1)
     assert full == groups
+
+
+def test_card_layer_excludes_known_bodies_before_limit_and_respects_reserved_slot(t):
+    """T-136: 앞선 중복 두 벌을 제외해 전용 후보에 자리를 주고 기존 전용은 보호한다."""
+    card = t.card_of('스포티')
+    examples = []
+    seen = set()
+    for row in t.pairs.values():
+        if not row.get('bottom') or not all(
+                card in t.cards_of_item(t.items[row[slot]]) for slot in ('top', 'bottom')):
+            continue
+        s = scored(t, fake(t, row['id'], grade=row['grade'], pieces=[
+            ('top', row['top']), ('bottom', row['bottom'])])).with_style(card)
+        body = rank.body_key(t, s.outfit)
+        if body in seen:
+            continue
+        seen.add(body)
+        examples.append(s)
+        if len(examples) == 4:
+            break
+    assert len(examples) == 4
+    # T-136: 선택 순서 검증을 위해 품질은 동률·적당으로 두고 표 ID 순서만 남긴다.
+    base = examples[0]
+    main, first, last, extra = [replace(
+        s, warmth=replace(s.warmth, outdoor=warmth_mod.OK, indoor=warmth_mod.OK),
+        key=dict(base.key, id=s.outfit.pair_id)) for s in examples]
+    assert rank._alternative_allowed(t, extra, main, first=True)
+    groups = [[first, last]]
+    result = rank.extend_card_alternatives(
+        t, [first, last, extra], [main], groups, card=card, limit=2)
+    assert [s.outfit for s in result[0]] == [first.outfit, extra.outfit]
+    assert result[0][-1].reserved_slot == 'T-104'
+    assert groups == [[first, last]]
+
+    protected = [[first, replace(last, reserved_slot='T-105')]]
+    assert rank.extend_card_alternatives(
+        t, [extra], [main], protected, card=card, limit=2) == protected
+    assert rank.extend_card_alternatives(
+        t, [extra], [main], [[first]], card=card, limit=1) == [[first]]
+    bad = replace(extra, key=dict(extra.key, tier2=main.key['tier2'] + 1))
+    assert rank.extend_card_alternatives(
+        t, [bad], [main], groups, card=card, limit=2) == groups
+
+
+def test_family_rotation_lets_a_split_sibling_take_a_card(t, monkeypatch):
+    """T-128: 원형이 그 요청에서 이미 쓰이면 **같은 가문의 형제**가 자리를 잡는다.
+
+    세분화는 원형에서 값을 복사해 판정이 늘 동점이고, 동점은 02 짝 ID로 갈려 뒤 번호인
+    세분화가 영영 진다 (6-G). 끄면 원형만, 켜면 형제도 나오는지 본다 — 어느 옷이 형제인지는
+    **01 '세분화 원형'에서 읽는다**.
+    """
+    from make_review_sheet import SITUATIONS, _request
+    from engine.recommend import recommend
+
+    kids = {i.name for i in t.items.values() if i.split_parent}
+    assert kids, "01 '세분화 원형'이 비어 있다"
+
+    def worn(on):
+        """상황 몇 개의 대표 90줄에서 아이템이 몇 번 쓰였나."""
+        with monkeypatch.context() as ctx:
+            ctx.setattr(config, "PREFER_UNUSED_FAMILY", on)
+            got = Counter()
+            for n in (0, 2, 7, 18, 19):          # 6-G에서 가문이 겹쳤던 상황들
+                for o in recommend(_request(SITUATIONS[n]), t)["outfits"]:
+                    got.update(i["item"] for i in o["items"])
+            return got
+
+    off, on = worn(False), worn(True)
+    assert sum(on[k] for k in kids) > sum(off[k] for k in kids), "형제가 더 안 나왔다"
+    # 밀려난 것은 **어느 가문의 식구**다 — 가문 밖 옷이 가문 때문에 빠지지는 않는다.
+    # (형제가 원형 자리를 그대로 잇는다는 뜻은 아니다. 뒤로 밀린 자리를 동점인 **다른**
+    #  가문의 식구가 가져갈 수도 있다 — 그래서 '가문 안'까지만 본다.)
+    families = {i.name for i in t.items.values() if i.family}
+    assert any(name in families for name in off if on[name] < off[name])
+
+
+def test_family_rotation_is_pure(t):
+    """T-128: 두 번 골라도(같은 입력이면) 결과가 같다 — 엔진은 순수 함수다 (AGENTS 7번)."""
+    from make_review_sheet import SITUATIONS, _request
+    from engine.recommend import recommend
+
+    request = _request(SITUATIONS[19])
+    assert recommend(request, t) == recommend(request, t)

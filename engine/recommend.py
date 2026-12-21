@@ -202,7 +202,7 @@ def recommend(request: Request, tables: Tables | None = None, *,
         alternative_pool = scored + extra + additional + overlay_scored
         alternatives = rank.pick_alternatives(tables, alternative_pool, chosen,
                                               limit=alternatives_per_card)
-        # T-104: 본선/기존 대안을 먼저 고른 뒤 프레피 기본 레이어드만 빈 자리에 더한다.
+        # T-104·T-136: 기존 대안 뒤 전용 후보를 고르고 T-127로 자리를 확보한다.
         if (config.PREPPY_LAYER_ALTERNATIVES_ENABLED
                 and any(s.slot_style == config.PREPPY_LAYER_CARD for s in chosen)):
             layers = outfit_mod.build_card_layer_alternatives(
@@ -210,7 +210,7 @@ def recommend(request: Request, tables: Tables | None = None, *,
                 wear_hat=request.wear_hat, wear_scarf=request.wear_scarf)
             layer_scored = _score_shapes(tables, request, weather, layers)
             alternatives = rank.extend_card_alternatives(
-                tables, alternative_pool, layer_scored, chosen, alternatives,
+                tables, layer_scored, chosen, alternatives,
                 card=config.PREPPY_LAYER_CARD, limit=alternatives_per_card)
         completed_alternatives = []
         for old_main, new_main, rows in zip(chosen, completed_chosen, alternatives):
@@ -232,7 +232,9 @@ def recommend(request: Request, tables: Tables | None = None, *,
             {"rank": index, "style": main.slot_style,
              "outfits": [dict(_as_dict(tables, _choose_shoe_details(tables, request, weather, [
                                   _complete_shoes(tables, request, weather, s)])[0], index, base_messages),
-                              alternative_index=alternative_index)
+                              alternative_index=alternative_index,
+                              # T-127: 전용 자리로 들어온 줄이면 그 결정 번호 (일반은 None)
+                              reserved_slot=s.reserved_slot)
                          for alternative_index, s in enumerate(rows, start=1)]}
             for index, (main, rows) in enumerate(zip(completed_chosen, completed_alternatives), start=1)]
     return result
@@ -314,7 +316,7 @@ def _extend_outer_alternatives(tables: Tables, request: Request, weather: weathe
     result = [list(rows) for rows in groups]
     for index, (main, completed_main) in enumerate(zip(chosen, completed_chosen)):
         card = main.slot_style
-        if not card or len(result[index]) >= limit:
+        if not card:
             continue
         shapes = outfit_mod.build_card_outer_outfits(
             tables, weather, cands, card=card, sex=request.sex,
@@ -323,17 +325,18 @@ def _extend_outer_alternatives(tables: Tables, request: Request, weather: weathe
         proposed = rank.pick_alternatives(tables, scored, chosen, limit=limit)[index]
         seen = {rank.body_key(tables, s.outfit) for s in result[index] + [main]}
         for candidate in proposed:
-            if len(result[index]) >= limit:
-                break
             key = rank.body_key(tables, candidate.outfit)
             if key in seen:
                 continue
             completed = _complete_base_tee(tables, request, weather, candidate)
             kept = _preserve_completed_alternative(candidate, main, completed, completed_main)
             if kept is not None:
+                if not rank.make_room(result[index], limit):    # T-127: 전용이 먼저다
+                    break
                 seen.add(key)
-                result[index].append(replace(kept, reasons=kept.reasons + (
-                    f"01 대안 전용 카드 {card}: 기존 대안 뒤 연결 아우터 추가 (T-107)",)))
+                result[index].append(replace(kept, reserved_slot="T-107",
+                                             reasons=kept.reasons + (
+                    f"01 대안 전용 카드 {card}: 연결 아우터로 대안 자리를 잡음 (T-107 · T-127)",)))
     return result
 
 
@@ -345,7 +348,7 @@ def _extend_item_alternatives(tables: Tables, request: Request, weather: weather
     result = [list(rows) for rows in groups]
     cards = {i.alternative_card for i in tables.items.values() if i.alternative_card}
     for index, (main, completed_main) in enumerate(zip(chosen, completed_chosen)):
-        if main.slot_style not in cards or len(result[index]) >= limit:
+        if main.slot_style not in cards:
             continue
         shapes = outfit_mod.build_item_alternatives(
             tables, weather, cands, card=main.slot_style, sex=request.sex,
@@ -361,8 +364,6 @@ def _extend_item_alternatives(tables: Tables, request: Request, weather: weather
         proposed = rank.pick_alternatives(tables, scored, chosen, limit=limit)[index]
         seen = {rank.body_key(tables, s.outfit) for s in result[index] + [main]}
         for candidate in proposed:
-            if len(result[index]) >= limit:
-                break
             key = rank.body_key(tables, candidate.outfit)
             if key in seen:
                 continue
@@ -370,9 +371,12 @@ def _extend_item_alternatives(tables: Tables, request: Request, weather: weather
             kept = _preserve_completed_alternative(candidate, main, completed, completed_main)
             if kept is None:
                 continue
+            if not rank.make_room(result[index], limit):        # T-127: 전용이 먼저다
+                break
             seen.add(key)
-            result[index].append(replace(kept, reasons=kept.reasons + (
-                f"대표·기존 대안을 보존하고 {main.slot_style} 빈 자리에 새 아이템 추가 (T-105)",)))
+            result[index].append(replace(kept, reserved_slot="T-105",
+                                         reasons=kept.reasons + (
+                f"대표를 보존하고 {main.slot_style}의 대안 자리를 새 아이템으로 잡음 (T-105 · T-127)",)))
     return result
 
 
@@ -397,9 +401,9 @@ def _varied_item_alternatives(tables: Tables, request: Request, weather: weather
         return tuple(p.item.name for p in candidate.outfit.by_slot(slot)
                      if p.role != config.BASE_TEE_ROLE)
 
-    while len(result) < limit:
+    while True:
         options = [s for s in eligible if rank.body_key(tables, s.outfit) not in seen]
-        if not options:
+        if not options or not rank.make_room(result, limit):    # T-127: 전용이 먼저다
             break
         used = [{signature(s, slot) for s in [main] + result} for slot in slots]
 
@@ -409,8 +413,8 @@ def _varied_item_alternatives(tables: Tables, request: Request, weather: weather
             return sum(repeated), repeated[0]
 
         selected = min(options, key=diversity_key)
-        result.append(replace(selected, reasons=selected.reasons + (
-            f"01 대안 다양성 칸: 대표·기존 대안 보존 후 칸 반복을 약하게 줄임 (T-109)",)))
+        result.append(replace(selected, reserved_slot="T-109", reasons=selected.reasons + (
+            f"01 대안 다양성 칸: 대표 보존 후 칸 반복을 약하게 줄임 (T-109 · T-127)",)))
         seen.add(rank.body_key(tables, selected.outfit))
     return result
 

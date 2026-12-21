@@ -12,7 +12,7 @@ data/build는 엑셀 시트와 1:1이다 (D-17). 여기서 하는 일:
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from pathlib import Path
 
@@ -54,6 +54,11 @@ class Item:
     base_tee_color: str | None = None
     keep_as_base_tee: bool = False
     hood_type: str | None = None  # T-98: 공란은 미분류이며 후드 없음 보장이 아니다.
+    # T-128: 01 '세분화 원형'이 가리키는 원형의 아이템 ID (빈칸 = 원형이거나 안 나눔)
+    split_parent: str | None = None
+    # T-128: 가문 키 = 원형의 **이름**. `load()`가 위 ID를 풀어 가문 식구 모두에 채운다
+    # (원형 자신에게도). 가문이 없으면 None이라 7단계에서 늘 0점이다
+    family: str | None = None
     shoe_parent: str | None = None
     post_shoe_only: bool = False  # T-99: 일반 후보·카드 공급량에 참여하지 않는다.
     shoe_use: str | None = None
@@ -333,6 +338,7 @@ def load() -> Tables:
             base_tee_color=row.get("base_tee_color") or None,
             keep_as_base_tee=row.get("keep_as_base_tee", False),
             hood_type=row.get("hood_type") or None,
+            split_parent=row.get("split_parent") or None,
             shoe_parent=row.get("shoe_parent") or None,
             post_shoe_only=row.get("post_shoe_only", False),
             shoe_use=row.get("shoe_use") or None,
@@ -348,6 +354,22 @@ def load() -> Tables:
                                              row.get("alternative_diversity_slots", ())),
         )
         items[item.name] = item
+
+    # T-128: '세분화 원형'의 아이템 ID를 **원형의 이름**으로 풀어 가문 식구 모두에 채운다
+    # (원형 자신에게도). 7단계가 이 값 하나만 보고 가문을 안다 — 표를 다시 뒤지지 않는다.
+    by_id = {i.id: i for i in items.values()}
+    for item in list(items.values()):
+        if not item.split_parent:
+            continue
+        proto = by_id.get(item.split_parent)
+        if proto is None:
+            raise ValueError(
+                f"01 '세분화 원형' {item.id}: 원형 {item.split_parent}이 표에 없다")
+        if proto.split_parent:
+            raise ValueError(
+                f"01 '세분화 원형' {item.id}: 원형 {proto.id}도 세분화라 가문이 겹친다")
+        items[item.name] = replace(item, family=proto.name)
+        items[proto.name] = replace(items[proto.name], family=proto.name)
 
     style_fit_raw = _read("02_style_fit")
     groups_raw = _read("02_style_groups")            # T-66: 스타일 묶음 7개

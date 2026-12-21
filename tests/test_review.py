@@ -8,7 +8,6 @@ from pathlib import Path
 import pytest
 
 from engine import load
-from engine.recommend import Request, recommend
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -73,15 +72,15 @@ def test_covers_sex_skin_personal_color_styles(t):
     assert any(s[1] - s[0] >= 10 for s in SITUATIONS)          # 일교차 큰 날
 
 
-def test_every_situation_yields_three_outfits(t):
+def test_every_situation_yields_three_outfits(t, baseline_recommend):
     for situation in SITUATIONS:
-        got = recommend(_request(situation), t)
+        got = baseline_recommend(_request(situation))
         assert len(got["outfits"]) == 3, situation
         for outfit in got["outfits"]:
             assert outfit["items"] and outfit["reasons"]
 
 
-def test_every_piece_has_color_and_search_everywhere(t):
+def test_every_piece_has_color_and_search_everywhere(t, baseline_recommend):
     """T-22 회귀 — 상황 30개 전체에서 조각마다 색 · 검색어가 있어야 한다.
 
     6단계에서 기모 아이템으로 바꾸면 이름이 달라져, 색을 이름으로 기록하던
@@ -90,7 +89,7 @@ def test_every_piece_has_color_and_search_everywhere(t):
     """
     missing = []
     for index, situation in enumerate(SITUATIONS, start=1):
-        got = recommend(_request(situation), t)
+        got = baseline_recommend(_request(situation))
         for outfit in got["outfits"]:
             for item in outfit["items"]:
                 if item["color"] is None or item["search"] is None:

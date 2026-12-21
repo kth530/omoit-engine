@@ -252,7 +252,7 @@ def test_two_layers_only_when_one_is_not_enough(t):
     """
     w, c = setup(t, 10, 13)
     base = next(p for p in outfit_mod.build_pairs(t, w, c, sex="공용")
-                if p.first("top") and p.first("top").item.name == "얇은 니트"
+                if p.first("top") and p.first("top").item.name == "라운드넥 니트"
                 and p.first("bottom") and p.first("bottom").item.name == "슬랙스")
     got = outfit_mod.add_outers(t, w, base, c, sex="공용")
 
@@ -404,7 +404,7 @@ def test_style_layer_can_be_turned_off(t):
 
 
 def test_style_layer_has_its_own_branch_budget(t):
-    """T-35: 멋 레이어드를 켜도 **한 겹 쪽 형태 목록은 그대로다** (예산을 따로 쓴다).
+    """T-35·T-86: 일반/별도 예산별 멋 레이어드 상한과 한 겹 형태 보존을 검사한다.
 
     같은 가지 예산을 나눠 쓰던 동안에는 두 겹 후보가 prefer_outers(3) ·
     _round_robin_by_outer(8) · MAX_OUTFITS_PER_RUN에서 자리를 다퉈, 살아남는 한 겹 ·
@@ -423,7 +423,12 @@ def test_style_layer_has_its_own_branch_budget(t):
     assert styled, "T-33을 켜면 멋 레이어드 형태가 나온다"
     assert [o.item_names for o in on if not o.style_layered] == \
         [o.item_names for o in off], "멋 레이어드가 한 겹 쪽 형태를 밀어냈다"
-    assert len(styled) <= config.MAX_STYLE_LAYER_OUTFITS_PER_RUN
+    regular = [o for o in on if not outfit_mod._uses_separate_budget(o)]
+    separate = [o for o in on if outfit_mod._uses_separate_budget(o)]
+    # T-86: 별도 경로를 더한 합계에 일반 경로의 상한을 적용하지 않는다.
+    for branch in (regular, separate):
+        assert sum(o.style_layered for o in branch) <= config.MAX_STYLE_LAYER_OUTFITS_PER_RUN
+    assert len(separate) <= config.SEPARATE_ITEM_MAX_OUTFITS_PER_RUN
 
 
 def test_style_layer_spreads_over_outside_outers(t):
@@ -525,7 +530,7 @@ def test_top_layer_allows_only_one_outer(t):
     plain = outfit_mod.add_outers(t, w_cold, pair, c_cold, sex="여성")
     assert any(len(o.by_slot("outer")) == 2 for o in plain), "한 장일 때는 두 겹이 나온다"
 
-    second = outfit_mod.Piece(slot="top", item=t.items["얇은 니트"], role="top2")
+    second = outfit_mod.Piece(slot="top", item=t.items["라운드넥 니트"], role="top2")
     two_tops = pair.with_pieces(list(pair.pieces) + [second])
     for got in outfit_mod.add_outers(t, w_cold, two_tops, c_cold, sex="여성"):
         assert len(got.by_slot("outer")) <= config.TOP_LAYER_MAX_OUTER_LAYERS
@@ -534,7 +539,7 @@ def test_top_layer_allows_only_one_outer(t):
 def test_top_layer_follows_outer_top_temperature(t):
     """T-45: 기온은 겉 상의를 따른다 — 속 상의는 **최고만** 지키고 최저는 안 본다.
 
-    반소매 티셔츠(20~40℃)는 선선한 날 1단계에서 빠지지만, 셔츠 · 얇은 니트 아래
+    반소매 티셔츠(20~40℃)는 선선한 날 1단계에서 빠지지만, 셔츠 · 라운드넥 니트 아래
     속 상의로는 쓸 수 있다 (아우터 두 겹에서 속 아우터가 겉 아우터 기온을 따르는 것과 같다).
     따뜻함은 두 장을 더해 판정한다.
     """
@@ -936,7 +941,7 @@ def test_base_tee_does_not_open_plain_shirt_or_shirt_under_knit(t):
     for pieces, colors in [
         ((outfit_mod.Piece('top', t.items['셔츠']),), ('네이비',)),
         ((outfit_mod.Piece('top', t.items['셔츠']),
-          outfit_mod.Piece('top', t.items['얇은 니트'], role='top2')), ('네이비', '검정')),
+          outfit_mod.Piece('top', t.items['라운드넥 니트'], role='top2')), ('네이비', '검정')),
     ]:
         original = outfit_mod.Outfit('TEST', pieces, '기본', colors=colors)
         completed, added = outfit_mod.add_base_tee(t, w, original, sex='여성')
@@ -1088,3 +1093,125 @@ def test_card_outer_main_pool_keeps_recipe_only_bodies_out_and_is_deterministic(
     regular=candidates.collect_with_legwear(t,w,sex='여성')
     assert item.name not in {c.item.name for rows in regular.values() for c in rows}
     assert t==before
+
+
+def test_boot_lane_keeps_one_tall_shoe_when_cold(t, monkeypatch):
+    """T-131: 추울 때 목 있는 신발 한 켤레가 가지 예산 밖에 살아남는다.
+
+    `_round_robin_by_outer`가 아우터마다 '1등 신발'만 남기는데 부츠는 `_prefer`의
+    기본템 수에서 먼저 져서, 02를 열어도(T-126) 부츠 코디가 **아예 안 만들어졌다**.
+    """
+    def is_tall(o):
+        shoe = o.first('shoes')
+        return bool(shoe) and shoe.item.shoe_height in config.BOOT_LANE_HEIGHTS
+
+    def tall(outfits):
+        return {o.first('shoes').item.name for o in outfits if is_tall(o)}
+
+    w = weather.read(t, temp_min=-3, temp_max=4)
+    assert w.temp_max <= config.BOOT_LANE_MAX_TEMP
+    c = candidates.collect(t, w, sex='남성')
+    with monkeypatch.context() as off:
+        off.setattr(config, 'BOOT_LANE_ENABLED', False)
+        before = outfit_mod.build(t, w, c, sex='남성')
+    after = outfit_mod.build(t, w, c, sex='남성')
+    assert not tall(before) and tall(after)
+    # 기존 줄을 밀어내지 않고 **더한다** — 예산을 늘리는 안과 다른 점이다
+    assert len(after) > len(before)
+    # 목 없는 신발 줄은 **하나도 잃지 않는다** — 예산을 늘리는 안과 다른 점이다
+    # (레인이 자기 상한을 쓰므로 뒤쪽 조합이 잘려 나가지 않는다). 레이어드 레인이
+    # 뒤로 밀리면서 순서는 달라질 수 있어 **묶음으로** 비교한다.
+    def names(outfits):
+        return sorted((o.pair_id, tuple(p.item.name for p in o.pieces))
+                      for o in outfits if not is_tall(o))
+
+    assert names(after) == names(before)
+    assert after == outfit_mod.build(t, w, c, sex='남성')
+
+    # 따뜻한 날에는 한 켤레도 남기지 않는다
+    warm = weather.read(t, temp_min=18, temp_max=26)
+    assert warm.temp_max > config.BOOT_LANE_MAX_TEMP
+    assert not tall(outfit_mod.build(t, warm, candidates.collect(t, warm, sex='남성'),
+                                     sex='남성'))
+
+
+@pytest.mark.parametrize("sex", ["남성", "여성"])
+@pytest.mark.parametrize("temps", [(-5, 2), (2, 6), (6, 8), (8, 9)])
+def test_boot_pass_preserves_legacy_and_separate_candidates(t, monkeypatch, sex, temps):
+    """T-137: 새 부츠만 더하며 기존 일반·부츠·T-86 후보와 그 순서를 유지한다."""
+    w, c = setup(t, *temps, sex=sex)
+    actual = outfit_mod.build(t, w, c, sex=sex, wear_hat=False, wear_scarf=False)
+    original = outfit_mod._build_standard
+
+    def legacy(*args, **kwargs):
+        """독립 복구만 끈 기존 레인 경로를 비교 기준으로 실행한다."""
+        return original(*args, **dict(kwargs, recover_boots=False))
+
+    monkeypatch.setattr(outfit_mod, "_build_standard", legacy)
+    before = outfit_mod.build(t, w, c, sex=sex, wear_hat=False, wear_scarf=False)
+    additions = [o for o in actual if o not in before]
+    assert [o for o in actual if o in before] == before
+    assert [o for o in actual if outfit_mod._uses_separate_budget(o)] == [
+        o for o in before if outfit_mod._uses_separate_budget(o)]
+    assert len(additions) <= config.BOOT_LANE_MAX_OUTFITS_PER_RUN
+    assert all(outfit_mod._tall_shoe(o) and not outfit_mod._uses_separate_budget(o)
+               for o in additions)
+    assert all("T-137" in " ".join(o.reasons) for o in additions)
+    assert len({outfit_mod._recovery_shape_key(o) for o in additions}) == len(additions)
+    assert all(t.excluded_together(o.item_names) != "X" for o in additions)
+    assert all(not o.by_slot("hat") and config.SCARF_NAME not in o.item_names
+               for o in additions)
+    if temps == (2, 6):
+        assert not any(outfit_mod._tall_shoe(o) for o in before)
+        assert additions
+    if temps == (-5, 2) or w.temp_max > config.BOOT_LANE_MAX_TEMP:
+        assert actual == before
+
+
+def test_boot_pass_reaches_pairs_after_plain_limit_and_keeps_fleece_variants(t, monkeypatch):
+    """T-137: 일반 순회가 끝난 뒤의 기모 가지도 부츠 전용 패스에서 검사한다."""
+    w, c = setup(t, 2, 6, sex="남성")
+    pairs = outfit_mod.build_pairs(t, w, c, sex="남성")
+    # 같은 짝 ID의 원형·기모 가지를 표에서 골라 구성 중복과 구분한다.
+    first = next(p for p in pairs if any(
+        q.pair_id == p.pair_id and q.item_names != p.item_names for q in pairs))
+    second = next(p for p in pairs if p.pair_id == first.pair_id
+                  and p.item_names != first.item_names)
+    monkeypatch.setattr(outfit_mod, "build_pairs", lambda *a, **k: [first, second])
+    monkeypatch.setattr(config, "MAX_OUTFITS_PER_RUN", 1)
+    monkeypatch.setattr(config, "BOOT_LANE_MAX_OUTFITS_PER_RUN", 2)
+    legacy = outfit_mod._build_standard(t, w, c, sex="남성", recover_boots=False)
+    actual = outfit_mod._build_standard(t, w, c, sex="남성")
+    extra = [o for o in actual if o not in legacy]
+    assert len(extra) == 2
+    assert {outfit_mod._recovery_group_key(o) for o in extra} == {
+        outfit_mod._recovery_group_key(first), outfit_mod._recovery_group_key(second)}
+    assert [o for o in actual if o in legacy] == legacy
+    assert actual == outfit_mod._build_standard(t, w, c, sex="남성")
+    monkeypatch.setattr(config, "BOOT_LANE_MAX_OUTFITS_PER_RUN", 1)
+    limited = outfit_mod._build_standard(t, w, c, sex="남성")
+    assert [o for o in limited if o not in legacy] == extra[:1]
+
+
+def test_boot_pass_respects_disabled_empty_and_excluded_shoes(t, monkeypatch):
+    """T-137: 전용 패스도 높이 후보·X·스위치·0 예산을 우회하지 않는다."""
+    w, c = setup(t, 2, 6, sex="남성")
+    pair = outfit_mod.build_pairs(t, w, c, sex="남성")[0]
+    boots = [row for row in c["shoes"] if row.item.shoe_height in config.BOOT_LANE_HEIGHTS]
+    assert boots
+
+    def run(tables=t, pool=c):
+        """일반 후보 없이 한 허용 짝을 독립 부츠 패스에 넣는다."""
+        return outfit_mod._build_boot_lane(tables, w, pool, pairs=[pair], visited=[],
+            existing=[], sex="남성", recover_boots=True, wear_hat=True, wear_scarf=True)
+
+    assert run()
+    assert not run(pool=dict(c, shoes=[row for row in c["shoes"] if row not in boots]))
+    blocked = replace(t, exclusions={**t.exclusions, **{
+        frozenset({pair.first("top").item.name, row.item.name}): "X" for row in boots}})
+    assert not run(tables=blocked)
+    with monkeypatch.context() as off:
+        off.setattr(config, "BOOT_LANE_ENABLED", False)
+        assert not run()
+    monkeypatch.setattr(config, "BOOT_LANE_MAX_OUTFITS_PER_RUN", 0)
+    assert not run()

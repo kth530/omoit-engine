@@ -108,6 +108,48 @@ function tennisSkirt(c){
 }
 '''
 
+# T-124: 니트 넥 3종과 와이드 데님을 단품 · 착장에서 구별한다.
+# 헨리넥 · 하프집업은 **앞을 연 모양**으로 그린다 (2026-12-18 회의 6번) — 여밈을 몸통 길이의
+# 1/3~2/5쯤(y 58 → 112 · 118) 내리고 젖혀진 플래킷과 안쪽 V를 함께 그려 닫힌 니트와 가른다.
+# 01에 아이템이 들어오기 전에는 이름이 안 맞아 아무 가지도 타지 않는다 (추천 판정과 무관).
+SPLIT_ITEM_SCRIPT = r"""
+function henleyKnit(c){
+ const s=st(c);let g=SHAPES.top("knitT",c);
+ g+=P("M90 60 Q100 68 110 60 L104 112 L96 112 Z",shade(c,.74),s);
+ g+=P("M90 60 L96 112 L87 110 L81 62 Z",shade(c,.92),s);
+ g+=P("M110 60 L104 112 L113 110 L119 62 Z",shade(c,.92),s);
+ g+=L("M100 112 L100 136",s,1.4);
+ for(let y=120;y<=132;y+=12)g+=`<circle cx="100" cy="${y}" r="2.2" fill="${s}"/>`;
+ g+=L("M64 198 L138 198",s,1);
+ return `<g data-garment="henley-knit">${g}</g>`;
+}
+function halfZipKnit(c){
+ const s=st(c);let g=SHAPES.top("knitT",c);
+ g+=P("M88 60 Q100 68 112 60 L105 118 L95 118 Z",shade(c,.74),s);
+ g+=P("M88 60 L95 118 L84 116 L81 58 Z",shade(c,.88),s);
+ g+=P("M112 60 L105 118 L116 116 L119 58 Z",shade(c,.88),s);
+ g+=L("M96 118 L100 124 L104 118",s,1.4);
+ g+=`<rect x="97" y="122" width="6" height="11" rx="2" fill="${s}"/>`;
+ g+=L("M100 133 L100 150",s,2.2);
+ g+=L("M64 198 L138 198",s,1);
+ return `<g data-garment="halfzip-knit">${g}</g>`;
+}
+function cargoPants(c){
+ const s=st(c);let g=SHAPES.bottom("chino",c);
+ g+=P("M66 268 L88 268 L89 306 L65 306 Z M112 268 L134 268 L135 306 L111 306 Z",shade(c,.96),s);
+ g+=P("M65 267 L89 267 L87 276 L67 276 Z M111 267 L135 267 L133 276 L113 276 Z",c,s);
+ g+=L("M71 298 L83 298 M117 298 L129 298",s,.8,'opacity=".55"');
+ return `<g data-garment="cargo-pants">${g}</g>`;
+}
+function wideDenim(c){
+ const s=st(c);
+ let g=P("M64 204 L136 204 L158 396 L104 398 L100 250 L96 398 L42 396 Z",c,s);
+ g+=L("M66 214 L134 214",s,1);
+ g+=L("M70 216 Q78 232 90 224 M130 216 Q122 232 110 224",s,1);
+ g+=L("M56 300 L50 396 M144 300 L150 396",s,.8,'opacity=".6"');
+ return `<g data-garment="wide-denim">${g}</g>`;
+}
+"""
 
 class TemplateChanged(RuntimeError):
     """look_template.html에서 고칠 자리를 못 찾았다."""
@@ -156,7 +198,7 @@ def build(data: dict, *, start_no: int, show_nav: bool, show_stats: bool,
 
     # T-101: 표의 형태를 단품과 착장에 함께 전달하고 이전 자료는 기존 분류로 돌린다.
     html = _cut(html, 'function kind(slot,name){const n=name||"";',
-                SHOE_SCRIPT + KNIT_VEST_SCRIPT + PREPPY_ITEM_SCRIPT + SUMMER_LOVELY_SCRIPT + SPORTY_BOTTOM_SCRIPT + '\nfunction kind(slot,name,form){const n=name||"";'
+                SHOE_SCRIPT + KNIT_VEST_SCRIPT + PREPPY_ITEM_SCRIPT + SUMMER_LOVELY_SCRIPT + SPORTY_BOTTOM_SCRIPT + SPLIT_ITEM_SCRIPT + '\nfunction kind(slot,name,form){const n=name||"";'
                 'if(slot==="신발"){const k=shoeKind(form);if(k)return k;}',
                 what="신발 형태 분류")
     html = _cut(html, 'kind("신발",x.item)', 'kind("신발",x.item,x.form)', what="착장 신발 형태")
@@ -189,6 +231,28 @@ def build(data: dict, *, start_no: int, show_nav: bool, show_stats: bool,
                 'bottom(k,c){const s=st(c);if(k==="cargoshorts")return cargoShorts(c);'
                 'if(k==="tennismini")return tennisSkirt(c);if(k==="pleatedmini")return pleatedMini(c);',
                 what="플리츠 미니 공통 그림")
+
+    # T-124: 니트 넥은 `/니트/` 한 가지로 뭉뚱그려 그려져 헨리넥 · 하프집업이 구별되지 않았다.
+    # 이름 가지를 일반 `/니트/`보다 앞에 둔다 (여는 괄호 바로 뒤에 끼운다).
+    html = _cut(html, 'if(slot==="상의"||slot==="이너"){',
+                'if(slot==="상의"||slot==="이너"){if(n==="헨리넥 니트")return"henleyknit";'
+                'if(n==="하프집업 니트")return"halfzipknit";',
+                what="니트 넥 세분화 분류")
+    html = _cut(html, 'top(k,c){const s=st(c);',
+                'top(k,c){const s=st(c);if(k==="henleyknit")return henleyKnit(c);'
+                'if(k==="halfzipknit")return halfZipKnit(c);',
+                what="니트 넥 세분화 그림")
+    # T-124: 와이드 데님은 밑단이 넓은 것이, 카고는 허벅지 주머니가 핵심이라 기본
+    # `jeans` · `chino` 그림으로는 서로 구별되지 않는다. 기모 짝도 같은 그림을 쓴다
+    # (이름으로 걸러 `기모 와이드 데님 팬츠` · `기모 카고 팬츠`까지 받는다).
+    html = _cut(html, 'if(slot==="하의"){',
+                'if(slot==="하의"){if(/와이드 데님 팬츠/.test(n))return"widedenim";'
+                'if(/카고 팬츠/.test(n))return"cargopants";',
+                what="와이드 데님 · 긴 카고 분류")
+    html = _cut(html, 'bottom(k,c){const s=st(c);',
+                'bottom(k,c){const s=st(c);if(k==="widedenim")return wideDenim(c);'
+                'if(k==="cargopants")return cargoPants(c);',
+                what="와이드 데님 · 긴 카고 그림")
 
     # T-99: 세분화된 여름 신발을 운동화 그림으로 보이지 않게 한다. 원본 템플릿은 보존한다.
     html = _cut(html, 'if(slot==="원피스")return"dress";',

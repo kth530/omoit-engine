@@ -30,6 +30,7 @@ docs/DECISIONS.md의 T-01을 같이 고친다. 따뜻함은 먼저 거르는 조
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass, replace
 
 from . import color as color_mod
@@ -62,6 +63,10 @@ class Scored:
     shoe_completion: dict | None = None  # T-99: 선택 당시 값과 신발 세분화 결과
     shoe_diversity: dict | None = None  # T-102: 대표 신발 중복 회피 전후와 선택 값
     shoe_detail_selection: dict | None = None  # T-108: 최종 복수 후보/코디 선호 선택 기록
+    # T-127: 전용 대안(T-104 · T-105 · T-107 · T-109)이 잡은 자리면 그 결정 번호.
+    # 일반 대안은 None이다 — `make_room`이 이 값으로 뺄 줄을 고른다.
+    # 이유 문구를 다시 읽지 않고 값으로 들고 다닌다 (engine/AGENTS)
+    reserved_slot: str | None = None
 
     def card_hits(self, card: str) -> int:
         """그 카드 묶음에 속한 조각 수 (T-66)."""
@@ -167,6 +172,14 @@ class Scored:
             return None
         outer_top = [p for p in tops if p.role == "top2"]
         return (outer_top or tops)[-1].item.name
+
+    @property
+    def bottom_key(self) -> str | None:
+        """T-123: 세 벌이 겹치지 않게 보는 하의 이름 (원피스처럼 하의가 없으면 None)."""
+        for piece in self.outfit.pieces:
+            if piece.slot == "bottom":
+                return piece.item.name
+        return None
 
     @property
     def shoe(self) -> str | None:
@@ -394,7 +407,7 @@ def score(tables: Tables, outfit: Outfit, warmth: Warmth, *,
 # 아홉 개나 있는데도 카디건이 스트릿 카드에 들어갔다 (D-19: 룩이 스타일다운 것이 먼저다).
 RELAX_ORDER = ("style_layer", "point", "top_layer",
                "shoe_color", "core_color_jaccard", "main_color", "semi_outer",
-               "outer", "top", "shoes", "color_signature", "pair",
+               "outer", "top", "bottom", "shoes", "color_signature", "pair",
                "style_shoe", "style_bottom", "style_top", "style_outer", "outer_top")
 
 
@@ -454,8 +467,42 @@ def pick(scored: list[Scored], weather: Weather | None = None, *,
     used_semi_outers = [0]
     used_shoes: set[str] = set()
     used_tops: set[str] = set()
+    used_bottoms: set[str] = set()
     used_outers: set[tuple] = set()
+    used_family_items: Counter[str] = Counter()   # T-128: 한 번 골라 본 결과의 가문 쓰임
     relaxed: list[str] = []
+
+    def reset() -> None:
+        """T-128: 두 번째로 고를 때 쓰려고 자리별 기록을 비운다 (가문 쓰임만 남긴다)."""
+        chosen.clear()
+        for bucket in (used_pairs, used_shapes, used_signatures, used_main_colors,
+                       used_shoe_colors, used_shoes, used_tops, used_bottoms,
+                       used_outers):
+            bucket.clear()
+        used_core_sets.clear()
+        used_semi_outers[0] = 0
+        relaxed.clear()
+
+    def families(s: Scored) -> frozenset[str]:
+        """이 코디가 쓰는 가문들 (01 '세분화 원형'으로 묶인 옷만)."""
+        return frozenset(p.item.family for p in s.outfit.pieces if p.item.family)
+
+    def family_cost(s: Scored) -> int:
+        """T-128: 이 코디가 쓰는 가문 식구가 **한 번 골라 본 결과**에 나온 횟수."""
+        return sum(used_family_items[p.item.name] for p in s.outfit.pieces
+                   if p.item.family)
+
+    def family_fits_card(s: Scored) -> bool:
+        """T-128: 바꿔 넣을 **가문 식구에 그 카드 묶음이 붙어 있나** (02 '아이템 스타일').
+
+        붙어 있지 않으면 바꾸지 않는다. 태그가 안 맞는 식구로 갈아타면 그 카드의 성격이
+        무너진다 — T-124에서 `긴 카고 팬츠`가 원형 태그를 복사해 프레피 하의 6칸을
+        통째로 가져갔던 일(12/19). 표를 고치는 것이 먼저지만, 여기서도 막는다.
+        """
+        if s.slot_style is None:
+            return True
+        return all(s.slot_style in cards
+                   for cards, p in zip(s.piece_cards, s.outfit.pieces) if p.item.family)
 
     def admissible(s: Scored, *, slot: int) -> bool:
         """이 자리에 이 코디를 넣어도 되나 (앞서 고른 것들과의 다양성 규칙)."""
@@ -510,6 +557,9 @@ def pick(scored: list[Scored], weather: Weather | None = None, *,
         if "top" not in relaxed and config.PREFER_UNIQUE_TOP:
             if s.top_key is not None and s.top_key in used_tops:
                 return False                                # T-57
+        if "bottom" not in relaxed and config.PREFER_UNIQUE_BOTTOM:
+            if s.bottom_key is not None and s.bottom_key in used_bottoms:
+                return False                                # T-123
         # OQ-21 ①-d: 그 카드 스타일에 맞는 옷이 풀에 있을 때만 거른다
         if s.slot_style is not None:
             # 하의는 카드 하나(러블리)를 뺀다 — 그 카드 하의가 스커트뿐이다 (T-76)
@@ -543,6 +593,8 @@ def pick(scored: list[Scored], weather: Weather | None = None, *,
         used_outers.add(s.outer_key)
         if s.top_key:
             used_tops.add(s.top_key)                        # T-57
+        if s.bottom_key:
+            used_bottoms.add(s.bottom_key)                  # T-123
         if s.shoe:
             used_shoes.add(s.shoe)
 
@@ -596,35 +648,90 @@ def pick(scored: list[Scored], weather: Weather | None = None, *,
     # T-63: 고르는 **순서**는 claim_order가 정하고, 화면 순서는 그대로다 (카드 번호 유지).
     # 쓸 아우터가 적은 스타일 카드가 먼저 고르지 않으면, 앞 카드가 그 아우터를 먼저 가져가
     # 아우터 다양성(T-26) 때문에 포멀 카드에 후드 집업이 남는다 (2차 검수 #121).
-    picked: dict[int, Scored] = {}
-    for slot in (list(claim_order) if claim_order else list(range(count))):
-        while True:
-            best = warm_rescue(slot) or next(
-                (s for s in pool(slot) if admissible(s, slot=slot)), None)
-            if best is not None:
-                take(best)
-                picked[slot] = best
+    def first_admissible(slot: int) -> Scored | None:
+        """맨 앞 후보. 다른 기준이 **모두 같은** 묶음 안에서만 가문을 보고 고른다 (T-128).
+
+        목록은 `sort_key` 순이라 동점 묶음은 **붙어 있다**. 맨 앞을 잡은 뒤 키의 마지막
+        칸(짝 ID)만 다른 줄을 이어 보며, 가문을 덜 쓴 줄이 있으면 그것을 쓴다. 묶음이
+        끝나면 멈추므로 훑는 양은 거의 늘지 않는다.
+        """
+        rows = pool(slot)
+        best = None
+        for n, s in enumerate(rows):
+            if admissible(s, slot=slot):
+                best = (n, s)
                 break
-            # 이 카드를 채울 후보가 없다 → **막고 있는 제약**을 하나 푼다.
-            # 순서대로 눈감아 보고 **그것만 풀어도 카드가 채워지는** 첫 번째를 고른다.
-            # 고정 순서로 풀면 안 막고 있던 규칙까지 같이 버린다 — 한파처럼 쓸 아우터가
-            # 하나뿐인 날 상의 다양성(T-57)이 먼저 날아갔다.
-            nxt = None
-            for name in RELAX_ORDER:
-                if name in relaxed:
-                    continue
-                relaxed.append(name)
-                try:
-                    if any(admissible(s, slot=slot) for s in pool(slot)):
-                        nxt = name
-                        break
-                finally:
-                    relaxed.remove(name)
-            if nxt is None:  # 하나만 풀어서는 안 된다 → 순서대로 하나 더 푼다
-                nxt = next((name for name in RELAX_ORDER if name not in relaxed), None)
-            if nxt is None:
-                break
-            relaxed.append(nxt)
+        if best is None:
+            return None
+        start, head = best
+        if not config.PREFER_UNUSED_FAMILY or not used_family_items:
+            return head
+        kin = families(head)
+        if not kin:
+            return head              # 가문 밖 코디는 늘 그대로다
+        cost = family_cost(head)
+        if cost == 0:
+            return head
+        same = head.sort_key[:-1]
+        for s in rows[start + 1:]:
+            if s.sort_key[:-1] != same:
+                break                # 동점 묶음이 끝났다 (목록이 sort_key 순이다)
+            # **같은 가문을 쓰는 줄끼리만** 자리를 바꾼다. 가문 밖으로 벌점이 새면
+            # 형제가 아니라 엉뚱한 코디가 자리를 가져간다
+            # (`test_warmth_driven_two_layer_can_be_first`).
+            if (families(s) != kin or not family_fits_card(s)
+                    or not admissible(s, slot=slot)):
+                continue
+            got = family_cost(s)
+            if got < cost:
+                head, cost = s, got
+                if cost == 0:
+                    break
+        return head
+
+    def run() -> dict[int, Scored]:
+        """자리마다 한 벌씩 고른다. T-128 때문에 **두 번** 부를 수 있다."""
+        picked: dict[int, Scored] = {}
+        for slot in (list(claim_order) if claim_order else list(range(count))):
+            while True:
+                best = warm_rescue(slot) or first_admissible(slot)
+                if best is not None:
+                    take(best)
+                    picked[slot] = best
+                    break
+                # 이 카드를 채울 후보가 없다 → **막고 있는 제약**을 하나 푼다.
+                # 순서대로 눈감아 보고 **그것만 풀어도 카드가 채워지는** 첫 번째를 고른다.
+                # 고정 순서로 풀면 안 막고 있던 규칙까지 같이 버린다 — 한파처럼 쓸 아우터가
+                # 하나뿐인 날 상의 다양성(T-57)이 먼저 날아갔다.
+                nxt = None
+                for name in RELAX_ORDER:
+                    if name in relaxed:
+                        continue
+                    relaxed.append(name)
+                    try:
+                        if any(admissible(s, slot=slot) for s in pool(slot)):
+                            nxt = name
+                            break
+                    finally:
+                        relaxed.remove(name)
+                if nxt is None:  # 하나만 풀어서는 안 된다 → 순서대로 하나 더 푼다
+                    nxt = next((name for name in RELAX_ORDER if name not in relaxed), None)
+                if nxt is None:
+                    break
+                relaxed.append(nxt)
+        return picked
+
+    picked = run()
+    # T-128: 한 번 골라 본 결과에서 **다른 카드가 가문 식구를 썼으면** 그것을 피해 다시
+    # 고른다. 한 번만 고르면 세분화는 영영 안 나온다 — 다른 기준이 모두 같고 02 짝 ID가
+    # 뒤라 원형이 늘 이긴다 (6-G). 두 번째에도 입력이 같으면 결과가 같다 (순수 함수).
+    if config.PREFER_UNUSED_FAMILY:
+        used_family_items.update(
+            piece.item.name for s in picked.values() for piece in s.outfit.pieces
+            if piece.item.family)
+        if used_family_items:
+            reset()
+            picked = run()
     return [picked[slot] for slot in sorted(picked)]
 
 
@@ -730,27 +837,55 @@ def pick_alternatives(tables: Tables, scored: list[Scored], chosen: list[Scored]
     return groups
 
 
-def extend_card_alternatives(tables: Tables, scored: list[Scored], extra: list[Scored],
+def make_room(rows: list[Scored], limit: int) -> bool:
+    """전용 대안 자리를 비운다 — 자리가 차 있으면 **일반 대안 중 마지막 한 칸만** 뺀다 (T-127).
+
+    T-104 · T-105 · T-107 · T-109의 전용 후보는 원래 '빈 자리만' 채웠는데, T-124로 일반
+    후보가 늘면서 그 빈 자리가 사라졌다 (전용 16 → 14칸). 12/19에 **전용을 일반보다
+    먼저** 두기로 해서, 예산은 그대로 두고 자리를 비운다.
+
+    **카드마다 한 칸까지만, 그리고 일반 대안 한 칸은 남기고** 밀어낸다. 전용이 늘 이기게
+    하면 전용이 34칸까지 불어나 일반 대안을 18칸 밀어낸다 — 되돌리려던 것(2칸)보다 훨씬
+    크게 움직인다. 일반 몫을 한 칸 남기므로 `limit=1`이면 아무것도 밀어내지 않는다 —
+    자리가 하나뿐인데 전용이 가져가면 일반 대안이 통째로 사라진다.
+
+    `rows`를 **그 자리에서** 고치고, 비울 수 없으면 `False`를 준다.
+    """
+    if len(rows) < limit:
+        return True
+    if any(r.reserved_slot is not None for r in rows):
+        return False                      # 이 카드는 이미 한 칸을 전용으로 썼다
+    plain = [i for i, r in enumerate(rows) if r.reserved_slot is None]
+    if len(plain) < 2:
+        return False                      # 일반 대안 한 칸은 남긴다 (`limit=1`이면 안 밀어낸다)
+    rows.pop(plain[-1])
+    return True
+
+
+def extend_card_alternatives(tables: Tables, extra: list[Scored],
                              chosen: list[Scored], groups: list[list[Scored]], *,
                              card: str, limit: int) -> list[list[Scored]]:
-    """T-104: 기존 대안을 보존하고 지정 카드의 빈 자리에만 새 기본 레이어드를 더한다."""
+    """T-104·T-136: 중복을 뺀 전용 후보로 T-127의 빈 자리/일반 대안 교체를 적용한다."""
     result = [list(rows) for rows in groups]
     if not extra:
         return result
-    proposed = pick_alternatives(tables, scored + extra, chosen, limit=limit)
     for index, main in enumerate(chosen):
         if main.slot_style != card:
             continue
         seen = {body_key(tables, s.outfit) for s in result[index] + [main]}
+        # T-136: 기존 구성이 앞의 칸을 소모하면 조끼가 make_room까지 도달하지 못한다.
+        novel = [s for s in extra if body_key(tables, s.outfit) not in seen]
+        proposed = pick_alternatives(tables, novel, chosen, limit=limit)
         for candidate in proposed[index]:
-            if len(result[index]) >= limit:
-                break
             key = body_key(tables, candidate.outfit)
             if key in seen:
                 continue
+            if not make_room(result[index], limit):        # T-127: 전용이 먼저다
+                break
             seen.add(key)
-            result[index].append(replace(candidate, reasons=candidate.reasons + (
-                f"대표·기존 대안을 보존하고 {card}의 빈 대안 자리에 추가 (T-104)",)))
+            result[index].append(replace(candidate, reserved_slot="T-104",
+                                         reasons=candidate.reasons + (
+                f"대표를 보존하고 {card}의 대안 자리를 전용으로 잡음 (T-104 · T-127)",)))
     return result
 
 

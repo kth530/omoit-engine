@@ -219,7 +219,7 @@ def test_point_variant_keeps_one_point_and_skips_direction(t, palettes):
         pair_id="TEST",
         pieces=(
             outfit_mod.Piece(slot="outer", item=t.items["카디건"]),
-            outfit_mod.Piece(slot="top", item=t.items["얇은 니트"]),
+            outfit_mod.Piece(slot="top", item=t.items["라운드넥 니트"]),
             outfit_mod.Piece(slot="bottom", item=t.items["코튼 팬츠 · 치노"]),
             outfit_mod.Piece(slot="inner", item=t.items["터틀넥"]),
             outfit_mod.Piece(slot="hat", item=t.items["비니"]),
@@ -436,7 +436,7 @@ def test_denim_blue_grade_bump(t):
     assert color.effective_grade(t, "진청", "데님 재킷", "카키", "셔츠") == "도전"
     # 금지는 그대로
     assert t.pair_grade("하늘", "카키") == "금지"
-    assert color.effective_grade(t, "하늘", "데님 팬츠", "카키", "얇은 니트") == "금지"
+    assert color.effective_grade(t, "하늘", "데님 팬츠", "카키", "라운드넥 니트") == "금지"
     # 이미 추천이면 그대로
     assert color.effective_grade(t, "연청", "데님 팬츠", "검정", "맨투맨") == "추천"
 
@@ -450,7 +450,7 @@ def test_denim_bump_not_applied_with_tee(t):
         assert color.effective_grade(t, "연청", "데님 팬츠", "베이지", tee) == "도전"
         assert color.effective_grade(t, "진청", "데님 팬츠", "카키", tee) == "도전"
     # 셔츠 · 니트 · 맨투맨은 올린다. 카라 · 피케 티셔츠도 카라가 있어 셔츠 쪽 (T-25)
-    for top in ("셔츠", "얇은 니트", "맨투맨", "카라 · 피케 티셔츠"):
+    for top in ("셔츠", "라운드넥 니트", "맨투맨", "카라 · 피케 티셔츠"):
         assert color.effective_grade(t, "진청", "데님 팬츠", "카키", top) == "추천"
     # 티셔츠와의 쌍은 '도전'이라 쓸 수는 있다 (제외가 아니라 순위 낮춤)
     assert "도전" in color.USABLE_GRADES
@@ -731,11 +731,11 @@ def test_t88_point_compatibility_gate(t):
     assert color._accent_compatible(t, base, (0,), "브릭", sex="남성", season="봄·가을") is True
     assert color._accent_compatible(t, base, (0,), "라벤더", sex="남성", season="봄·가을") is False
     assert color._accent_compatible(t, base, (0,), "라이트핑크", sex="여성", season="봄·가을") is False
-    # 무채색 베이스: 얇은 니트 SSOT(라벤더 포함) 기준 여성 허용, 남성은 파스텔 제외
+    # 무채색 베이스: 라운드넥 니트 SSOT(라벤더 포함) 기준 여성 허용, 남성은 파스텔 제외
     neutral_base = outfit_mod.Outfit(
         pair_id="TEST",
         pieces=(
-            outfit_mod.Piece(slot="top", item=t.items["얇은 니트"]),
+            outfit_mod.Piece(slot="top", item=t.items["라운드넥 니트"]),
             outfit_mod.Piece(slot="bottom", item=t.items["슬랙스"]),
             outfit_mod.Piece(slot="shoes", item=t.items["가죽 스니커즈"]),
         ),
@@ -944,7 +944,7 @@ def test_t91_apply_point_overlay_and_semi_point_harmony(t):
         pair_id="TEST2",
         pieces=(
             outfit_mod.Piece(slot="outer", item=t.items["숏패딩"]),
-            outfit_mod.Piece(slot="top", item=t.items["얇은 니트"]),
+            outfit_mod.Piece(slot="top", item=t.items["라운드넥 니트"]),
             outfit_mod.Piece(slot="bottom", item=t.items["코튼 팬츠 · 치노"]),
             outfit_mod.Piece(slot="acc", item=t.items["목도리"]),
             outfit_mod.Piece(slot="shoes", item=t.items["가죽 스니커즈"]),
