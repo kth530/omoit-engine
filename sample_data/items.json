@@ -1,0 +1,277 @@
+{
+  "_note": "임의로 만든 샘플이다. 실제 서비스 데이터가 아니다.",
+  "styles": [
+    "스타일-1",
+    "스타일-2",
+    "스타일-3",
+    "스타일-4"
+  ],
+  "items": [
+    {
+      "id": "S01",
+      "name": "아우터-A",
+      "slot": "outer",
+      "temp_min": -30,
+      "temp_max": 4,
+      "clo": 0.9,
+      "sex": "공용",
+      "styles": [
+        "스타일-1",
+        "스타일-2"
+      ],
+      "colors": [
+        "색-가",
+        "색-나"
+      ]
+    },
+    {
+      "id": "S02",
+      "name": "아우터-B",
+      "slot": "outer",
+      "temp_min": 0,
+      "temp_max": 13,
+      "clo": 0.5,
+      "sex": "공용",
+      "styles": [
+        "스타일-2",
+        "스타일-3"
+      ],
+      "colors": [
+        "색-나",
+        "색-라"
+      ]
+    },
+    {
+      "id": "S03",
+      "name": "아우터-C",
+      "slot": "outer",
+      "temp_min": 9,
+      "temp_max": 21,
+      "clo": 0.3,
+      "sex": "공용",
+      "styles": [
+        "스타일-1",
+        "스타일-3",
+        "스타일-4"
+      ],
+      "colors": [
+        "색-가",
+        "색-다"
+      ],
+      "drop_when_wet": true
+    },
+    {
+      "id": "S04",
+      "name": "상의-A",
+      "slot": "top",
+      "temp_min": 22,
+      "temp_max": 45,
+      "clo": 0.1,
+      "sex": "공용",
+      "styles": [
+        "스타일-1",
+        "스타일-2"
+      ],
+      "colors": [
+        "색-가",
+        "색-나",
+        "색-마"
+      ],
+      "cool_delta": -0.04
+    },
+    {
+      "id": "S05",
+      "name": "상의-B",
+      "slot": "top",
+      "temp_min": 11,
+      "temp_max": 26,
+      "clo": 0.2,
+      "sex": "공용",
+      "styles": [
+        "스타일-1",
+        "스타일-3"
+      ],
+      "colors": [
+        "색-나",
+        "색-다"
+      ],
+      "warm_twin": "상의-B 따뜻한 소재"
+    },
+    {
+      "id": "S06",
+      "name": "상의-B 따뜻한 소재",
+      "slot": "top",
+      "temp_min": -25,
+      "temp_max": 12,
+      "clo": 0.4,
+      "sex": "공용",
+      "styles": [
+        "스타일-1",
+        "스타일-3"
+      ],
+      "colors": [
+        "색-나",
+        "색-다"
+      ]
+    },
+    {
+      "id": "S07",
+      "name": "상의-C",
+      "slot": "top",
+      "temp_min": -25,
+      "temp_max": 16,
+      "clo": 0.45,
+      "sex": "공용",
+      "styles": [
+        "스타일-2",
+        "스타일-4"
+      ],
+      "colors": [
+        "색-가",
+        "색-라"
+      ]
+    },
+    {
+      "id": "S08",
+      "name": "상의-D",
+      "slot": "top",
+      "temp_min": 18,
+      "temp_max": 45,
+      "clo": 0.1,
+      "sex": "여성",
+      "styles": [
+        "스타일-3",
+        "스타일-4"
+      ],
+      "colors": [
+        "색-나",
+        "색-바"
+      ]
+    },
+    {
+      "id": "S09",
+      "name": "하의-A",
+      "slot": "bottom",
+      "temp_min": -25,
+      "temp_max": 29,
+      "clo": 0.25,
+      "sex": "공용",
+      "styles": [
+        "스타일-1",
+        "스타일-2",
+        "스타일-3"
+      ],
+      "colors": [
+        "색-가",
+        "색-라"
+      ],
+      "warm_twin": "하의-A 따뜻한 소재",
+      "cool_delta": -0.05
+    },
+    {
+      "id": "S10",
+      "name": "하의-A 따뜻한 소재",
+      "slot": "bottom",
+      "temp_min": -30,
+      "temp_max": 8,
+      "clo": 0.45,
+      "sex": "공용",
+      "styles": [
+        "스타일-1",
+        "스타일-2",
+        "스타일-3"
+      ],
+      "colors": [
+        "색-가",
+        "색-라"
+      ]
+    },
+    {
+      "id": "S11",
+      "name": "하의-B",
+      "slot": "bottom",
+      "temp_min": 21,
+      "temp_max": 45,
+      "clo": 0.08,
+      "sex": "공용",
+      "styles": [
+        "스타일-1",
+        "스타일-2"
+      ],
+      "colors": [
+        "색-나",
+        "색-라"
+      ]
+    },
+    {
+      "id": "S12",
+      "name": "하의-C",
+      "slot": "bottom",
+      "temp_min": 12,
+      "temp_max": 45,
+      "clo": 0.12,
+      "sex": "여성",
+      "styles": [
+        "스타일-3",
+        "스타일-4"
+      ],
+      "colors": [
+        "색-다",
+        "색-마"
+      ]
+    },
+    {
+      "id": "S13",
+      "name": "신발-A",
+      "slot": "shoes",
+      "temp_min": -30,
+      "temp_max": 45,
+      "clo": 0.04,
+      "sex": "공용",
+      "styles": [
+        "스타일-1",
+        "스타일-2"
+      ],
+      "colors": [
+        "색-가",
+        "색-나"
+      ]
+    },
+    {
+      "id": "S14",
+      "name": "신발-B",
+      "slot": "shoes",
+      "temp_min": 3,
+      "temp_max": 45,
+      "clo": 0.03,
+      "sex": "공용",
+      "styles": [
+        "스타일-3",
+        "스타일-4"
+      ],
+      "colors": [
+        "색-나",
+        "색-바"
+      ],
+      "drop_when_wet": true
+    },
+    {
+      "id": "S15",
+      "name": "신발-C",
+      "slot": "shoes",
+      "temp_min": -30,
+      "temp_max": 18,
+      "clo": 0.08,
+      "sex": "공용",
+      "styles": [
+        "스타일-2",
+        "스타일-3",
+        "스타일-4"
+      ],
+      "colors": [
+        "색-가",
+        "색-라"
+      ]
+    }
+  ]
+}

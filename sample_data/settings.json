@@ -1,0 +1,23 @@
+{
+  "_note": "임의로 만든 샘플이다. 실제 서비스 데이터가 아니다.",
+  "tier2_margin": 4,
+  "max_outers_per_pair": 2,
+  "warmth_allowed_gap": 0.15,
+  "card_count": 3,
+  "pair_grades": [
+    "좋음",
+    "보통"
+  ],
+  "rank_order": [
+    "style",
+    "pair_grade",
+    "tier2",
+    "warmth",
+    "color"
+  ],
+  "color": {
+    "contrast": 1.0,
+    "saturation": 0.5,
+    "same_color": -0.1
+  }
+}
