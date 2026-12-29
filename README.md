@@ -78,6 +78,7 @@ sample_data/    임의로 만든 샘플 표와 설정
 tests/          pytest (엔진 단계와 1:1)
 showcase/       협업 기록 (PR 목록과 리뷰 현황)
 .github/        PR 템플릿, 이슈 템플릿
+CHANGELOG.md    큰 단계별 변경 기록
 AGENTS.md       AI 코딩 도구용 작업 규칙 (공개용으로 줄인 판)
 CLAUDE.md       AGENTS.md를 불러온다 (Claude Code용)
 ```
