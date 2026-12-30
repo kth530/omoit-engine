@@ -59,6 +59,12 @@ class Outfit:
         return replace(self, pieces=tuple(pieces), reasons=self.reasons + (reason,))
 
 
+def _pair_reason(row: dict) -> str:
+    """조합 줄이 들어온 이유. 물려받은 줄이면 어디서 왔는지도 적는다."""
+    source = f" ({row['inherited_from']}에서 물려받음)" if "inherited_from" in row else ""
+    return f"조합 {row['id']} · {row['grade']}{source}"
+
+
 def build_pairs(tables: Tables, cands: dict[str, list[Candidate]]) -> list[Outfit]:
     """2단계 — 조합 표에 있는 상의 × 하의만 만든다."""
     by_name = {c.item.name: c for slot in ("top", "bottom") for c in cands[slot]}
@@ -69,27 +75,40 @@ def build_pairs(tables: Tables, cands: dict[str, list[Candidate]]) -> list[Outfi
             out.append(Outfit(
                 pair_id=row["id"], pair_grade=row["grade"],
                 pieces=(Piece(top.item, top.tier), Piece(bottom.item, bottom.tier)),
-                reasons=(f"조합 {row['id']} · {row['grade']}", top.reason, bottom.reason)))
+                reasons=(_pair_reason(row), top.reason, bottom.reason)))
     return out
+
+
+def choose_outers(tables: Tables, cands: list[Candidate], outfit: Outfit) -> list[tuple[Candidate, str]]:
+    """이 상하의에 붙일 아우터와 그 이유.
+
+    앞에서부터 설정한 수만큼 고르고, 상하의가 함께 가진 스타일인데 고른 아우터에 없으면
+    그 스타일의 첫 아우터를 따로 남긴다. 여기서 빠지면 7단계에서 그 스타일 카드를 채울 수 없다.
+    """
+    fitting = [c for c in cands if not tables.excluded((c.item.name, *outfit.names))]
+    limit = tables.settings["max_outers_per_pair"]
+    kept = [(c, c.reason) for c in fitting[:limit]]
+    shared = set.intersection(*(set(p.item.styles) for p in outfit.pieces))
+    for style in tables.styles:
+        if style not in shared or any(style in c.item.styles for c, _why in kept):
+            continue
+        extra = next((c for c in fitting[limit:] if style in c.item.styles), None)
+        if extra:
+            kept.append((extra, f"{extra.reason} · {style} 몫으로 남김"))
+    return kept
 
 
 def add_outers(tables: Tables, weather: Weather, cands: dict[str, list[Candidate]],
                outfits: list[Outfit]) -> list[Outfit]:
-    """3단계 — 구간의 아우터 필요도에 따라 붙인다. 가지 수는 설정한 만큼만."""
+    """3단계 — 구간의 아우터 필요도에 따라 붙인다."""
     if weather.outer_need == "none":
         return outfits
     out = [] if weather.outer_need == "required" else list(outfits)
     for outfit in outfits:
-        branches = 0
-        for cand in cands["outer"]:
-            if branches >= tables.settings["max_outers_per_pair"]:
-                break
-            if tables.excluded((cand.item.name, *outfit.names)):
-                continue
+        for cand, why in choose_outers(tables, cands["outer"], outfit):
             out.append(replace(outfit,
                                pieces=(Piece(cand.item, cand.tier), *outfit.pieces),
-                               reasons=outfit.reasons + (cand.reason,)))
-            branches += 1
+                               reasons=outfit.reasons + (why,)))
     return out
 
 
