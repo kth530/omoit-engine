@@ -43,3 +43,33 @@ def test_far_off_is_not_wearable(tables):
     near = warmth.judge(_day(tables, one.clo() + gap / 2, 9), one)
     far = warmth.judge(_day(tables, one.clo() + gap * 2, 9), one)
     assert warmth.wearable(tables, near) and not warmth.wearable(tables, far)
+
+
+def test_no_swap_into_an_excluded_pair(tables):
+    """바꾼 옷이 같이 못 입는 쌍이 되면 바꾸지 않는다."""
+    one = _wear(tables, "상의-B", "신발-C")
+    day = _day(tables, one.clo() + .05, one.clo() + 1)
+    assert warmth.adjust(tables, day, one)[0] is not one
+    blocked = replace(tables, exclusions=frozenset({frozenset({"상의-B 따뜻한 소재", "신발-C"})}))
+    changed, result = warmth.adjust(blocked, day, one)
+    assert changed is one and result.outdoor == warmth.COLD
+
+
+def test_inner_is_counted_but_not_listed(tables):
+    """소재 교체로도 모자랄 때만 내의를 계산에 더하고, 옷 목록은 그대로 둔다."""
+    inner = next(b["inner_clo"] for b in tables.bands if b["inner_clo"])
+    one = _wear(tables, "상의-C")
+    day = replace(_day(tables, one.clo() + inner / 2, 9), inner_clo=inner)
+    changed, result = warmth.adjust(tables, day, one)
+    assert result.ok and result.needs_inner and changed.pieces == one.pieces
+    # 내의를 보지 않는 날이거나, 더해도 실내에서 넘치면 원래 판정을 그대로 둔다
+    assert not warmth.adjust(tables, replace(day, inner_clo=None), one)[1].needs_inner
+    stuffy = warmth.adjust(tables, replace(day, indoor_clo_max=one.clo()), one)[1]
+    assert not stuffy.needs_inner and stuffy.outdoor == warmth.COLD
+
+
+def test_warm_material_comes_before_inner(tables):
+    one = _wear(tables, "상의-B")
+    day = replace(_day(tables, one.clo() + .05, 9), inner_clo=.1)
+    changed, result = warmth.adjust(tables, day, one)
+    assert changed is not one and result.ok and not result.needs_inner

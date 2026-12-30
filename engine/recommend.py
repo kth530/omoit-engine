@@ -22,8 +22,23 @@ class Request:
     wet: bool = False
 
 
-def recommend(request: Request, tables: Tables | None = None) -> dict:
-    """추천 한 번. 카드마다 아이템 · 색 · 이유 · 정렬 값을 담는다."""
+def _as_dict(card: dict) -> dict:
+    """한 벌을 출력 모양으로."""
+    outfit, result = card["outfit"], card["warmth"]
+    return {
+        "style": card["style"],
+        "items": [{"slot": p.item.slot, "name": p.item.name, "color": c, "cool": p.cool}
+                  for p, c in zip(outfit.pieces, outfit.colors)],
+        "warmth": result.outdoor,
+        "needs_inner": result.needs_inner,
+        "reasons": list(outfit.reasons),
+        "rank": card["rank"],
+    }
+
+
+def recommend(request: Request, tables: Tables | None = None, *,
+              alternatives_per_card: int = 0) -> dict:
+    """추천 한 번. 카드마다 아이템 · 색 · 이유 · 정렬 값과 대안을 담는다."""
     tables = tables or load()
     unknown = [s for s in request.styles if s not in tables.styles]
     if unknown:
@@ -40,16 +55,12 @@ def recommend(request: Request, tables: Tables | None = None) -> dict:
             rows.append((final, result))
     cards = rank.pick(tables, rows, request.styles)                         # 7단계
 
+    groups = rank.pick_alternatives(tables, rows, cards, alternatives_per_card)
+
     return {
         "request": asdict(request),
         "band": day.band,
-        "cards": [{
-            "style": card["style"],
-            "items": [{"slot": p.item.slot, "name": p.item.name, "color": c, "cool": p.cool}
-                      for p, c in zip(card["outfit"].pieces, card["outfit"].colors)],
-            "warmth": card["warmth"].outdoor,
-            "reasons": list(card["outfit"].reasons),
-            "rank": card["rank"],
-        } for card in cards],
+        "cards": [{**_as_dict(card), "alternatives": [_as_dict(other) for other in group]}
+                  for card, group in zip(cards, groups)],
         "dropped": dropped,
     }

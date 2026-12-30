@@ -15,9 +15,11 @@ def main() -> None:
     parser.add_argument("--sex", choices=("남성", "여성"), default="여성")
     parser.add_argument("--style", action="append", default=[], help="먼저 볼 스타일 (여러 번 가능)")
     parser.add_argument("--wet", action="store_true", help="비 · 눈")
+    parser.add_argument("--alternatives", type=int, default=0, help="카드마다 보여줄 대안 수")
     args = parser.parse_args()
 
-    result = recommend(Request(args.temp_min, args.temp_max, args.sex, tuple(args.style), args.wet))
+    result = recommend(Request(args.temp_min, args.temp_max, args.sex, tuple(args.style), args.wet),
+                       alternatives_per_card=args.alternatives)
     print(f"기온 구간: {result['band']}")
     if not result["cards"]:
         print("조건에 맞는 코디가 없습니다.")
@@ -25,8 +27,13 @@ def main() -> None:
         print(f"\n[{number}] {card['style']} · {card['warmth']}")
         for item in card["items"]:
             print(f"  {item['slot']:<7}{item['color']} {item['name']}{' (시원한 소재)' if item['cool'] else ''}")
+        if card["needs_inner"]:
+            print("  * 안에 내의를 입으면 맞습니다")
         for reason in card["reasons"]:
             print(f"    - {reason}")
+        for other in card["alternatives"]:
+            print("  대안: " + " + ".join(f"{i['color']} {i['name']}" for i in other["items"])
+                  + (" (안에 내의)" if other["needs_inner"] else ""))
 
 
 if __name__ == "__main__":

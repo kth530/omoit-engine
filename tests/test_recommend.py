@@ -54,3 +54,19 @@ def test_rank_order_comes_from_settings(tables):
 
     assert first(["pair_grade", "tier2"]) is good
     assert first(["tier2", "pair_grade"]) is near
+
+
+@pytest.mark.parametrize("low, high", DAYS)
+def test_alternatives_leave_main_cards_alone(low, high):
+    """대안을 켜도 대표는 같고, 대안은 대표와 다른 상하의다."""
+    def body(card):
+        return tuple(i["name"] for i in card["items"] if i["slot"] in ("top", "bottom"))
+
+    request = Request(low, high, "여성")
+    plain, more = recommend(request), recommend(request, alternatives_per_card=2)
+    without = [{**card, "alternatives": []} for card in more["cards"]]
+    assert without == plain["cards"]
+    assert any(card["alternatives"] for card in more["cards"])
+    for card in more["cards"]:
+        assert len(card["alternatives"]) <= 2
+        assert all(other["style"] == card["style"] for other in card["alternatives"])

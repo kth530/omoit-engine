@@ -1,4 +1,7 @@
-"""6단계 — 따뜻함 검사. 모자라면 따뜻한 소재로, 넘치면 시원한 소재로 한 번 바꿔 본다."""
+"""6단계 — 따뜻함 검사. 모자라면 따뜻한 소재로, 넘치면 시원한 소재로 한 번 바꿔 본다.
+
+소재를 바꿔도 모자라면 보이지 않는 내의를 계산에만 더해 본다. 옷 목록에는 넣지 않고 결과로 알린다.
+"""
 
 from __future__ import annotations
 
@@ -19,6 +22,7 @@ class Warmth:
     indoor: str
     off_by: float       # 목표에서 벗어난 양 (안이면 0)
     distance: float     # 목표 한가운데와의 거리
+    needs_inner: bool = False   # 내의까지 입어야 맞는가 (위 값에는 내의가 들어 있다)
 
     @property
     def ok(self) -> bool:
@@ -26,15 +30,15 @@ class Warmth:
         return self.outdoor == OK and self.indoor == OK
 
 
-def judge(weather: Weather, outfit: Outfit) -> Warmth:
-    """한 벌의 따뜻함을 목표 구간과 견준다."""
+def judge(weather: Weather, outfit: Outfit, *, inner_clo: float = 0.0) -> Warmth:
+    """한 벌의 따뜻함을 목표 구간과 견준다. `inner_clo`는 보이지 않는 내의의 몫이다."""
     low, high = weather.target_clo
-    total = outfit.clo()
+    total = round(outfit.clo() + inner_clo, 4)
     outdoor = COLD if total < low else HOT if total > high else OK
     limit = weather.indoor_clo_max
-    indoor = HOT if limit is not None and outfit.clo(indoors=True) > limit else OK
+    indoor = HOT if limit is not None and round(outfit.clo(indoors=True) + inner_clo, 4) > limit else OK
     return Warmth(outdoor, indoor, round(max(low - total, total - high, 0.0), 4),
-                  round(abs(total - (low + high) / 2), 4))
+                  round(abs(total - (low + high) / 2), 4), needs_inner=inner_clo > 0)
 
 
 def _swap(tables: Tables, piece: Piece, color: str, *, warmer: bool) -> Piece | None:
@@ -49,7 +53,10 @@ def _swap(tables: Tables, piece: Piece, color: str, *, warmer: bool) -> Piece | 
 
 
 def adjust(tables: Tables, weather: Weather, outfit: Outfit) -> tuple[Outfit, Warmth]:
-    """적당해지는 교체가 있으면 바꾼 한 벌을, 없으면 원래 한 벌을 돌려준다."""
+    """적당해지는 교체가 있으면 바꾼 한 벌을, 없으면 원래 한 벌을 돌려준다.
+
+    보이는 옷으로 채우는 쪽이 먼저다. 내의는 소재 교체로 안 될 때만 더해 본다.
+    """
     now = judge(weather, outfit)
     if now.ok:
         return outfit, now
@@ -60,9 +67,16 @@ def adjust(tables: Tables, weather: Weather, outfit: Outfit) -> tuple[Outfit, Wa
             continue
         label = "따뜻한" if warmer else "시원한"
         swapped = outfit.with_piece(index, twin, f"{piece.item.name}: {label} 소재로 바꿈")
+        # 바꾼 옷은 2~4단계의 검사를 거치지 않았으니 같이 입을 수 있는지 다시 본다
+        if tables.excluded(swapped.names):
+            continue
         after = judge(weather, swapped)
         if after.ok:
             return swapped, after
+    if warmer and weather.inner_clo:
+        layered = judge(weather, outfit, inner_clo=weather.inner_clo)
+        if layered.ok:
+            return replace(outfit, reasons=outfit.reasons + ("안에 내의를 입는 것으로 계산",)), layered
     return outfit, now
 
 

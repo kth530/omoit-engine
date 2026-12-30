@@ -18,6 +18,7 @@ class Weather:
     target_clo: tuple[float, float]
     indoor_clo_max: float | None    # None이면 실내 검사를 하지 않는다
     outer_need: str                 # required · optional · none
+    inner_clo: float | None = None  # 보이지 않는 내의의 따뜻함. None이면 내의를 보지 않는다
 
 
 def read(tables: Tables, *, temp_min: float, temp_max: float, wet: bool = False) -> Weather:
@@ -28,5 +29,5 @@ def read(tables: Tables, *, temp_min: float, temp_max: float, wet: bool = False)
     return Weather(
         temp_min=temp_min, temp_max=temp_max, wet=wet, band=band["label"],
         target_clo=tuple(band["target_clo"]), indoor_clo_max=band["indoor_clo_max"],
-        outer_need=band["outer_need"],
+        outer_need=band["outer_need"], inner_clo=band.get("inner_clo"),
     )
